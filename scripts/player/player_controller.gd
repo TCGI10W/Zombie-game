@@ -205,6 +205,12 @@ var head_pivot: Node3D
 var camera: Camera3D
 var gun_rig: Node3D
 var gun_model: Node3D
+# WeaponHolder (WeaponAimController) under gun_rig: ADS alignment, camera recoil
+# pattern, per-shot kick, mouse sway, breath and spread. gun_rig stays the pose layer.
+var aim_ctrl: WeaponAimController
+var _vm_model_root: Node3D
+var _hip_fov_smooth: float = 75.0
+var _cam_extra_applied: Vector2 = Vector2.ZERO
 var grenade_rig: Node3D
 
 # Viewmodel moving parts (from the gun GLB): name -> {node, pos, rot}
@@ -373,6 +379,7 @@ func _build_camera_and_viewmodels() -> void:
 	gun_rig = Node3D.new()
 	gun_rig.position = HIP_POS
 	camera.add_child(gun_rig)
+	_build_weapon_aim()
 
 	# Subtle fill light so the viewmodel reads dimly without glowing in pitch black
 	var fill := OmniLight3D.new()
@@ -457,7 +464,7 @@ func _build_camera_and_viewmodels() -> void:
 	muzzle_light.light_energy = 5.2
 	muzzle_light.omni_range = 11.5
 	muzzle_light.visible = false
-	gun_rig.add_child(muzzle_light)
+	_vm_model_root.add_child(muzzle_light)
 
 	muzzle_flash = MeshInstance3D.new()
 	var q := QuadMesh.new()
@@ -475,7 +482,7 @@ func _build_camera_and_viewmodels() -> void:
 		fm.albedo_texture = load("res://assets/textures/soft_particle.png")
 	muzzle_flash.material_override = fm
 	muzzle_flash.visible = false
-	gun_rig.add_child(muzzle_flash)
+	_vm_model_root.add_child(muzzle_flash)
 
 	grenade_rig = Node3D.new()
 	grenade_rig.visible = false
@@ -507,23 +514,62 @@ func _build_camera_and_viewmodels() -> void:
 	_mark_viewmodel(grenade_rig)
 
 
+func _build_weapon_aim() -> void:
+	aim_ctrl = WeaponAimController.new()
+	aim_ctrl.name = "WeaponHolder"
+	aim_ctrl.camera_path = NodePath("../..")
+	aim_ctrl.read_input = false
+	aim_ctrl.hip_fov = base_fov
+	aim_ctrl.move_spread_scale = 0.6
+	aim_ctrl.parent_rest_in_camera = Transform3D(Basis.IDENTITY, HIP_POS)
+	var sway_pivot := Node3D.new()
+	sway_pivot.name = "WeaponSwayPivot"
+	aim_ctrl.add_child(sway_pivot)
+	var recoil_pivot := Node3D.new()
+	recoil_pivot.name = "WeaponRecoilPivot"
+	sway_pivot.add_child(recoil_pivot)
+	_vm_model_root = Node3D.new()
+	_vm_model_root.name = "WeaponModel"
+	recoil_pivot.add_child(_vm_model_root)
+	gun_rig.add_child(aim_ctrl)
+	_hip_fov_smooth = base_fov
+
+
+## Per-weapon recoil pattern (deterministic per weapon id) and kick weight.
+func _configure_aim_for_weapon(w_id: String, cfg: Dictionary) -> void:
+	var rp: float = float(cfg["recoil_pitch"])
+	var ry: float = float(cfg["recoil_yaw"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(w_id)
+	var pattern: Array[Vector2] = []
+	var drift: float = 0.0
+	for i in 24:
+		var ramp: float = lerpf(0.8, 1.15, minf(float(i) / 6.0, 1.0))
+		drift = clampf(drift + rng.randf_range(-0.6, 0.6), -1.0, 1.0)
+		pattern.append(Vector2(rp * ramp, ry * drift))
+	aim_ctrl.recoil_pattern = pattern
+	aim_ctrl.recoil_variance = Vector2(rp * 0.12, ry * 0.3)
+	var heavy: float = clampf(rp / 2.0, 0.6, 2.2)
+	aim_ctrl.kick_position = Vector3(0.0, 0.006, 0.025) * heavy
+	aim_ctrl.kick_pitch_deg = 3.2 * heavy
+	aim_ctrl.kick_roll_deg = 1.4 * heavy
+	aim_ctrl.camera_breath_scale = 0.5 if bool(cfg.get("scoped", false)) else 0.0
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if is_dead:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var zoom_scale := 1.0
-		if is_ads and not is_monster_form:
+		if is_ads and not is_monster_form and is_scoped():
 			zoom_scale = lerpf(1.0, camera.fov / base_fov, 0.85)
-		var ads_scale: float = lerpf(1.0, GameState.ads_sens_mult, ads_t)
+		# x0.55 in ADS from the aim controller; the ADS sensitivity setting (default 0.85) scales around it
+		var ads_scale: float = lerpf(1.0, GameState.ads_sens_mult / 0.85, ads_t) * aim_ctrl.get_look_sensitivity_multiplier()
 		var sens := MOUSE_SENS * GameState.mouse_sens_mult * zoom_scale * ads_scale
 		rotate_y(-event.relative.x * sens)
 		var dy: float = -event.relative.y if GameState.invert_y else event.relative.y
 		head_pivot.rotation.x = clampf(head_pivot.rotation.x - dy * sens, deg_to_rad(-86.0), deg_to_rad(86.0))
-		sway += Vector2(event.relative.x, event.relative.y) * 0.0011
-		# The gun lags behind fast turns and swings back into place
-		var lag := 0.0018 * (0.35 if is_ads else 1.0)
-		vm_rot_vel += Vector3(event.relative.y * lag, -event.relative.x * lag * 1.3, -event.relative.x * lag)
 
 	elif event is InputEventMouseButton and event.pressed:
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -549,14 +595,11 @@ func _physics_process(delta: float) -> void:
 	_update_tac_laser()
 	var ct := 1.0 if is_downed else (0.85 if is_sliding else (0.72 if is_crouching else 0.0))
 	HitboxRig.update_local_player(_player_hb, ct, not is_dead)
-	var opt_k := String(gun_model.get_meta("optic_kind", "")) if is_instance_valid(gun_model) else ""
-	var can_steady := is_ads and not is_monster_form and (is_scoped() or opt_k == "acog")
-	if can_steady and Input.is_action_pressed("sprint") and breath_stamina > 0.04:
-		is_holding_breath = true
-		breath_stamina = maxf(0.0, breath_stamina - delta * 0.25)
-	else:
-		is_holding_breath = false
-		breath_stamina = minf(1.0, breath_stamina + delta * 0.22)
+	# Hold breath: Shift while aiming (sprint is blocked in ADS)
+	aim_ctrl.set_aiming(is_ads and not is_monster_form)
+	aim_ctrl.set_hold_breath(Input.is_action_pressed("sprint"))
+	is_holding_breath = aim_ctrl.hold_breath_weight > 0.5
+	breath_stamina = aim_ctrl.breath_remaining / maxf(aim_ctrl.hold_breath_max_time, 0.01)
 
 
 # ---------------------------------------------------------------------------
@@ -1140,8 +1183,10 @@ func _handle_movement(delta: float) -> void:
 		ads_fov = minf(ads_fov, 40.0)
 	elif opt_k in ["red_dot", "holo", "volt_holo"]:
 		ads_fov = minf(ads_fov, 56.0)
-	target_fov = lerpf(target_fov, ads_fov, _ease_ads())
-	camera.fov = lerpf(camera.fov, target_fov, 1.0 - exp(-8.0 * delta))
+	# The aim controller blends hip -> ADS FOV (and the hold-breath zoom)
+	_hip_fov_smooth = lerpf(_hip_fov_smooth, target_fov, 1.0 - exp(-8.0 * delta))
+	aim_ctrl.hip_fov = _hip_fov_smooth
+	aim_ctrl.ads_fov = ads_fov
 
 
 ## Sprint only counts when the move input is within SPRINT_MAX_ANGLE of forward.
@@ -1204,6 +1249,8 @@ func _start_slide(dir: Vector3, entry_speed: float, crouch_speed: float) -> void
 
 
 func _ease_ads() -> float:
+	if aim_ctrl:
+		return aim_ctrl.ads_weight
 	return ads_t * ads_t * (3.0 - 2.0 * ads_t)
 
 
@@ -1275,6 +1322,7 @@ func _handle_combat_inputs(delta: float) -> void:
 	is_ads = _ads_latched and can_ads
 	var ads_speed := dex_mult() / float(w_cfg.get("ads_time", 0.2))
 	ads_t = move_toward(ads_t, 1.0 if is_ads else 0.0, delta * ads_speed)
+	aim_ctrl.ads_time = 1.0 / maxf(ads_speed, 0.01)
 
 	# --- Weapon Inspect [I] ---
 	if Input.is_action_just_pressed("inspect_weapon") and not is_reloading and not is_sprinting and not is_ads and knife_timer <= 0.0 and swap_state == 0 and grenade_anim_t < 0.0 and not _mantle_active:
@@ -1335,16 +1383,12 @@ func _can_shoot() -> bool:
 
 func current_spread_deg() -> float:
 	var cfg := get_weapon_cfg(get_current_weapon_id())
-	var hip: float = cfg["spread_deg"]
-	var h_speed := Vector2(velocity.x, velocity.z).length()
-	if h_speed > 1.0:
-		hip *= 1.45
-	if is_crouching:
-		hip *= 0.75
-	if not is_on_floor():
-		hip *= 1.9
-	hip += bloom
-	return lerpf(hip, float(cfg["ads_spread_deg"]) + bloom * 0.25, _ease_ads())
+	# Movement / airborne / crouch / ADS spread comes from the aim controller
+	aim_ctrl.base_spread_deg = float(cfg["spread_deg"])
+	aim_ctrl.ads_spread_deg = float(cfg["ads_spread_deg"])
+	var ads_e := _ease_ads()
+	var sp: float = aim_ctrl.compute_spread_deg(velocity, is_on_floor(), is_crouching, ads_e)
+	return sp + bloom * lerpf(1.0, 0.25, ads_e)
 
 
 func _try_fire_weapon(w_id: String, w_cfg: Dictionary) -> void:
@@ -1446,17 +1490,10 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 		ZombieEnemy.broadcast_sound(get_tree(), global_position, shot_rad, true, "gunshot")
 
 	# Recoil
-	var ads_k := lerpf(1.0, 0.6, _ease_ads()) * (0.75 if is_crouching else 1.0)
-	var kick := deg_to_rad(float(w_cfg["recoil_pitch"])) * ads_k
-	var yaw := deg_to_rad(randf_range(-1.0, 1.0) * float(w_cfg["recoil_yaw"])) * ads_k
-	head_pivot.rotation.x = clampf(head_pivot.rotation.x + kick * 0.35, deg_to_rad(-86.0), deg_to_rad(86.0))
-	rotate_y(yaw * 0.35)
-	recoil_view += Vector2(kick * 0.65, yaw * 0.65)
+	# Camera recoil pattern + viewmodel kick springs (WeaponAimController)
+	aim_ctrl.camera_recoil_scale = lerpf(1.0, 0.6, _ease_ads()) * (0.75 if is_crouching else 1.0)
+	aim_ctrl.fire()
 	_post_fire_settle = 0.16
-	recoil_kick.z += 0.03 + kick * 0.6
-	recoil_kick.x += kick * 0.9
-	vm_rot_vel += Vector3(kick * 14.0, yaw * 8.0, randf_range(-1.0, 1.0) * kick * 10.0)
-	vm_vel += Vector3(randf_range(-0.04, 0.04), 0.05, 0.25) * (0.5 + kick * 6.0)
 
 	var spread_deg := current_spread_deg()
 	bloom = minf(bloom + float(w_cfg["bloom"]), 4.5)
@@ -1465,7 +1502,7 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 	var cam_xf := camera.global_transform
 	var cam_origin := cam_xf.origin
 	var cam_fwd := -cam_xf.basis.z
-	var muzzle_world := gun_rig.to_global(Vector3(0, w_cfg["muzzle"].x, -w_cfg["muzzle"].y))
+	var muzzle_world := aim_ctrl.get_muzzle_transform().origin
 	if Net.is_online() and _net_game():
 		_ng.local_shot(w_id, cam_origin + cam_fwd * 42.0)
 
@@ -2350,7 +2387,7 @@ func _fire_pain_drug_dart() -> void:
 				hitmarker_triggered.emit(false, false, true)
 				status_banner_requested.emit("NOCICEPT-X SEDATIVE CLOUD HIT %d TARGETS!" % affected, Color(0.15, 0.98, 0.82))
 
-	_spawn_bullet_tracer(gun_rig.global_position, end_pt, Color(0.14, 1.0, 0.82), 0.014)
+	_spawn_bullet_tracer(aim_ctrl.get_muzzle_transform().origin, end_pt, Color(0.14, 1.0, 0.82), 0.014)
 
 
 # --- SGT. MARCUS COLE: TESLA CONCUSSION CHARGE ---
@@ -2366,7 +2403,7 @@ func _fire_tesla_charge() -> void:
 	if not hit.is_empty():
 		blast_pt = hit["position"]
 
-	_spawn_bullet_tracer(gun_rig.global_position, blast_pt, Color(0.35, 0.82, 1.0), 0.02)
+	_spawn_bullet_tracer(aim_ctrl.get_muzzle_transform().origin, blast_pt, Color(0.35, 0.82, 1.0), 0.02)
 	_spawn_aoe_ring(blast_pt, 6.0, Color(0.35, 0.82, 1.0))
 
 	var hit_cnt := 0
@@ -2811,7 +2848,7 @@ func get_current_weapon_id() -> String:
 
 func _equip_weapon_model(w_id: String) -> void:
 	if is_instance_valid(gun_model):
-		gun_rig.remove_child(gun_model)
+		gun_model.get_parent().remove_child(gun_model)
 		gun_model.queue_free()
 		gun_model = null
 	_computed_ads_valid = false
@@ -2820,7 +2857,7 @@ func _equip_weapon_model(w_id: String) -> void:
 	if ResourceLoader.exists(path):
 		var packed: PackedScene = load(path)
 		gun_model = packed.instantiate()
-		gun_rig.add_child(gun_model)
+		_vm_model_root.add_child(gun_model)
 		vm_parts.clear()
 		for pn in VM_PARTS:
 			var n := gun_model.find_child(pn, true, false) as Node3D
@@ -2845,6 +2882,23 @@ func _equip_weapon_model(w_id: String) -> void:
 			ads_z = minf(ads_z, -0.18 - anchor_in_rig.z)
 			_computed_ads_pos = Vector3(-anchor_in_rig.x, -anchor_in_rig.y, ads_z)
 			_computed_ads_valid = true
+		# Markers for the aim controller: the optic centre and the muzzle
+		var optic_mk := Marker3D.new()
+		optic_mk.name = "OpticSightPoint"
+		if is_instance_valid(sight_anchor):
+			sight_anchor.add_child(optic_mk)
+			aim_ctrl.ads_eye_distance = -(_computed_ads_pos.z + gun_model.scale.z * sight_anchor.position.z)
+		else:
+			gun_model.add_child(optic_mk)
+			optic_mk.position = gun_model.transform.affine_inverse() * Vector3(-base_ads.x, -base_ads.y, 0.0)
+			aim_ctrl.ads_eye_distance = -base_ads.z
+		var muzzle_mk := Marker3D.new()
+		muzzle_mk.name = "MuzzlePoint"
+		gun_model.add_child(muzzle_mk)
+		var mz: Vector2 = cfg["muzzle"]
+		muzzle_mk.position = gun_model.transform.affine_inverse() * Vector3(0.0, mz.x, -mz.y)
+		aim_ctrl.refresh_weapon_points()
+		_configure_aim_for_weapon(w_id, cfg)
 		if upgraded.has(w_id):
 			var sheen := MaterialLib.get_emissive(Color(0.55, 0.25, 1.0), 1.6, 0.28)
 			for m in gun_model.find_children("*", "MeshInstance3D", true, false):
@@ -3025,10 +3079,6 @@ func _animate_viewmodels(delta: float) -> void:
 	recoil_kick = recoil_kick.lerp(Vector3.ZERO, clampf(14.0 * delta, 0.0, 1.0))
 	# View recoil settles smoothly back to aim center after burst ends
 	_post_fire_settle = maxf(0.0, _post_fire_settle - delta)
-	var rec_k := 135.0 if _post_fire_settle <= 0.0 else 95.0
-	var rec_d := 18.0 if _post_fire_settle <= 0.0 else 12.5
-	recoil_view_vel += (-recoil_view * rec_k - recoil_view_vel * rec_d) * delta
-	recoil_view += recoil_view_vel * delta
 
 	var move_amt := clampf(Vector2(velocity.x, velocity.z).length() / 6.0, 0.0, 1.4) if is_on_floor() and not is_sliding else 0.0
 	var bob_scale: float = GameState.viewmodel_bob
@@ -3039,10 +3089,8 @@ func _animate_viewmodels(delta: float) -> void:
 	var lib_ok := ViewmodelAnimLib.is_ready()
 	var cam_anim_pos := Vector3.ZERO
 	var cam_anim_rot := Vector3.ZERO
-	var ads_pos: Vector3 = cfg.get("ads_pos", Vector3(0, -0.075, -0.32))
-	# Going in, the VM_ADS_In clip shapes the hip->sight travel (ease + micro-overshoot)
-	var ads_mix := _ads_clip_progress() if lib_ok and is_ads else ads_e
-	var target_pos := HIP_POS.lerp(ads_pos, ads_mix) + Vector3(bob_x, -bob_y, 0.0)
+	# Hip <-> ADS placement lives in aim_ctrl (WeaponHolder); gun_rig only adds poses
+	var target_pos := HIP_POS + Vector3(bob_x, -bob_y, 0.0)
 	var target_rot := Vector3.ZERO
 	target_rot.z += sin(ads_e * PI) * -0.11
 
@@ -3136,16 +3184,12 @@ func _animate_viewmodels(delta: float) -> void:
 	target_pos += Vector3(0, -0.3, 0.05) * lower
 	target_rot += Vector3(-0.9, 0, 0) * lower
 
-	sway = sway.lerp(Vector2.ZERO, clampf(9.0 * delta, 0.0, 1.0)).limit_length(0.12)
-	var sway_scale := 1.0 - ads_e
-	target_pos += Vector3(-sway.x, sway.y, 0.0) * 0.25 * sway_scale
-	target_rot += Vector3(sway.y, -sway.x * 1.2, -sway.x * 0.8) * sway_scale
 
 	if grenade_anim_t >= 0.0:
 		lower = maxf(lower, 0.9)
 		target_pos += Vector3(0, -0.3 * 0.9, 0)
 
-	# Breathing drift & strafe tilt (zeroed at full ADS so sight stays dead-centered on screen)
+	# Hip idle breathing (ADS breath sway and strafe roll come from aim_ctrl)
 	var breathe := 1.0 - ads_e
 	if lib_ok:
 		var si := ViewmodelAnimLib.sample(ViewmodelAnimLib.IDLE, _vm_time, true)
@@ -3153,7 +3197,6 @@ func _animate_viewmodels(delta: float) -> void:
 		target_rot += ViewmodelAnimLib.rot(si, "Weapon_Root") * breathe
 	else:
 		target_pos += Vector3(sin(_vm_time * 0.9) * 0.0016, sin(_vm_time * 1.8) * 0.0022, 0.0) * breathe
-	target_rot.z += -strafe_input * 0.07 * (1.0 - ads_e)
 
 	_animate_gun_parts(delta, cfg)
 	_animate_grenade_hand(delta)
@@ -3179,13 +3222,18 @@ func _animate_viewmodels(delta: float) -> void:
 	hurt_roll = lerpf(hurt_roll, 0.0, clampf(7.0 * delta, 0.0, 1.0))
 	var lean := -strafe_input * deg_to_rad(STRAFE_ROLL_DEG) + (deg_to_rad(SLIDE_ROLL_DEG) if is_sliding else 0.0)
 	lean += sin(bob_phase * 0.5) * deg_to_rad(0.45) * move_amt * (1.0 - ads_e)
-	# Subtle natural breathing sway only when aiming down sights / scoped (steadied by holding breath)
-	var aim_sway := ads_e * (2.2 if is_scoped() else 0.55) * (0.6 if is_crouching else 1.0) * (0.14 if is_holding_breath else 1.0)
-	var sway_x := (sin(_vm_time * 1.1) * 0.0010 + sin(_vm_time * 2.3) * 0.0003) * aim_sway
-	var sway_y := sin(_vm_time * 0.7 + 1.3) * 0.0010 * aim_sway
 	var roll_k := 1.0 - exp(-(CANCEL_RECOVER_SPEED if _cancel_recover_t > 0.0 else 10.0) * delta)
+	# camera.rotation.x/y also carry aim_ctrl's recoil pattern + scope breath (applied as deltas),
+	# so the clip / landing / hit-punch offsets are applied as deltas too and reported to aim_ctrl
+	# so it doesn't mistake them for the player pulling against recoil.
+	var cam_extra := Vector2(cam_anim_rot.x - deg_to_rad(LAND_PITCH_DEG) * _land_pitch + hit_punch.x, cam_anim_rot.y + hit_punch.y)
+	var cam_extra_d := cam_extra - _cam_extra_applied
+	_cam_extra_applied = cam_extra
+	camera.rotation.x += cam_extra_d.x
+	camera.rotation.y += cam_extra_d.y
+	aim_ctrl.notify_scripted_view_delta(rad_to_deg(cam_extra_d.x), -rad_to_deg(cam_extra_d.y))
 	# hit_punch (incoming-fire camera punch) is added on top, outside the roll lerp, so it can't drift.
-	camera.rotation = Vector3(recoil_view.x + sway_x + cam_anim_rot.x - deg_to_rad(LAND_PITCH_DEG) * _land_pitch + hit_punch.x, recoil_view.y + sway_y + cam_anim_rot.y + hit_punch.y, lerpf(camera.rotation.z - _hit_punch_roll_applied, lean + hurt_roll + cam_spring.x * 0.5 + cam_anim_rot.z, roll_k) + hit_punch.z)
+	camera.rotation.z = lerpf(camera.rotation.z - _hit_punch_roll_applied, lean + hurt_roll + cam_spring.x * 0.5 + cam_anim_rot.z, roll_k) + hit_punch.z
 	_hit_punch_roll_applied = hit_punch.z
 	var cam_bob := Vector3(cos(bob_phase * 0.5) * 0.022, absf(sin(bob_phase)) * 0.024, 0.0) * move_amt * (1.0 - ads_e) * bob_scale
 
@@ -3251,8 +3299,8 @@ func _mark_viewmodel(n: Node) -> void:
 func _eject_casing(is_shell: bool) -> void:
 	if not is_instance_valid(gun_rig) or not gun_rig.visible:
 		return
-	var origin := gun_rig.to_global(Vector3(0.035, 0.045, -0.06))
-	FX.casing(origin, gun_rig.global_basis.x, gun_rig.global_basis.y, is_shell)
+	var origin := _vm_model_root.to_global(Vector3(0.035, 0.045, -0.06))
+	FX.casing(origin, _vm_model_root.global_basis.x, _vm_model_root.global_basis.y, is_shell)
 
 
 func _part(name: String) -> Dictionary:
@@ -3649,6 +3697,10 @@ func _reset_for_respawn(pos: Vector3, invuln: float) -> void:
 	camera.rotation = Vector3.ZERO
 	camera.position = Vector3.ZERO
 	camera.fov = base_fov
+	_hip_fov_smooth = base_fov
+	_cam_extra_applied = Vector2.ZERO
+	if aim_ctrl:
+		aim_ctrl.reset_state()
 	camera.current = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
