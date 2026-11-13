@@ -260,7 +260,7 @@ func _detonate(pos: Vector3, direct_col: Object = null) -> void:
 				var pdmg: float = pvp_damage * falloff + (28.0 if cn == direct_target and cn != shooter else 0.0)
 				var ng := get_tree().get_first_node_in_group("net_game")
 				if ng and Net.is_online():
-					ng.request_pvp_hit(tkey, pdmg, false, weapon_id, pos)
+					ng.request_pvp_hit(tkey, pdmg, false, weapon_id, pos, att_key)
 				else:
 					pvp_dir.apply_pvp_hit(att_key, tkey, pdmg, false, weapon_id, pos)
 				if cn != shooter:
@@ -274,6 +274,11 @@ func _detonate(pos: Vector3, direct_col: Object = null) -> void:
 			shooter.call("add_camera_shake", clampf(1.0 - sd / 18.0, 0.0, 0.65))
 		if any_hit and shooter.has_signal("hitmarker_triggered"):
 			shooter.hitmarker_triggered.emit(false, any_kill, true)
+
+	if Net.is_online():
+		var ng_fx := get_tree().get_first_node_in_group("net_game")
+		if ng_fx and (shooter == get_tree().get_first_node_in_group("player") or (Net.is_host() and shooter is PvpBot)):
+			ng_fx.broadcast_explosion(pos)
 
 	queue_free()
 

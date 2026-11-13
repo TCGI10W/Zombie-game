@@ -25,6 +25,7 @@ var spectated: bool = false # this machine is watching through their eyes
 var extracted: bool = false
 var self_reviving: bool = false
 var crouching: bool = false
+var field_perk: String = "fast_hands"
 var hp_ratio: float = 1.0
 var points: int = 0
 var kills: int = 0
@@ -457,12 +458,18 @@ func _set_flashlight(on: bool) -> void:
 		if not on:
 			return
 		_spot = SpotLight3D.new()
-		_spot.light_color = Color(1.0, 0.95, 0.85)
-		_spot.light_energy = 3.0
-		_spot.spot_range = 26.0
-		_spot.spot_angle = 27.0
-		_spot.spot_angle_attenuation = 0.7
-		_spot.position = Vector3(0, 1.55, -0.3)
+		_spot.light_color = Color(0.95, 0.97, 1.0)
+		_spot.light_energy = 5.2
+		_spot.spot_range = 34.0
+		_spot.spot_angle = 24.0
+		_spot.spot_angle_attenuation = 1.2
+		_spot.spot_attenuation = 0.9
+		_spot.shadow_enabled = false
 		add_child(_spot)
-	_spot.visible = on and not is_dead
+	_spot.position = Vector3(0.06, 1.24 + (-0.25 if crouching else 0.0), -0.35)
+	_spot.visible = on and not is_dead and not is_downed
 	_spot.rotation.x = pitch
+	if is_instance_valid(_gun_vis):
+		var lens := _gun_vis.find_child("FlashLens", true, false) as MeshInstance3D
+		if lens and lens.material_override is StandardMaterial3D:
+			(lens.material_override as StandardMaterial3D).emission_energy_multiplier = 4.0 if _spot.visible else 0.0

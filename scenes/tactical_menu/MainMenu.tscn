@@ -1,0 +1,326 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/tactical_menu/MainMenu.gd" id="1_menu"]
+[ext_resource type="Shader" path="res://scenes/tactical_menu/tactical_hud.gdshader" id="2_hud"]
+
+[sub_resource type="Environment" id="Env_armory"]
+background_mode = 1
+background_color = Color(0.027451, 0.0392157, 0.0588235, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.11, 0.15, 0.2, 1)
+ambient_light_energy = 0.35
+tonemap_mode = 2
+tonemap_exposure = 1.05
+glow_enabled = true
+glow_intensity = 0.55
+glow_strength = 0.9
+glow_bloom = 0.04
+glow_hdr_threshold = 0.9
+volumetric_fog_enabled = true
+volumetric_fog_density = 0.035
+volumetric_fog_albedo = Color(0.55, 0.62, 0.7, 1)
+volumetric_fog_emission = Color(0.012, 0.016, 0.024, 1)
+volumetric_fog_anisotropy = 0.45
+volumetric_fog_length = 24.0
+
+[sub_resource type="ParticleProcessMaterial" id="PPM_dust"]
+emission_shape = 3
+emission_box_extents = Vector3(3.2, 1.3, 2.4)
+direction = Vector3(0, 1, 0)
+spread = 40.0
+initial_velocity_min = 0.01
+initial_velocity_max = 0.05
+gravity = Vector3(0, 0.012, 0)
+scale_min = 0.4
+scale_max = 1.3
+turbulence_enabled = true
+turbulence_noise_strength = 0.35
+turbulence_noise_scale = 3.5
+turbulence_noise_speed_random = 0.15
+
+[sub_resource type="StandardMaterial3D" id="Mat_dust"]
+transparency = 1
+blend_mode = 1
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_color = Color(1, 0.86, 0.66, 0.32)
+billboard_mode = 1
+proximity_fade_enabled = true
+proximity_fade_distance = 0.3
+
+[sub_resource type="QuadMesh" id="Quad_dust"]
+material = SubResource("Mat_dust")
+size = Vector2(0.0055, 0.0055)
+
+[sub_resource type="ShaderMaterial" id="Mat_hud"]
+shader = ExtResource("2_hud")
+shader_parameter/curvature = 0.03
+shader_parameter/aberration = 0.0012
+shader_parameter/hex_alpha = 0.06
+
+[node name="MainMenuRoot" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_menu")
+
+[node name="SubViewportContainer" type="SubViewportContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+stretch = true
+
+[node name="SubViewport" type="SubViewport" parent="SubViewportContainer"]
+own_world_3d = true
+handle_input_locally = false
+msaa_3d = 2
+size = Vector2i(1280, 720)
+render_target_update_mode = 4
+
+[node name="ArmoryWorld3D" type="Node3D" parent="SubViewportContainer/SubViewport"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="SubViewportContainer/SubViewport/ArmoryWorld3D"]
+environment = SubResource("Env_armory")
+
+[node name="WeaponPedestal" type="Node3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
+
+[node name="RimLight_Amber" type="SpotLight3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.6, 2.6, -1.9)
+light_color = Color(1, 0.541176, 0, 1)
+light_energy = 9.0
+light_volumetric_fog_energy = 1.6
+shadow_enabled = true
+spot_range = 6.0
+spot_angle = 24.0
+spot_attenuation = 0.8
+
+[node name="KeyLight_Cyan" type="SpotLight3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.8, 2.7, 1.9)
+light_color = Color(0, 0.898039, 1, 1)
+light_energy = 3.2
+light_volumetric_fog_energy = 0.9
+shadow_enabled = true
+spot_range = 7.0
+spot_angle = 30.0
+spot_attenuation = 0.9
+
+[node name="DustMotes" type="GPUParticles3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+amount = 420
+lifetime = 14.0
+preprocess = 14.0
+visibility_aabb = AABB(-4, -2, -3.5, 8, 5, 7)
+process_material = SubResource("PPM_dust")
+draw_pass_1 = SubResource("Quad_dust")
+
+[node name="CameraRig" type="Node3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.3, 1.5, 2.35)
+
+[node name="MainCamera" type="Camera3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D/CameraRig"]
+current = true
+fov = 42.0
+near = 0.03
+far = 60.0
+
+[node name="CameraTargets" type="Node3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D"]
+
+[node name="Target_Home" type="Marker3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D/CameraTargets"]
+position = Vector3(0.3, 1.5, 2.35)
+rotation = Vector3(-0.1501, 0.2817, 0)
+
+[node name="Target_Multiplayer" type="Marker3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D/CameraTargets"]
+position = Vector3(-2.05, 2.35, 0.45)
+rotation = Vector3(-0.5747, 0.4137, 0)
+
+[node name="Target_Loadout" type="Marker3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D/CameraTargets"]
+position = Vector3(0.46, 1.31, 0.9)
+rotation = Vector3(-0.1074, 0.49, 0)
+
+[node name="Target_Settings" type="Marker3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D/CameraTargets"]
+position = Vector3(0.95, 1.62, 1.05)
+rotation = Vector3(-0.121, -0.6001, 0)
+
+[node name="HUD_Overlay" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="NavRoot" type="Control" parent="HUD_Overlay"]
+layout_mode = 1
+anchors_preset = 4
+anchor_top = 0.5
+anchor_bottom = 0.5
+offset_left = 72.0
+offset_top = -210.0
+offset_right = 472.0
+offset_bottom = 230.0
+rotation = -0.0436332
+mouse_filter = 2
+
+[node name="Header" type="Label" parent="HUD_Overlay/NavRoot"]
+layout_mode = 0
+offset_right = 400.0
+offset_bottom = 22.0
+text = "// DEAD PROTOCOL  ::  TACTICAL OPS NODE 07"
+
+[node name="Title" type="Label" parent="HUD_Overlay/NavRoot"]
+layout_mode = 0
+offset_top = 22.0
+offset_right = 400.0
+offset_bottom = 70.0
+text = "ARMORY"
+
+[node name="NavList" type="VBoxContainer" parent="HUD_Overlay/NavRoot"]
+layout_mode = 0
+offset_top = 96.0
+offset_right = 380.0
+offset_bottom = 440.0
+theme_override_constants/separation = 6
+
+[node name="Btn_Campaign" type="Button" parent="HUD_Overlay/NavRoot/NavList"]
+custom_minimum_size = Vector2(360, 52)
+layout_mode = 2
+
+[node name="Btn_Multiplayer" type="Button" parent="HUD_Overlay/NavRoot/NavList"]
+custom_minimum_size = Vector2(360, 52)
+layout_mode = 2
+
+[node name="Btn_Loadouts" type="Button" parent="HUD_Overlay/NavRoot/NavList"]
+custom_minimum_size = Vector2(360, 52)
+layout_mode = 2
+
+[node name="Btn_Settings" type="Button" parent="HUD_Overlay/NavRoot/NavList"]
+custom_minimum_size = Vector2(360, 52)
+layout_mode = 2
+
+[node name="Btn_Quit" type="Button" parent="HUD_Overlay/NavRoot/NavList"]
+custom_minimum_size = Vector2(360, 52)
+layout_mode = 2
+
+[node name="TelemetryBadge" type="PanelContainer" parent="HUD_Overlay"]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -340.0
+offset_top = 40.0
+offset_right = -48.0
+offset_bottom = 132.0
+grow_horizontal = 0
+rotation = 0.0261799
+mouse_filter = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUD_Overlay/TelemetryBadge"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="RankLabel" type="Label" parent="HUD_Overlay/TelemetryBadge/VBox"]
+layout_mode = 2
+text = "RANK // LVL 50"
+
+[node name="ClockLabel" type="Label" parent="HUD_Overlay/TelemetryBadge/VBox"]
+layout_mode = 2
+text = "00:00:00"
+
+[node name="LatencyRow" type="HBoxContainer" parent="HUD_Overlay/TelemetryBadge/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="LatencyBars" type="Control" parent="HUD_Overlay/TelemetryBadge/VBox/LatencyRow"]
+custom_minimum_size = Vector2(34, 16)
+layout_mode = 2
+
+[node name="LatencyLabel" type="Label" parent="HUD_Overlay/TelemetryBadge/VBox/LatencyRow"]
+layout_mode = 2
+text = "LAT 00ms"
+
+[node name="StatePanel" type="PanelContainer" parent="HUD_Overlay"]
+layout_mode = 1
+anchors_preset = 6
+anchor_left = 1.0
+anchor_top = 0.5
+anchor_right = 1.0
+anchor_bottom = 0.5
+offset_left = -380.0
+offset_top = -40.0
+offset_right = -48.0
+offset_bottom = 90.0
+grow_horizontal = 0
+rotation = 0.0261799
+mouse_filter = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUD_Overlay/StatePanel"]
+layout_mode = 2
+
+[node name="StateTitle" type="Label" parent="HUD_Overlay/StatePanel/VBox"]
+layout_mode = 2
+text = "SECTOR // HOME"
+
+[node name="StateBody" type="Label" parent="HUD_Overlay/StatePanel/VBox"]
+custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
+autowrap_mode = 3
+text = "Armory standing by."
+
+[node name="BottomBar" type="Control" parent="HUD_Overlay"]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -116.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="DescPanel" type="PanelContainer" parent="HUD_Overlay/BottomBar"]
+layout_mode = 0
+offset_left = 72.0
+offset_top = 6.0
+offset_right = 752.0
+offset_bottom = 50.0
+mouse_filter = 2
+
+[node name="DescLabel" type="Label" parent="HUD_Overlay/BottomBar/DescPanel"]
+layout_mode = 2
+text = ""
+
+[node name="TickerClip" type="Control" parent="HUD_Overlay/BottomBar"]
+clip_contents = true
+layout_mode = 0
+offset_left = 72.0
+offset_top = 66.0
+offset_right = 752.0
+offset_bottom = 90.0
+mouse_filter = 2
+
+[node name="TickerLabel" type="Label" parent="HUD_Overlay/BottomBar/TickerClip"]
+layout_mode = 0
+offset_right = 2000.0
+offset_bottom = 24.0
+text = ""
+
+[node name="HUD_PostFX" type="ColorRect" parent="HUD_Overlay"]
+material = SubResource("Mat_hud")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="HoverSfx" type="AudioStreamPlayer" parent="."]
+volume_db = -10.0

@@ -113,6 +113,26 @@ func get_pvp_hotspots() -> Array[Vector3]:
 	return _hotspots
 
 
+func is_point_in_playable_bounds(pos: Vector3, _allow_locked: bool = false) -> bool:
+	return pos.y >= -1.5 and pos.y <= 15.0 and _bounds.grow(-0.55).has_point(Vector2(pos.x, pos.z))
+
+
+func get_safe_respawn_point(from_pos: Vector3) -> Vector3:
+	var b := _bounds.grow(-2.4)
+	var clamped := Vector3(clampf(from_pos.x, b.position.x, b.end.x), 0.2, clampf(from_pos.z, b.position.y, b.end.y))
+	var candidates: Array[Vector3] = [clamped, player_spawn]
+	for h in _hotspots:
+		candidates.append(h)
+	candidates.sort_custom(func(a: Vector3, c: Vector3) -> bool:
+		return a.distance_squared_to(from_pos) < c.distance_squared_to(from_pos)
+	)
+	for cand in candidates:
+		var safe := _scan_clear_ground(cand, "", 0.44)
+		if safe.y > -9000.0:
+			return safe
+	return player_spawn
+
+
 # ---------------------------------------------------------------------------
 # SHARED GEOMETRY & ENVIRONMENT HELPERS
 # ---------------------------------------------------------------------------
@@ -216,7 +236,7 @@ func _add_vista_perimeter(r: Rect2, wall_h: float, wall_mat: Material, cap_mat: 
 	_add_visual_box(Vector3(x1 + t * 0.5, wall_h + 0.06, cz), Vector3(t + 0.14, 0.12, d), cap_mat)
 
 	# Full-height invisible clip above parapet so players/bots/grenades stay in-bounds
-	var inv_h: float = 4.6
+	var inv_h: float = 18.0
 	_add_invisible_collider(Vector3(cx, inv_h * 0.5, z0 - t * 0.5), Vector3(w + t * 2.0, inv_h, t), 0.0)
 	_add_invisible_collider(Vector3(cx, inv_h * 0.5, z1 + t * 0.5), Vector3(w + t * 2.0, inv_h, t), 0.0)
 	_add_invisible_collider(Vector3(x0 - t * 0.5, inv_h * 0.5, cz), Vector3(t, inv_h, d), 0.0)
@@ -323,10 +343,16 @@ func _build_dockyard() -> void:
 		Vector3(0.0, 0.20, -19.0),
 		Vector3(0.0, 0.0, 19.5),
 		Vector3(22.0, 0.0, -19.0),
-		Vector3(-22.0, 0.0, 19.0),
+		Vector3(-17.5, 0.0, 16.5),
 		Vector3(-21.0, 0.0, -18.0),
-		Vector3(21.0, 0.0, 18.0),
+		Vector3(16.5, 0.0, 15.5),
 	]
+	boss_points = {
+		"pier_west": [Vector3(-21.5, 0.0, 0.0)],
+		"pier_east": [Vector3(21.5, 0.0, 0.0)],
+		"helipad": [Vector3(0.0, 0.20, -19.0)],
+		"drydock": [Vector3(0.0, 0.0, 19.5)],
+	}
 
 	_build_map_environment(
 		Color(0.11, 0.36, 0.70), Color(0.66, 0.84, 0.96),
@@ -496,10 +522,16 @@ func _build_black_site() -> void:
 		Vector3(22.5, 0.0, 0.0),
 		Vector3(0.0, 0.0, -22.5),
 		Vector3(0.0, 0.0, 22.5),
-		Vector3(23.0, 0.0, -23.0),
-		Vector3(-23.0, 0.0, 23.0),
+		Vector3(19.0, 0.0, -18.0),
+		Vector3(-23.0, 0.22, 23.0),
 		Vector3(-23.0, 0.0, -23.0),
 	]
+	boss_points = {
+		"cryo_west": [Vector3(-22.5, 0.0, 0.0)],
+		"armory_east": [Vector3(22.5, 0.0, 0.0)],
+		"radar_north": [Vector3(0.0, 0.0, -22.5)],
+		"reactor_south": [Vector3(0.0, 0.0, 22.5)],
+	}
 
 	_build_map_environment(
 		Color(0.16, 0.44, 0.78), Color(0.80, 0.90, 0.98),
@@ -690,11 +722,17 @@ func _build_quarry() -> void:
 		Vector3(23.5, 0.0, 0.0),
 		Vector3(0.0, 0.22, -21.0),
 		Vector3(0.0, 0.0, 21.0),
-		Vector3(24.0, 0.0, -22.0),
+		Vector3(19.0, 0.0, -17.5),
 		Vector3(-24.0, 0.0, 22.0),
-		Vector3(-24.0, 0.0, -22.0),
+		Vector3(-19.0, 0.0, -17.5),
 		Vector3(24.0, 0.0, 22.0),
 	]
+	boss_points = {
+		"convoy_west": [Vector3(-23.5, 0.0, 0.0)],
+		"crusher_east": [Vector3(23.5, 0.0, 0.0)],
+		"derrick_north": [Vector3(0.0, 0.22, -21.0)],
+		"depot_south": [Vector3(0.0, 0.0, 21.0)],
+	}
 
 	_build_map_environment(
 		Color(0.20, 0.48, 0.86), Color(0.96, 0.76, 0.50),

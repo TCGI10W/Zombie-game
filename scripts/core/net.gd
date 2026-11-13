@@ -12,6 +12,7 @@ extends Node
 # a bad connection. Gameplay sync lives in scripts/net/net_game.gd.
 
 signal lobby_changed()
+signal match_config_changed()
 signal status_changed(text: String)
 signal session_ended(reason: String)
 
@@ -138,12 +139,11 @@ func count_on_team(team_id: int) -> int:
 
 
 func pick_open_team(preferred: int = 0) -> int:
-	var t_count: int = GameState.pvp_team_count()
-	var cap: int = GameState.pvp_max_per_team()
-	var pref: int = clampi(preferred, 0, t_count - 1)
-	if count_on_team(pref) < cap:
-		return pref
-	var best_t := pref
+	var t_count: int = maxi(1, GameState.pvp_team_count())
+	var cap: int = maxi(1, GameState.pvp_max_per_team())
+	if preferred >= 0 and preferred < t_count and count_on_team(preferred) < cap:
+		return preferred
+	var best_t := 0
 	var best_n := 9999
 	for t in range(t_count):
 		var c := count_on_team(t)
@@ -201,6 +201,7 @@ func host_direct(port: int = PORT) -> void:
 		_fail("COULD NOT OPEN PORT %d (ERROR %d)" % [port, err])
 		return
 	_start_peer(peer, Mode.HOST, "enet")
+	sync_match_config()
 	_set_status("HOSTING ON PORT %d — FRIENDS JOIN WITH YOUR IP" % port)
 
 
@@ -231,6 +232,7 @@ func _on_lobby_created(result: int, lid: int) -> void:
 		_fail("STEAM NETWORKING ERROR %d" % err)
 		return
 	_start_peer(peer, Mode.HOST, "steam")
+	sync_match_config()
 	steam.setRichPresence("steam_display", "#Status")
 	steam.setRichPresence("connect", "+connect_lobby %d" % lid)
 	_set_status("LOBBY READY — INVITE FRIENDS THROUGH STEAM")
@@ -442,6 +444,8 @@ func _apply_match_config(cfg: Dictionary) -> void:
 	var gm: String = String(cfg.get("game_mode", GameState.game_mode))
 	if gm in ["casual", "infinite", "horror", "overdrive", "pvp"]:
 		GameState.game_mode = gm
+		if gm != "pvp":
+			GameState.last_pve_mode = gm
 	var pm: String = String(cfg.get("pvp_mode", GameState.pvp_mode))
 	if GameState.PVP_MODES.has(pm):
 		GameState.pvp_mode = pm
@@ -483,12 +487,14 @@ func sync_match_config() -> void:
 	if changed:
 		_c_players.rpc(players)
 	_c_match_config.rpc(_build_match_config())
+	match_config_changed.emit()
 	lobby_changed.emit()
 
 
 @rpc("authority", "call_remote", "reliable")
 func _c_match_config(cfg: Dictionary) -> void:
 	_apply_match_config(cfg)
+	match_config_changed.emit()
 	lobby_changed.emit()
 
 

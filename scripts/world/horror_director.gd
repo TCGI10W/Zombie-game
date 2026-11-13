@@ -161,7 +161,9 @@ func _sound_scare() -> void:
 	match randi() % 9:
 		0:
 			_play_at("zombie_step_1", pos, 2.0, 0.8)
-			get_tree().create_timer(0.45).timeout.connect(func(): _play_at("zombie_step_2", pos + back * -0.6, 3.0, 0.8))
+			get_tree().create_timer(0.45).timeout.connect(func():
+				if is_instance_valid(self) and is_inside_tree():
+					_play_at("zombie_step_2", pos + back * -0.6, 3.0, 0.8))
 		1:
 			_play_at("whisper_eerie", pos, -2.0, randf_range(0.92, 1.08))
 		2:

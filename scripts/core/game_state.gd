@@ -81,6 +81,7 @@ var graphics_quality: int = 2 # 0 low, 1 medium, 2 high
 var vsync_on: bool = true
 var show_fps: bool = false
 var menu_sound: bool = true # main-menu ambience + UI sounds
+var menu_start_page: String = "" # page the full main menu opens on once (set by the tactical front menu)
 var ads_sens_mult: float = 0.85
 var sprint_mode: int = 0 # 0=Hold (+double-tap Tac-Sprint), 1=Toggle Sprint, 2=Auto Tac-Sprint
 var ads_mode: int = 0 # 0=Hold ADS, 1=Toggle ADS

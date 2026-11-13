@@ -323,7 +323,9 @@ func _process(delta: float) -> void:
 		_blitz_spawned_round = GameState.current_round
 		var od_mid := _od()
 		if od_mid and od_mid.has_method("spawn_blitz_zone"):
-			od_mid.spawn_blitz_zone(arena, player)
+			var bz_pos: Vector3 = od_mid.spawn_blitz_zone(arena, player)
+			if Net.is_online() and bz_pos != Vector3.INF:
+				_c_blitz_pod.rpc(bz_pos)
 
 	# Hound raid: dogs arrive in lightning strikes around the player
 	if hounds_to_spawn > 0 and alive_enemies < 6 + GameState.current_round / 5 + 2 * (Net.player_count() - 1):
@@ -366,6 +368,8 @@ func _process(delta: float) -> void:
 			var od_end := _od()
 			if od_end and od_end.has_method("clear_blitz_zone"):
 				od_end.clear_blitz_zone()
+			if Net.is_online():
+				_c_clear_blitz_pod.rpc()
 		if weather and weather.storm:
 			weather.set_storm(false)
 		intermission_timer = 12.0 if GameState.is_overdrive() else 8.0
@@ -619,6 +623,14 @@ func _on_enemy_died(enemy: ZombieEnemy, _was_headshot: bool) -> void:
 	_emit_wave_status()
 	if enemy.tier >= 3 and not enemy.is_boss:
 		_commander_slain(enemy)
+
+	if (not Net.is_online() or Net.is_host()) and not enemy.is_boss and drops_this_round < 4:
+		kills_until_drop -= 1
+		if kills_until_drop <= 0:
+			kills_until_drop = randi_range(9, 15)
+			drops_this_round += 1
+			var pu_pool := ["max_ammo", "double_points", "insta_kill", "nuke", "carpenter"]
+			_spawn_powerup(pu_pool[randi() % pu_pool.size()], enemy.global_position)
 
 	if enemy.is_boss:
 		var remaining: Array[ZombieEnemy] = []
@@ -1395,7 +1407,25 @@ func _banner_all(text: String, col: Color) -> void:
 		_c_banner.rpc(text, col)
 
 
+@rpc("authority", "call_remote", "reliable")
+func _c_blitz_pod(pos: Vector3) -> void:
+	var od := _od()
+	if od and od.has_method("spawn_blitz_zone_at"):
+		od.spawn_blitz_zone_at(pos, player)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _c_clear_blitz_pod() -> void:
+	var od := _od()
+	if od and od.has_method("clear_blitz_zone"):
+		od.clear_blitz_zone()
+
+
 func spawn_crimson_reborn(pos: Vector3) -> ZombieEnemy:
+	if Net.is_online() and not Net.is_host():
+		return null
+	if arena and arena.has_method("find_clear_ground_point"):
+		pos = arena.find_clear_ground_point(pos, "", 0.40)
 	var z := ZombieEnemy.new()
 	z.add_to_group("enemies")
 	enemies_container.add_child(z)
@@ -1409,4 +1439,6 @@ func spawn_crimson_reborn(pos: Vector3) -> ZombieEnemy:
 	z.make_crimson_reborn()
 	z.died.connect(_on_enemy_died)
 	alive_enemies += 1
+	if Net.is_online() and _ng():
+		_ng().register_zombie(z, {"k": "z", "r": maxi(1, GameState.current_round), "v": "sprinter", "t": z.tier})
 	return z
