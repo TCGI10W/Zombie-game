@@ -198,6 +198,7 @@ static func _add_socket(parent: Node3D, sock_name: String, pos: Vector3, label_t
 static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -> void:
 	if not is_instance_valid(gun_model):
 		return
+	TacticalSkin.apply(gun_model)  # ripstop sleeves, suede gloves, carbon knuckles
 	var old_dec := gun_model.get_node_or_null("CustomDecor")
 	if is_instance_valid(old_dec):
 		old_dec.queue_free()

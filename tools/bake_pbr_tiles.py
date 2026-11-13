@@ -8,6 +8,9 @@ projection, so each material is baked here onto a flat square of a real-world
 size, then made seamless (offset cross-fade) and given a height map rebuilt
 from its normal map.
 
+Also bakes the emoji mask and LED visor as flat face decals (mask_emoji_*,
+visor_emoji_*).
+
 Run headless from the project folder (PowerShell):
   & 'D:\\blender.exe' -b --python tools/bake_pbr_tiles.py
   python tools/tune_texture_imports.py
@@ -26,6 +29,7 @@ sys.path.insert(0, HERE)
 import generate_tactical_pbr as tac  # noqa: E402
 import generate_character_pbr as char  # noqa: E402
 import generate_gear_pbr as gear  # noqa: E402
+import generate_mask_pbr as mask  # noqa: E402
 
 OUT_DIR = os.path.join(os.path.dirname(HERE), "assets", "textures")
 
@@ -44,8 +48,20 @@ TILES = {
     "gear_hardware": (gear.build_hardware, 0.1, "floor", 0.0),
 }
 
+# Face decals: baked flat in the same front projection the mask materials use,
+# so texture (u, v) = position on the face. Godot builds curved shells with
+# matching UVs (scripts/core/tactical_skin.gd).
+# prefix: (builder(stencil_img, led_img), width, height, centre z, emission?)
+DECALS = {
+    "mask_emoji": (lambda st, led: mask.build_ballistic_mask(st, "offwhite"),
+                   mask.STENCIL_W, mask.STENCIL_H, mask.STENCIL_Z, False),
+    "visor_emoji": (lambda st, led: mask.build_balaclava(led, "amber"),
+                    mask.VISOR_W * 0.96, mask.VISOR_H * 0.94, mask.VISOR_Z, True),
+}
+
 TILE_NEUTRALIZE = dict(tac.NEUTRALIZE)
 TILE_NEUTRALIZE["albedo"] = ("Metallic", "Coat Weight", "Sheen Weight", "Subsurface Weight")
+TILE_NEUTRALIZE["emission"] = (("Emission Strength", 1.0),)
 
 
 def spawn_tile(mat, size, orient, z0):
@@ -57,6 +73,22 @@ def spawn_tile(mat, size, orient, z0):
         bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
         for v in ob.data.vertices:
             v.co.z += size * 0.5 + z0
+    ob.data.materials.append(mat)
+    return ob
+
+
+def spawn_decal(mat, width, height, z_center):
+    """Flat card in front of the test-head origin (object Y = -0.12), so the
+    mask shader's front projection maps it 1:1 onto the card's UVs."""
+    bpy.ops.mesh.primitive_plane_add(size=1.0, location=(0.0, 0.0, 0.0))
+    ob = bpy.context.active_object
+    ob.name = "DECAL_" + mat.name
+    ob.rotation_euler = (math.radians(90.0), 0.0, 0.0)
+    ob.scale = (width, height, 1.0)
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    for v in ob.data.vertices:
+        v.co.y = -0.12
+        v.co.z += z_center
     ob.data.materials.append(mat)
     return ob
 
@@ -140,6 +172,19 @@ def finish_tile(prefix, mat_name, stage_dir):
     return out
 
 
+def finish_decal(prefix, mat_name, stage_dir, emission):
+    suffixes = [("albedo", "albedo"), ("roughness", "rough"), ("normal", "normal")]
+    if emission:
+        suffixes.append(("emission", "emission"))
+    for src_suffix, dst_suffix in suffixes:
+        data = read_png(os.path.join(stage_dir, "%s_%s.png" % (mat_name, src_suffix)))
+        if dst_suffix == "normal":
+            data = renormalize(data)
+        path = os.path.join(OUT_DIR, "%s_%s.png" % (prefix, dst_suffix))
+        write_png(path, data)
+        print("Exported %s" % path)
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     only = None
@@ -152,6 +197,7 @@ def main():
         elif a == "--samples":
             samples = int(argv[i + 1])
     prefixes = [p for p in TILES if only is None or p in only]
+    decals = [p for p in DECALS if only is None or p in only]
 
     stage = tempfile.mkdtemp(prefix="pbr_tiles_")
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -164,7 +210,19 @@ def main():
         tac.bake_pbr_to_godot(output_dir=bake_dir, size=size, samples=samples,
                               materials=[mat], neutralize=TILE_NEUTRALIZE)
         finish_tile(prefix, mat.name, bake_dir)
-    print("[tiles] %d tile sets written to %s" % (len(prefixes), OUT_DIR))
+    for prefix in decals:
+        builder, w, h, zc, emission = DECALS[prefix]
+        tac.clear_scene()
+        stencil = mask.to_image("TEX_Emoji_Stencil_Alpha", mask.draw_stencil())
+        led = mask.to_image("TEX_Emoji_LED_Matrix", mask.draw_led_matrix())
+        mat = builder(stencil, led)
+        spawn_decal(mat, w, h, zc)
+        bake_dir = os.path.join(stage, prefix) + os.sep
+        passes = tac.PASSES + ((tac.EMISSION_PASS,) if emission else ())
+        tac.bake_pbr_to_godot(output_dir=bake_dir, size=size, samples=samples,
+                              materials=[mat], neutralize=TILE_NEUTRALIZE, passes=passes)
+        finish_decal(prefix, mat.name, bake_dir, emission)
+    print("[tiles] %d tile sets and %d decals written to %s" % (len(prefixes), len(decals), OUT_DIR))
 
 
 if __name__ == "__main__":

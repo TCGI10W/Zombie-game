@@ -436,12 +436,14 @@ func _build_camera_and_viewmodels() -> void:
 	camera.add_child(grenade_rig)
 	if ResourceLoader.exists("res://assets/models/vm_grenade_hand.glb"):
 		grenade_rig.add_child((load("res://assets/models/vm_grenade_hand.glb") as PackedScene).instantiate())
+		TacticalSkin.apply(grenade_rig)
 
 	knife_rig = Node3D.new()
 	knife_rig.visible = false
 	camera.add_child(knife_rig)
 	if ResourceLoader.exists("res://assets/models/vm_knife.glb"):
 		knife_rig.add_child((load("res://assets/models/vm_knife.glb") as PackedScene).instantiate())
+		TacticalSkin.apply(knife_rig)
 
 	monster_claw_rig = Node3D.new()
 	monster_claw_rig.position = Vector3(0.0, -0.18, -0.36)
