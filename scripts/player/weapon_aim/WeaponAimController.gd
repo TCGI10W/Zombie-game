@@ -59,6 +59,9 @@ signal breath_exhausted
 @export var hold_breath_max_time: float = 3.5
 ## Seconds to refill from empty after letting go.
 @export var hold_breath_recharge_time: float = 2.5
+## Also sway the camera itself by the breath figure-eight (x this factor).
+## Use for scopes that hide the viewmodel; 0 = gun only.
+@export var camera_breath_scale: float = 0.0
 
 @export_group("Camera Recoil")
 @export var apply_camera_recoil: bool = true
@@ -132,6 +135,9 @@ var current_spread_deg: float = 3.2
 var hold_breath_weight: float = 0.0
 var breath_remaining: float = 3.5
 var shot_index: int = 0
+## Rest transform of this node's parent in camera space, when the holder is not
+## a direct child of the camera (e.g. under an animated pose node).
+var parent_rest_in_camera: Transform3D = Transform3D.IDENTITY
 
 var camera: Camera3D
 var sway_pivot: Node3D
@@ -151,6 +157,7 @@ var _hold_breath_input: bool = false
 var _time_since_shot: float = 999.0
 var _recoil_target: Vector2 = Vector2.ZERO
 var _recoil_applied: Vector2 = Vector2.ZERO
+var _breath_cam_applied: Vector2 = Vector2.ZERO
 var _last_view: Vector2 = Vector2.ZERO
 var _have_last_view: bool = false
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -205,7 +212,7 @@ func refresh_weapon_points() -> void:
 		return
 	optic_point = model.find_child(optic_point_name, true, false) as Node3D
 	muzzle_point = model.find_child(muzzle_point_name, true, false) as Node3D
-	if optic_point == null:
+	if optic_point == null and model.get_child_count() > 0:
 		push_warning("WeaponAimController: no %s under %s" % [optic_point_name, model.name])
 
 
@@ -301,7 +308,23 @@ func compute_ads_transform() -> Transform3D:
 	var model_to_optic: Transform3D = model.global_transform.affine_inverse() * optic_point.global_transform
 	var optic_in_holder: Vector3 = (_sway_rest * _recoil_rest * model.transform * model_to_optic).origin
 	var eye_point: Vector3 = Vector3(0.0, 0.0, -ads_eye_distance)
-	return Transform3D(ads_basis, eye_point - ads_basis * optic_in_holder)
+	var in_camera: Transform3D = Transform3D(ads_basis, eye_point - ads_basis * optic_in_holder)
+	return parent_rest_in_camera.affine_inverse() * in_camera
+
+
+## Clears recoil, kick, sway and breath state (respawn, teleport).
+func reset_state() -> void:
+	for s: Spring3D in [camera_spring, kick_position_spring, kick_rotation_spring, sway_rotation_spring, sway_position_spring]:
+		s.reset()
+	_recoil_target = Vector2.ZERO
+	_recoil_applied = Vector2.ZERO
+	_breath_cam_applied = Vector2.ZERO
+	_have_last_view = false
+	_time_since_shot = 999.0
+	shot_index = 0
+	hold_breath_weight = 0.0
+	breath_remaining = hold_breath_max_time
+	_breath_exhausted = false
 
 
 # ---------------------------------------------------------------- update
@@ -442,8 +465,10 @@ func _update_camera_recoil(delta: float) -> void:
 	camera_spring.target = Vector3(_recoil_target.x, _recoil_target.y, 0.0)
 	var p: Vector3 = camera_spring.update(delta)
 	var offset: Vector2 = Vector2(p.x, p.y)
-	var d: Vector2 = offset - _recoil_applied
+	var breath_cam: Vector2 = _breath_offset() * camera_breath_scale
+	var d: Vector2 = (offset - _recoil_applied) + (breath_cam - _breath_cam_applied)
 	_recoil_applied = offset
+	_breath_cam_applied = breath_cam
 	if d.length_squared() < 1e-12:
 		return
 	if apply_camera_recoil and camera != null:
@@ -483,13 +508,18 @@ func _update_sway(delta: float, view_delta: Vector2) -> void:
 	var rot: Vector3 = sway_rotation_spring.update(delta)
 	var pos: Vector3 = sway_position_spring.update(delta)
 
-	# Breath: 0.4 Hz figure-eight, only in ADS, steadied by holding breath.
-	var w: float = TAU * breath_sway_frequency * _breath_time
-	var breath_amt: float = ads_weight * (1.0 - hold_breath_steady * hold_breath_weight)
-	rot.x += sin(2.0 * w) * breath_sway_amplitude_deg.x * breath_amt
-	rot.y += sin(w) * breath_sway_amplitude_deg.y * breath_amt
+	var breath: Vector2 = _breath_offset()
+	rot.x += breath.x
+	rot.y += breath.y
 
 	sway_pivot.transform = _sway_rest * Transform3D(_euler_deg(rot), pos)
+
+
+## Breath sway (deg): 0.4 Hz figure-eight, only in ADS, steadied by holding breath.
+func _breath_offset() -> Vector2:
+	var w: float = TAU * breath_sway_frequency * _breath_time
+	var amt: float = ads_weight * (1.0 - hold_breath_steady * hold_breath_weight)
+	return Vector2(sin(2.0 * w) * breath_sway_amplitude_deg.x, sin(w) * breath_sway_amplitude_deg.y) * amt
 
 
 func _update_kick(delta: float) -> void:
