@@ -449,20 +449,21 @@ NEUTRALIZE = {
 
 
 def _neutralize(mat, socket_names):
-    """Temporarily unlink and zero the given Principled inputs.
-    Returns a restore callback."""
+    """Temporarily unlink the given Principled inputs and set them to 0, or to
+    v for a (name, v) entry. Returns a restore callback."""
     nt = mat.node_tree
     saved = []
     for n in nt.nodes:
         if n.bl_idname != "ShaderNodeBsdfPrincipled":
             continue
-        for name in socket_names:
+        for entry in socket_names:
+            name, value = entry if isinstance(entry, tuple) else (entry, 0.0)
             sock = n.inputs[name]
             src = [l.from_socket for l in sock.links]
             saved.append((sock, src, sock.default_value))
             for l in list(sock.links):
                 nt.links.remove(l)
-            sock.default_value = 0.0
+            sock.default_value = value
 
     def restore():
         for sock, src, val in saved:
@@ -472,12 +473,24 @@ def _neutralize(mat, socket_names):
     return restore
 
 
+# suffix, bake type, colorspace, extra operator kwargs
+PASSES = (
+    ("albedo", "DIFFUSE", "sRGB", {"pass_filter": {"COLOR"}}),
+    ("roughness", "ROUGHNESS", "Non-Color", {}),
+    ("normal", "NORMAL", "Non-Color", {"normal_space": "TANGENT", "normal_r": "POS_X",
+                                       "normal_g": "POS_Y", "normal_b": "POS_Z"}),
+)
+# Optional emission color map; neutralize "Emission Strength" to 1.0 for it so
+# the PNG holds the color and the strength becomes Godot's emission energy.
+EMISSION_PASS = ("emission", "EMIT", "sRGB", {})
+
+
 def bake_pbr_to_godot(output_dir="//godot_textures/", size=2048, samples=32, materials=None,
-                      neutralize=None):
+                      neutralize=None, passes=PASSES):
     """Bake albedo / roughness / normal PNGs for every material in `materials`
     (default: the four tactical materials) from the object that wears it.
     `neutralize` maps a pass suffix to the Principled inputs zeroed while it
-    bakes (default: NEUTRALIZE)."""
+    bakes (default: NEUTRALIZE); `passes` lists the maps to bake (default: PASSES)."""
     if neutralize is None:
         neutralize = NEUTRALIZE
     out_dir = bpy.path.abspath(output_dir)
@@ -495,14 +508,6 @@ def bake_pbr_to_godot(output_dir="//godot_textures/", size=2048, samples=32, mat
 
     if materials is None:
         materials = [bpy.data.materials[n] for n in MATERIAL_NAMES if n in bpy.data.materials]
-
-    passes = (
-        # suffix, bake type, colorspace, extra operator kwargs
-        ("albedo", "DIFFUSE", "sRGB", {"pass_filter": {"COLOR"}}),
-        ("roughness", "ROUGHNESS", "Non-Color", {}),
-        ("normal", "NORMAL", "Non-Color", {"normal_space": "TANGENT", "normal_r": "POS_X",
-                                           "normal_g": "POS_Y", "normal_b": "POS_Z"}),
-    )
 
     written = []
     for mat in materials:
