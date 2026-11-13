@@ -133,8 +133,9 @@ static func _resolve_camo_mats(w_id: String, cfg: Dictionary) -> Dictionary:
 
 	var primary_mat := _pbr_mat(tex_name, uv_s, body_tint, rough, met)
 	var barrel_mat := _pbr_mat("panzer_steel", 3.4, Color(0.30, 0.33, 0.38), 0.30, 0.86)
-	var steel_dark := _pbr_mat("gunmetal", 4.0, Color(0.20, 0.22, 0.25), 0.36, 0.78)
-	var grip_mat := _pbr_mat("leather", 5.2, weapon_accent.lerp(Color(0.24, 0.24, 0.26), 0.45), 0.70, 0.10)
+	# Parkerized steel and knurled polymer tiles from tools/bake_pbr_tiles.py
+	var steel_dark := _pbr_mat("tac_gunmetal", 4.0, Color(0.92, 0.94, 0.98), 0.85, 0.55)
+	var grip_mat := _pbr_mat("tac_polymer", 5.0, Color(1.0, 1.0, 1.0).lerp(Color(weapon_accent.r * 4.0, weapon_accent.g * 4.0, weapon_accent.b * 4.0), 0.15), 1.0, 0.0)
 	var wrap_mat := _pbr_mat("fabric", 5.6, Color(0.24, 0.26, 0.24), 0.85, 0.05)
 
 	var accent_mat: StandardMaterial3D
@@ -144,6 +145,9 @@ static func _resolve_camo_mats(w_id: String, cfg: Dictionary) -> Dictionary:
 		accent_mat = _pbr_mat("gunmetal", 3.8, Color(0.14, 0.14, 0.17), 0.32, 0.84)
 	elif camo_id == "crimson":
 		accent_mat = _pbr_mat("gunmetal", 3.8, Color(0.18, 0.15, 0.17), 0.38, 0.72)
+	elif camo_id == "parkerized" or camo_id == "polymer":
+		# Baked tactical tiles are already dark: keep accents on the same family.
+		accent_mat = _pbr_mat("tac_gunmetal", 3.8, Color(0.8, 0.82, 0.86), 0.9, 0.5)
 	elif camo_id == "panzer":
 		accent_mat = _pbr_mat("gunmetal", 3.8, Color(0.22, 0.25, 0.29), 0.34, 0.76)
 	else:

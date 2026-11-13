@@ -590,13 +590,23 @@ const CLASS_LABELS := {
 	"wonder": "WONDER",
 }
 
-const WEAPON_CAMO_ORDER: Array[String] = ["factory", "panzer", "woodland", "desert", "arctic", "crimson", "survivor", "gilded"]
+const WEAPON_CAMO_ORDER: Array[String] = ["factory", "parkerized", "polymer", "panzer", "woodland", "desert", "arctic", "crimson", "survivor", "gilded"]
 
 const WEAPON_CAMOS := {
 	"factory": {
 		"id": "factory", "name": "FACTORY ISSUE", "short": "FACTORY", "tex": "gunmetal", "uv": 3.2,
 		"tint": Color(1.0, 1.0, 1.0), "use_weapon_tint": true, "rough": 0.42, "met": 0.72,
 		"swatch_a": Color(0.22, 0.25, 0.29), "swatch_b": Color(0.13, 0.15, 0.18),
+	},
+	"parkerized": {
+		"id": "parkerized", "name": "PARKERIZED STEEL", "short": "PARKERIZED", "tex": "tac_gunmetal", "uv": 4.0,
+		"tint": Color(1.0, 1.0, 1.0), "use_weapon_tint": false, "rough": 0.9, "met": 0.55,
+		"swatch_a": Color(0.20, 0.22, 0.25), "swatch_b": Color(0.09, 0.10, 0.12),
+	},
+	"polymer": {
+		"id": "polymer", "name": "KNURLED POLYMER", "short": "POLYMER", "tex": "tac_polymer", "uv": 5.0,
+		"tint": Color(1.0, 1.0, 1.0), "use_weapon_tint": false, "rough": 1.0, "met": 0.0,
+		"swatch_a": Color(0.14, 0.15, 0.17), "swatch_b": Color(0.06, 0.07, 0.08),
 	},
 	"panzer": {
 		"id": "panzer", "name": "BRUSHED TITANIUM", "short": "TITANIUM", "tex": "panzer_steel", "uv": 2.8,

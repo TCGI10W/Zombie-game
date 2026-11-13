@@ -96,8 +96,8 @@ func _ready() -> void:
 
 
 func _init_base_materials() -> void:
-	m_conc = MaterialLib.get_world("concrete", 0.5, Color(0.78, 0.8, 0.84), 0.0, 1.0, 0.0, 0.55)
-	m_dark_conc = MaterialLib.get_world("concrete", 0.5, Color(0.5, 0.51, 0.55), 0.0, 1.0, 0.0, 0.4)
+	m_conc = MaterialLib.get_world("tac_concrete", 0.5, Color(0.9, 0.92, 0.95), 0.0, 1.0, 0.0, 0.55)
+	m_dark_conc = MaterialLib.get_world("tac_concrete", 0.5, Color(0.6, 0.61, 0.65), 0.0, 1.0, 0.0, 0.4)
 	m_metal = MaterialLib.get_world("rusted_metal", 0.5, Color(0.85, 0.82, 0.8), 0.35, 0.9, 0.0, 0.25)
 	m_wood = MaterialLib.get_world("wood_planks", 0.5, Color(0.9, 0.85, 0.78), 0.0, 1.0, 0.0, 0.3)
 	m_stone = MaterialLib.get_world("concrete", 0.4, Color(0.66, 0.62, 0.58), 0.0, 1.0, 0.0, 0.6)
@@ -346,7 +346,7 @@ func _build_ground() -> void:
 	nav_region.name = "NavRegion"
 	add_child(nav_region)
 	_add_static_box(Vector3(2.5, -0.25, -7.5), Vector3(150.0, 0.5, 140.0),
-		MaterialLib.get_world("asphalt", 0.33, Color(0.88, 0.90, 0.96), 0.05, 1.0, 1.0, 0.0, true))
+		MaterialLib.get_world("tac_asphalt", 0.33, Color(0.88, 0.90, 0.96), 0.05, 1.0, 1.0, 0.0, true))
 	var tile := MaterialLib.get_world("concrete_floor", 0.5, Color(0.56, 0.57, 0.6), 0.0, 1.0, 0.0, 0.0, true)
 	_add_floor_tile(Vector3(1, 0, -31), Vector2(18, 30), tile)
 	_add_floor_tile(Vector3(-14, 0, -33), Vector2(12, 10), tile)
