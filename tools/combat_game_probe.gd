@@ -114,7 +114,6 @@ func _run() -> void:
 	while frames < 60:
 		await physics_frame
 		frames += 1
-		if frames < 4:
 		if mgr != null and mgr.active_projectile_count() == 0 and float(zf.get("hp")) < hpf:
 			break
 	var dfar: float = hpf - float(zf.get("hp"))
@@ -122,6 +121,18 @@ func _run() -> void:
 	var r2: float = dfar / maxf(0.001, float(deltas["open"]))
 	check("projectile hit with falloff at 80 m", dfar > 0.0 and absf(r2 - want) < 0.03, "ratio %.3f want %.3f frames %d" % [r2, want, frames])
 	check("delayed hitmarker emitted", markers.size() == mk0 + 1, str(markers.slice(mk0)))
+
+	# Player bullets on a combat-module HitboxComponent dummy (open lane, 15 m)
+	var dummy_hc: HealthComponent = scene.call("get_health", "open")
+	dummy_hc.max_health = 10000.0
+	dummy_hc.revive()
+	var hs_mult: float = float(cfg.get("headshot_mult", -1.0))
+	var head_hb: HitboxComponent = scene.call("get_hitbox", "open", "head")
+	var hp_d: float = dummy_hc.health
+	var out_d: Dictionary = p.call("_fire_ray", Vector3(head_hb.global_position.x, head_hb.global_position.y, 0), Vector3(0, 0, -1), cfg, base, false)
+	var dealt_d: float = hp_d - dummy_hc.health
+	check("player bullet hits HitboxComponent head with weapon headshot_mult", bool(out_d["headshot"]) and absf(dealt_d - base * hs_mult) < 0.01,
+		"dealt %.2f want %.2f" % [dealt_d, base * hs_mult])
 
 	# HUD wiring
 	var fx: CombatHUDFeedback = hud.get("combat_fx") as CombatHUDFeedback

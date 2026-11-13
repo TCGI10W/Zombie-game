@@ -55,6 +55,7 @@ class Bullet:
 	var damage: float = 0.0
 	var base_damage: float = 0.0
 	var pen: float = 0.0
+	var headshot_mult: float = -1.0
 	var traveled: float = 0.0
 	var age: float = 0.0
 	var is_projectile: bool = false
@@ -148,7 +149,7 @@ static func estimate_drop(distance: float) -> float:
 ## For projectiles `hits` is filled in later (same Array instance) and projectile_finished fires.
 func fire(origin: Vector3, direction: Vector3, base_damage: float,
 		penetration_power: float = 0.75, shooter: Node = null,
-		extra_exclude: Array[RID] = []) -> Dictionary:
+		extra_exclude: Array[RID] = [], headshot_mult: float = -1.0) -> Dictionary:
 	var dir: Vector3 = direction.normalized()
 	var b := Bullet.new()
 	b.id = _next_id
@@ -156,6 +157,7 @@ func fire(origin: Vector3, direction: Vector3, base_damage: float,
 	b.damage = base_damage
 	b.base_damage = base_damage
 	b.pen = penetration_power
+	b.headshot_mult = headshot_mult
 	b.shooter = shooter
 	b.exclude = extra_exclude.duplicate()
 	if shooter is CollisionObject3D:
@@ -316,7 +318,7 @@ func _trace_segment(b: Bullet, from: Vector3, to: Vector3) -> bool:
 func _register_flesh_hit(b: Bullet, hb: HitboxComponent, point: Vector3, normal: Vector3,
 		dir: Vector3, distance: float) -> void:
 	var falloff: float = damage_falloff(distance)
-	var r: Dictionary = hb.apply_ballistic_hit(b.damage * falloff, point, normal, dir, b.wallbang)
+	var r: Dictionary = hb.apply_ballistic_hit(b.damage * falloff, point, normal, dir, b.wallbang, b.headshot_mult)
 	r["hitbox"] = hb
 	r["health"] = hb.get_health_component()
 	r["point"] = point

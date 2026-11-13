@@ -40,6 +40,26 @@ static func zone_multiplier(z: int) -> float:
 	return m
 
 
+## Maps the game's HitboxRig zone names ("head", "torso", "pelvis", "arm_l", "leg_r",
+## "weakpoint", ...) onto HitZone, so both hit systems share one vocabulary.
+static func zone_from_name(zone_name: String) -> HitZone:
+	if zone_name == "head" or zone_name == "weakpoint":
+		return HitZone.HEAD
+	if zone_name == "pelvis" or zone_name == "hips" or zone_name == "lower_torso":
+		return HitZone.LOWER_TORSO
+	if zone_name.begins_with("arm") or zone_name.begins_with("leg") or zone_name.begins_with("hand") or zone_name.begins_with("foot"):
+		return HitZone.LIMB
+	return HitZone.UPPER_TORSO
+
+
+## Final multiplier for a zone. A weapon's own headshot multiplier (> 0) replaces the
+## generic 2.1 head value, same rule the player's zombie hits use (weapon headshot_mult).
+static func resolve_multiplier(z: int, weapon_headshot_mult: float = -1.0) -> float:
+	if z == HitZone.HEAD and weapon_headshot_mult > 0.0:
+		return weapon_headshot_mult
+	return zone_multiplier(z)
+
+
 func get_health_component() -> HealthComponent:
 	if _health == null or not is_instance_valid(_health):
 		_health = _find_health()
@@ -49,8 +69,8 @@ func get_health_component() -> HealthComponent:
 ## Applies zone multiplier and forwards to the HealthComponent.
 ## Returns { damage, headshot, killed, zone, impulse }.
 func apply_ballistic_hit(base_damage: float, hit_point: Vector3, hit_normal: Vector3,
-		impulse_dir: Vector3, is_wallbang: bool) -> Dictionary:
-	var final_damage: float = base_damage * zone_multiplier(zone)
+		impulse_dir: Vector3, is_wallbang: bool, weapon_headshot_mult: float = -1.0) -> Dictionary:
+	var final_damage: float = base_damage * resolve_multiplier(zone, weapon_headshot_mult)
 	var is_headshot: bool = zone == HitZone.HEAD
 	var dir: Vector3 = impulse_dir
 	if dir.length_squared() < 0.000001:

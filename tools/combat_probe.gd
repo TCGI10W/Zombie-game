@@ -53,6 +53,21 @@ func _run() -> void:
 		hc.max_health = 100.0
 		hc.revive()
 
+	# Shared zone vocabulary + weapon headshot override
+	var names_ok: bool = HitboxComponent.zone_from_name("head") == HitboxComponent.HitZone.HEAD 		and HitboxComponent.zone_from_name("torso") == HitboxComponent.HitZone.UPPER_TORSO 		and HitboxComponent.zone_from_name("pelvis") == HitboxComponent.HitZone.LOWER_TORSO 		and HitboxComponent.zone_from_name("leg_r") == HitboxComponent.HitZone.LIMB 		and HitboxComponent.zone_from_name("weakpoint") == HitboxComponent.HitZone.HEAD
+	check("zone_from_name maps game zones", names_ok)
+	var hb_h: HitboxComponent = range_node.call("get_hitbox", "concrete", "head")
+	var hc_h: HealthComponent = hb_h.get_health_component()
+	hc_h.max_health = 1000.0
+	hc_h.revive()
+	var r_o: Dictionary = hb_h.apply_ballistic_hit(100.0, hb_h.global_position, Vector3.BACK, fwd, false, 2.4)
+	check("weapon headshot_mult overrides head", near(r_o["damage"], 240.0) and r_o["headshot"] == true, str(r_o["damage"]))
+	var hb_s: HitboxComponent = range_node.call("get_hitbox", "concrete", "spine")
+	var r_s: Dictionary = hb_s.apply_ballistic_hit(100.0, hb_s.global_position, Vector3.BACK, fwd, false, 2.4)
+	check("headshot override ignored off-head", near(r_s["damage"], 115.0), str(r_s["damage"]))
+	hc_h.max_health = 100.0
+	hc_h.revive()
+
 	# Hitscan < 25 m
 	var res: Dictionary = mgr.fire(Vector3(-6, 1.35, 0), fwd, 34.0, 0.75)
 	var hits: Array = res["hits"]

@@ -1513,6 +1513,20 @@ func _trace_shot_segment(seg_from: Vector3, to_pt: Vector3, st: ShotTrace) -> bo
 		var nrm: Vector3 = hit.get("normal", -dir)
 		out["end"] = pt
 		var collider: Object = hit["collider"]
+		# Combat-module targets (HitboxComponent under a HealthComponent owner).
+		if collider is HitboxComponent:
+			var hc_res: Dictionary = (collider as HitboxComponent).apply_ballistic_hit(
+				dmg_now * _shot_falloff(st, seg_from, pt), pt, nrm, dir, st.wallbangs > 0,
+				float(cfg.get("headshot_mult", -1.0)))
+			out["hit"] = true
+			st.hit_events += 1
+			if bool(hc_res["headshot"]):
+				out["headshot"] = true
+			if bool(hc_res["killed"]):
+				out["killed"] = true
+			if give_points:
+				GameState.add_points(10)
+			break
 		var hb_info: Dictionary = HitboxRig.resolve_hit(collider)
 		var zone: String = String(hb_info.get("zone", ""))
 
