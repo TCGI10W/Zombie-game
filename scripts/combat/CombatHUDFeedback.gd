@@ -34,6 +34,12 @@ const COLOR_CHEVRON: Color = Color(0.95, 0.18, 0.12)
 @export var chevron_radius: float = 150.0
 @export var suppression_decay: float = 0.55
 
+## Plays the synthesised confirm/ping sounds.
+var sounds_enabled: bool = true
+## If valid, receives the built-in spring offset every frame (pitch, yaw, roll radians)
+## instead of the HUD touching the camera. Use when the camera rotation is rebuilt each frame.
+var punch_sink: Callable = Callable()
+
 var last_hitmarker_type: int = -1
 var hitmarker_count: int = 0
 var last_sound: StringName = &""
@@ -218,7 +224,9 @@ func _process(delta: float) -> void:
 	_suppression = maxf(0.0, _suppression - suppression_decay * delta)
 	_flinch = maxf(0.0, _flinch - 3.0 * delta)
 	_spring.step(delta)
-	if apply_camera_punch and recoil_spring_path.is_empty():
+	if punch_sink.is_valid():
+		punch_sink.call(_spring.offset)
+	elif apply_camera_punch and recoil_spring_path.is_empty():
 		var cam: Camera3D = _get_camera()
 		if cam != null:
 			cam.rotation += _spring.offset - _applied_punch
@@ -314,6 +322,8 @@ func _build_sounds() -> void:
 
 func _play(key: StringName) -> void:
 	last_sound = key
+	if not sounds_enabled:
+		return
 	var p: AudioStreamPlayer = _players.get(key) as AudioStreamPlayer
 	if p != null and p.is_inside_tree():
 		p.play()

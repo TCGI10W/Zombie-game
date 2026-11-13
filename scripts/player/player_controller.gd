@@ -210,6 +210,8 @@ var _vm_time: float = 0.0
 var camera_shake: float = 0.0
 var sway: Vector2 = Vector2.ZERO
 var hurt_roll: float = 0.0
+## Incoming-fire camera punch (pitch, yaw, roll radians) fed by CombatHUDFeedback's spring.
+var hit_punch: Vector3 = Vector3.ZERO
 var nearby_station: Node = null
 var _computed_ads_pos: Vector3 = Vector3(0.0, -0.075, -0.32)
 var _computed_ads_valid: bool = false
@@ -1387,11 +1389,31 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 		shield_hitmarker_triggered.emit()
 
 
-# One bullet. Passes through up to `penetration` enemies using per-bone hurtboxes and exact trimesh world geometry.
+# Player bullet state shared between the 0-25 m hitscan and the projectile phase.
+class ShotTrace:
+	extends RefCounted
+	var cfg: Dictionary = {}
+	var dmg: float = 0.0
+	var dmg_now: float = 0.0
+	var give_points: bool = false
+	var pierces_left: int = 1
+	var exclude: Array[RID] = []
+	var hit_owners: Array = []
+	var out: Dictionary = {}
+	var traveled: float = 0.0
+	var pen_power: float = 0.0
+	var use_falloff: bool = true
+	var wallbangs: int = 0
+	var hit_events: int = 0
+	var hit_events_at_launch: int = 0
+
+
+# One bullet. Instant hitscan for the first 25 m (BallisticsManager.HITSCAN_RANGE); past that the
+# round becomes a dropping projectile swept each physics frame by BallisticsManager, reusing the
+# same hit logic (_trace_shot_segment). Passes through up to `penetration` enemies using per-bone
+# hurtboxes and exact trimesh world geometry; wallbangs use surface penetration resistance.
 func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_points: bool) -> Dictionary:
-	var space := get_world_3d().direct_space_state
 	var max_range: float = cfg["range"]
-	var to_pt := origin + dir * max_range
 	var exclude: Array[RID] = [get_rid()]
 	for shb in _hurtboxes:
 		if is_instance_valid(shb):
@@ -1406,11 +1428,78 @@ func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_
 					for hb in hbs:
 						if is_instance_valid(hb):
 							exclude.append((hb as CollisionObject3D).get_rid())
-	var pierces_left: int = int(cfg.get("penetration", 0)) + 1
-	var from := origin
-	var out := {"hit": false, "headshot": false, "killed": false, "shield": false, "end": to_pt}
-	var dmg_now := dmg
-	var hit_owners: Array = []
+	var st := ShotTrace.new()
+	st.cfg = cfg
+	st.dmg = dmg
+	st.dmg_now = dmg
+	st.give_points = give_points
+	st.pierces_left = int(cfg.get("penetration", 0)) + 1
+	st.exclude = exclude
+	st.out = {"hit": false, "headshot": false, "killed": false, "shield": false, "end": origin + dir * max_range}
+	st.pen_power = _weapon_pen_power(cfg)
+	st.use_falloff = String(cfg.get("class", "")) != "wonder"
+	var ballistic: bool = _uses_ballistic_projectile(cfg)
+	var hitscan_len: float = minf(max_range, BallisticsManager.HITSCAN_RANGE) if ballistic else max_range
+	var seg_end: Vector3 = origin + dir * hitscan_len
+	var stopped: bool = _trace_shot_segment(origin, seg_end, st)
+	if not stopped and ballistic and max_range > hitscan_len:
+		st.out["end"] = seg_end
+		st.out["pending"] = true
+		st.hit_events_at_launch = st.hit_events
+		var mgr: BallisticsManager = BallisticsManager.get_or_create(self)
+		mgr.launch_custom(seg_end, dir, hitscan_len, max_range, _trace_shot_segment.bind(st), _on_shot_projectile_done.bind(st))
+	return st.out
+
+
+# Hitscan only for explosive / chain / wonder weapons (they need the end point immediately).
+func _uses_ballistic_projectile(cfg: Dictionary) -> bool:
+	if String(cfg.get("class", "")) == "wonder":
+		return false
+	if float(cfg.get("blast_radius", 0.0)) > 0.1 or int(cfg.get("chain", 0)) > 0:
+		return false
+	return true
+
+
+# Wallbang power: 0.45 base, +0.15 per enemy-pierce level (pistol 0.45 = wood, pen 2 = sheet metal, sniper = concrete).
+func _weapon_pen_power(cfg: Dictionary) -> float:
+	if cfg.has("pen_power"):
+		return float(cfg["pen_power"])
+	var p: float = 0.45 + 0.15 * float(int(cfg.get("penetration", 0)))
+	if int(cfg.get("pellets", 1)) > 1:
+		p = minf(p, 0.3)
+	return p
+
+
+func _shot_falloff(st: ShotTrace, seg_from: Vector3, pt: Vector3) -> float:
+	if not st.use_falloff:
+		return 1.0
+	return BallisticsManager.damage_falloff(st.traveled + seg_from.distance_to(pt))
+
+
+func _on_shot_projectile_done(st: ShotTrace) -> void:
+	if st.hit_events > st.hit_events_at_launch:
+		hitmarker_triggered.emit(bool(st.out["headshot"]), bool(st.out["killed"]), false)
+	elif bool(st.out["shield"]):
+		shield_hitmarker_triggered.emit()
+
+
+# Sweeps one bullet segment (hitscan or one projectile frame). Returns true when the bullet stopped.
+func _trace_shot_segment(seg_from: Vector3, to_pt: Vector3, st: ShotTrace) -> bool:
+	if not is_inside_tree():
+		return true
+	var space := get_world_3d().direct_space_state
+	var cfg: Dictionary = st.cfg
+	var dmg: float = st.dmg
+	var give_points: bool = st.give_points
+	var exclude: Array[RID] = st.exclude
+	var hit_owners: Array = st.hit_owners
+	var out: Dictionary = st.out
+	var pierces_left: int = st.pierces_left
+	var dmg_now: float = st.dmg_now
+	var is_pvp_mode: bool = GameState.is_pvp()
+	var dir: Vector3 = (to_pt - seg_from).normalized()
+	var from := seg_from
+	var reached_end := false
 	while pierces_left > 0:
 		var q := PhysicsRayQueryParameters3D.create(from, to_pt, HitboxRig.BULLET_MASK)
 		q.collide_with_areas = true
@@ -1418,6 +1507,7 @@ func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_
 		q.exclude = exclude
 		var hit := space.intersect_ray(q)
 		if hit.is_empty():
+			reached_end = true
 			break
 		var pt: Vector3 = hit["position"]
 		var nrm: Vector3 = hit.get("normal", -dir)
@@ -1483,13 +1573,14 @@ func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_
 						var is_hs := (zone == "head")
 						var wep_id: String = get_current_weapon_id()
 						var zone_mult := 1.6 if is_hs else (0.82 if (zone.begins_with("arm_") or zone.begins_with("leg_")) else 1.0)
-						var pvp_dmg: float = GameState.pvp_weapon_damage(wep_id) * zone_mult
+						var pvp_dmg: float = GameState.pvp_weapon_damage(wep_id) * zone_mult * _shot_falloff(st, seg_from, pt)
 						if Net.is_online() and _net_game():
 							_net_game().request_pvp_hit(tkey, pvp_dmg, is_hs, wep_id, global_position)
 						else:
 							pvp_dir.apply_pvp_hit("peer_%d" % Net.my_id(), tkey, pvp_dmg, is_hs, wep_id, global_position)
 						var killed_now: bool = bool(pvp_dir.roster.get(tkey, {}).get("dead", false))
 						out["hit"] = true
+						st.hit_events += 1
 						out["headshot"] = is_hs
 						out["killed"] = killed_now
 				_spawn_impact_spark(pt, true)
@@ -1497,7 +1588,7 @@ func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_
 			elif owner_obj is ZombieEnemy:
 				var z: ZombieEnemy = owner_obj as ZombieEnemy
 				var is_crit := (zone == "head" or zone == "weakpoint") and not z.is_crawler
-				var final_dmg := dmg_now * (float(cfg["headshot_mult"]) if zone == "head" and not z.is_crawler else mult)
+				var final_dmg := dmg_now * _shot_falloff(st, seg_from, pt) * (float(cfg["headshot_mult"]) if zone == "head" and not z.is_crawler else mult)
 				if is_crit and GameState.is_overdrive():
 					if _od_has_mutator("headhunter"):
 						final_dmg *= 1.50
@@ -1505,6 +1596,7 @@ func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_
 				var res := z.take_damage(final_dmg, pt, pap_timer > 0.0, "bullet", zone)
 				if res["dealt"] > 0.0:
 					out["hit"] = true
+					st.hit_events += 1
 					if float(cfg.get("stagger_mult", 1.0)) > 1.0 and not z.is_dead and not z.is_boss and z.rig != null:
 						z.rig.stagger = minf(1.0, z.rig.stagger + 0.35)
 					if give_points:
@@ -1537,9 +1629,10 @@ func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_
 				from = pt + dir * 0.02
 				continue
 			elif owner_obj != null and owner_obj.has_method("take_bullet_hit"):
-				var hres: Dictionary = owner_obj.take_bullet_hit(dmg_now, pt, self)
+				var hres: Dictionary = owner_obj.take_bullet_hit(dmg_now * _shot_falloff(st, seg_from, pt), pt, self)
 				if bool(hres.get("hit", false)):
 					out["hit"] = true
+					st.hit_events += 1
 					if bool(hres.get("killed", false)):
 						out["killed"] = true
 				if pierces_left > 1 and collider is CollisionObject3D:
@@ -1561,6 +1654,19 @@ func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_
 				collider.on_shot(self)
 			if cfg.get("chain", 0) > 0:
 				_volt_burst(pt, dmg * 0.4)
+			# Wallbang: weapon penetration power vs surface resistance, exit found by reverse cast.
+			var resist: float = BallisticsManager.resistance_of(collider, 10.0)
+			if st.pen_power > resist and collider is CollisionObject3D:
+				var exit_hit: Dictionary = BallisticsManager.find_exit(space, pt, dir, (collider as CollisionObject3D).get_rid(), HitboxRig.BULLET_MASK, 0.6)
+				if not exit_hit.is_empty():
+					var exit_pt: Vector3 = exit_hit["position"]
+					var exit_nrm: Vector3 = exit_hit.get("normal", dir)
+					FX.surface_impact(get_parent(), exit_pt, exit_nrm, surf)
+					st.pen_power -= resist
+					st.wallbangs += 1
+					dmg_now *= BallisticsManager.WALLBANG_DAMAGE_MULT
+					from = exit_pt + dir * 0.005
+					continue
 			var penetrable := bool(hb_info.get("penetrable", false))
 			if penetrable and pierces_left > 1 and collider is CollisionObject3D:
 				exclude.append((collider as CollisionObject3D).get_rid())
@@ -1569,7 +1675,10 @@ func _fire_ray(origin: Vector3, dir: Vector3, cfg: Dictionary, dmg: float, give_
 				from = pt + dir * 0.03
 				continue
 			break
-	return out
+	st.pierces_left = pierces_left
+	st.dmg_now = dmg_now
+	st.traveled += seg_from.distance_to(to_pt)
+	return not reached_end
 
 
 # Volt Cannon: arcs from the first target to nearby zombies.
@@ -2890,7 +2999,7 @@ func _animate_viewmodels(delta: float) -> void:
 	var aim_sway := ads_e * (2.2 if is_scoped() else 0.55) * (0.6 if is_crouching else 1.0) * (0.14 if is_holding_breath else 1.0)
 	var sway_x := (sin(_vm_time * 1.1) * 0.0010 + sin(_vm_time * 2.3) * 0.0003) * aim_sway
 	var sway_y := sin(_vm_time * 0.7 + 1.3) * 0.0010 * aim_sway
-	camera.rotation = Vector3(recoil_view.x + sway_x, recoil_view.y + sway_y, lerpf(camera.rotation.z, lean + hurt_roll + cam_spring.x * 0.5, clampf(10.0 * delta, 0.0, 1.0)))
+	camera.rotation = Vector3(recoil_view.x + sway_x + hit_punch.x, recoil_view.y + sway_y + hit_punch.y, lerpf(camera.rotation.z, lean + hurt_roll + cam_spring.x * 0.5, clampf(10.0 * delta, 0.0, 1.0)) + hit_punch.z)
 	var cam_bob := Vector3(cos(bob_phase * 0.5) * 0.022, absf(sin(bob_phase)) * 0.024, 0.0) * move_amt * (1.0 - ads_e) * bob_scale
 
 	if camera_shake > 0.0:
@@ -3103,6 +3212,10 @@ func _play_death_camera() -> void:
 	tw.tween_property(head_pivot, "position:y", 0.16, 0.85).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
 	tw.tween_property(camera, "rotation:z", deg_to_rad(84.0 * drop_side), 0.72).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(camera, "rotation:x", deg_to_rad(-8.0), 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+func set_hit_punch(offset: Vector3) -> void:
+	hit_punch = offset
 
 
 func add_camera_shake(amount: float) -> void:

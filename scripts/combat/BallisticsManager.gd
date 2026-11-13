@@ -65,6 +65,10 @@ class Bullet:
 	var hits: Array = []
 	var impacts: Array = []
 	var tracer: MeshInstance3D = null
+	var max_range: float = MAX_RANGE
+	## Custom sweep: func(from: Vector3, to: Vector3) -> bool (true = stopped).
+	var segment_cb: Callable = Callable()
+	var done_cb: Callable = Callable()
 
 
 var _bullets: Array[Bullet] = []
@@ -91,7 +95,10 @@ static func get_or_create(context: Node) -> BallisticsManager:
 		return _singleton
 	var m := BallisticsManager.new()
 	m.name = "BallisticsManager"
-	context.get_tree().root.add_child.call_deferred(m)
+	# Parent to the current level so in-flight rounds die with it.
+	var tree: SceneTree = context.get_tree()
+	var host: Node = tree.current_scene if tree.current_scene != null else tree.root
+	host.add_child.call_deferred(m)
 	_singleton = m
 	return m
 
@@ -183,6 +190,33 @@ func fire(origin: Vector3, direction: Vector3, base_damage: float,
 	return result
 
 
+## Launches a projectile whose per-frame sweep is handled by the caller (e.g. the
+## player's own hit logic). segment_cb(from, to) -> bool stopped; done_cb() on retire.
+func launch_custom(start_pos: Vector3, direction: Vector3, already_traveled: float,
+		max_range: float, segment_cb: Callable, done_cb: Callable = Callable(),
+		tracer_color: Color = Color(-1, 0, 0)) -> int:
+	var dir: Vector3 = direction.normalized()
+	var b := Bullet.new()
+	b.id = _next_id
+	_next_id += 1
+	b.is_projectile = true
+	var t0: float = already_traveled / MUZZLE_VELOCITY
+	b.age = t0
+	b.pos = start_pos + Vector3.DOWN * (0.5 * GRAVITY * t0 * t0)
+	b.vel = (dir * MUZZLE_VELOCITY + Vector3.DOWN * GRAVITY * t0) * exp(-DRAG * t0)
+	b.traveled = already_traveled
+	b.max_range = max_range
+	b.segment_cb = segment_cb
+	b.done_cb = done_cb
+	if show_tracers and is_inside_tree():
+		b.tracer = _acquire_tracer()
+		if b.tracer != null and tracer_color.r >= 0.0:
+			b.tracer.material_override = _tinted_tracer_material(tracer_color)
+		_update_tracer(b)
+	_bullets.append(b)
+	return b.id
+
+
 func active_projectile_count() -> int:
 	return _bullets.size()
 
@@ -194,13 +228,20 @@ func _physics_process(delta: float) -> void:
 		var b: Bullet = _bullets[i]
 		var new_vel: Vector3 = (b.vel + Vector3.DOWN * GRAVITY * delta) * exp(-DRAG * delta)
 		var next_pos: Vector3 = b.pos + (b.vel + new_vel) * 0.5 * delta
-		var stopped: bool = _trace_segment(b, b.pos, next_pos)
+		var stopped: bool = false
+		if b.segment_cb.is_valid():
+			stopped = bool(b.segment_cb.call(b.pos, next_pos))
+			b.traveled += b.pos.distance_to(next_pos)
+		elif b.segment_cb.get_object_id() != 0:
+			stopped = true  # owner freed mid-flight
+		else:
+			stopped = _trace_segment(b, b.pos, next_pos)
 		b.pos = next_pos
 		b.vel = new_vel
 		b.age += delta
 		if b.tracer != null:
 			_update_tracer(b)
-		if stopped or b.age > MAX_LIFETIME or b.traveled > MAX_RANGE:
+		if stopped or b.age > MAX_LIFETIME or b.traveled > b.max_range:
 			_retire(i)
 
 
@@ -209,7 +250,10 @@ func _retire(index: int) -> void:
 	_bullets.remove_at(index)
 	if b.tracer != null:
 		b.tracer.visible = false
+		b.tracer.material_override = null
 		b.tracer = null
+	if b.done_cb.is_valid():
+		b.done_cb.call()
 	projectile_finished.emit(b.id, b.hits)
 
 
@@ -290,20 +334,38 @@ func _register_flesh_hit(b: Bullet, hb: HitboxComponent, point: Vector3, normal:
 
 
 func _resistance_of(collider: Object) -> float:
-	if collider != null and collider.has_meta(META_RESISTANCE):
+	return resistance_of(collider, default_resistance)
+
+
+## Penetration resistance of a collider: explicit meta, else inferred from the game's
+## "surface"/"penetrable" metas (wood 0.25, metal 0.65, everything else concrete-like).
+static func resistance_of(collider: Object, fallback: float = 10.0) -> float:
+	if collider == null:
+		return fallback
+	if collider.has_meta(META_RESISTANCE):
 		var v: float = float(collider.get_meta(META_RESISTANCE))
 		return v
-	return default_resistance
+	if bool(collider.get_meta(&"penetrable", false)):
+		return RESISTANCE_WOOD
+	if collider.has_meta(&"surface"):
+		match String(collider.get_meta(&"surface")):
+			"wood":
+				return RESISTANCE_WOOD
+			"metal":
+				return RESISTANCE_SHEET_METAL
+			"concrete", "stone", "brick", "tile", "plaster":
+				return RESISTANCE_CONCRETE
+	return fallback
 
 
-## Reverse cast from behind the surface back toward the entry point to find
-## where the round leaves the same collider.
-func _find_exit(space: PhysicsDirectSpaceState3D, entry: Vector3, dir: Vector3, rid: RID) -> Dictionary:
-	var far: Vector3 = entry + dir * max_penetration_depth
+## Static exit search usable by other shooters (e.g. the player's _fire_ray).
+static func find_exit(space: PhysicsDirectSpaceState3D, entry: Vector3, dir: Vector3, rid: RID,
+		mask: int, depth: float = 0.6) -> Dictionary:
+	var far: Vector3 = entry + dir * depth
 	var back_to: Vector3 = entry + dir * 0.001
 	var ex: Array[RID] = []
 	for _i in 6:
-		var q := PhysicsRayQueryParameters3D.create(far, back_to, collision_mask, ex)
+		var q := PhysicsRayQueryParameters3D.create(far, back_to, mask, ex)
 		q.collide_with_areas = false
 		var h: Dictionary = space.intersect_ray(q)
 		if h.is_empty():
@@ -313,6 +375,12 @@ func _find_exit(space: PhysicsDirectSpaceState3D, entry: Vector3, dir: Vector3, 
 			return h
 		ex.append(hr)
 	return {}
+
+
+## Reverse cast from behind the surface back toward the entry point to find
+## where the round leaves the same collider.
+func _find_exit(space: PhysicsDirectSpaceState3D, entry: Vector3, dir: Vector3, rid: RID) -> Dictionary:
+	return find_exit(space, entry, dir, rid, collision_mask, max_penetration_depth)
 
 
 # ----------------------------------------------------------------- visuals
@@ -367,6 +435,23 @@ func _build_pools() -> void:
 		p.visibility_aabb = AABB(Vector3(-2, -2, -2), Vector3(4, 4, 4))
 		add_child(p)
 		_particles.append(p)
+
+
+var _tint_cache: Dictionary = {}
+
+
+func _tinted_tracer_material(col: Color) -> StandardMaterial3D:
+	var key: String = col.to_html()
+	if _tint_cache.has(key):
+		return _tint_cache[key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = col
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 4.0
+	_tint_cache[key] = m
+	return m
 
 
 func _acquire_tracer() -> MeshInstance3D:

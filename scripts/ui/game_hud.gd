@@ -55,6 +55,8 @@ var ammo_hint_lbl: Label
 # Damage direction arcs
 var dmg_canvas: Control
 var dmg_indicators: Array = []
+## Combat module feedback: hitmarkers, incoming-fire chevrons, camera punch, damage_flinch shader.
+var combat_fx: CombatHUDFeedback = null
 
 # Power-ups (top-right under hostiles)
 var powerups_box: VBoxContainer
@@ -588,6 +590,11 @@ func _build_center(root: Control) -> void:
 	dmg_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dmg_canvas.draw.connect(_draw_damage_indicators)
 	root.add_child(dmg_canvas)
+
+	combat_fx = CombatHUDFeedback.new()
+	combat_fx.name = "CombatFeedback"
+	combat_fx.apply_camera_punch = false
+	root.add_child(combat_fx)
 
 	ammo_hint_box = HBoxContainer.new()
 	ammo_hint_box.anchor_left = 0.5
@@ -1284,6 +1291,8 @@ func _connect_signals() -> void:
 	player.interact_prompt_changed.connect(_set_interact)
 	player.player_died.connect(_on_player_died)
 	player.damaged.connect(_on_player_damaged)
+	if combat_fx != null and player.has_method("set_hit_punch"):
+		combat_fx.punch_sink = player.set_hit_punch
 	player.stats_changed.connect(_refresh_stats_line)
 	player.downed_changed.connect(_on_downed_changed)
 	augment_menu = AugmentMenuScript.new()
@@ -1455,6 +1464,9 @@ func _process(delta: float) -> void:
 		return
 	var hp_ratio := clampf(player.hp / maxf(1.0, player.max_hp), 0.0, 1.0)
 	var target_blood := clampf((0.78 - hp_ratio) * 1.15, 0.0, 0.88)
+	if combat_fx != null:
+		combat_fx.set_health_ratio(hp_ratio)
+		target_blood *= 0.5  # damage_flinch shader now carries most of the low-health vignette
 	blood_overlay.modulate.a = lerp(blood_overlay.modulate.a, target_blood, 8.0 * delta)
 	var target_monster := 0.72 if player.is_monster_form else 0.0
 	monster_overlay.modulate.a = lerp(monster_overlay.modulate.a, target_monster, 8.0 * delta)
@@ -1763,6 +1775,9 @@ func _set_interact(txt: String) -> void:
 func _on_player_damaged(from_pos: Vector3) -> void:
 	if from_pos == Vector3.ZERO:
 		return
+	if combat_fx != null:
+		combat_fx.register_incoming_fire(from_pos)
+		return
 	dmg_indicators.append({"pos": from_pos, "life": 1.1})
 	if dmg_indicators.size() > 6:
 		dmg_indicators.pop_front()
@@ -2035,6 +2050,15 @@ func _on_boss_defeated(b_name: String) -> void:
 
 
 func _on_hitmarker(is_hs: bool, is_kill: bool, is_ability: bool) -> void:
+	if combat_fx != null and not is_ability:
+		combat_fx.sounds_enabled = bool(GameState.hitmarker_sfx)
+		if is_kill:
+			combat_fx.show_hitmarker(CombatHUDFeedback.HitmarkerType.KILL)
+		elif is_hs:
+			combat_fx.show_hitmarker(CombatHUDFeedback.HitmarkerType.HEADSHOT)
+		else:
+			combat_fx.show_hitmarker(CombatHUDFeedback.HitmarkerType.NORMAL)
+		return
 	hitmarker_hs = is_hs
 	hitmarker_shield = false
 	hitmarker_timer = 0.24 if is_kill else (0.18 if is_hs else 0.14)
