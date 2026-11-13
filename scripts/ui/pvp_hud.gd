@@ -34,7 +34,23 @@ var _sb_force: bool = false
 
 var _spec_idx: int = 0
 var _spec_target: Node3D = null
+var _spec_cam: Camera3D = null
 var _ui_t: float = 0.0
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_spec_cam):
+		_spec_cam.queue_free()
+
+
+func _ensure_spec_cam() -> void:
+	if not is_instance_valid(_spec_cam):
+		_spec_cam = Camera3D.new()
+		_spec_cam.name = "PvpSpectateCam"
+		_spec_cam.fov = 75.0
+		_spec_cam.cull_mask = 0xFFFFF & ~PlayerController.VIEWMODEL_LAYER
+		add_child(_spec_cam)
+		_spec_cam.current = false
 
 
 func setup(p_player: PlayerController, p_dir: PvpDirector) -> void:
@@ -370,6 +386,10 @@ func _update_death_and_spectate() -> void:
 	if not player.is_dead or pvp_dir.match_ended:
 		_respawn_lbl.visible = false
 		_spectate_lbl.visible = false
+		if is_instance_valid(_spec_cam) and _spec_cam.current:
+			_spec_cam.current = false
+		if is_instance_valid(player) and is_instance_valid(player.camera) and not player.is_dead and not player.camera.current:
+			player.camera.current = true
 		if is_instance_valid(_spec_target) and "spectated" in _spec_target:
 			_spec_target.spectated = false
 		_spec_target = null
@@ -377,6 +397,10 @@ func _update_death_and_spectate() -> void:
 
 	if GameState.pvp_mode != "snd":
 		_spectate_lbl.visible = false
+		if is_instance_valid(_spec_cam) and _spec_cam.current:
+			_spec_cam.current = false
+		if is_instance_valid(player) and is_instance_valid(player.camera) and not player.camera.current:
+			player.camera.current = true
 		var me: Dictionary = pvp_dir.roster.get("peer_%d" % Net.my_id(), {})
 		var rem: float = maxf(0.0, float(me.get("respawn_t", 0.0)))
 		_respawn_lbl.visible = true
@@ -401,6 +425,8 @@ func _update_death_and_spectate() -> void:
 	var pool: Array[Node3D] = allies if not allies.is_empty() else others
 	if pool.is_empty():
 		_spectate_lbl.visible = false
+		if is_instance_valid(_spec_cam) and _spec_cam.current:
+			_spec_cam.current = false
 		return
 	if Input.is_action_just_pressed("fire"):
 		_spec_idx += 1
@@ -415,12 +441,13 @@ func _update_death_and_spectate() -> void:
 	var dname: String = String(tgt.display_name) if "display_name" in tgt else "OPERATIVE"
 	_spectate_lbl.visible = true
 	_spectate_lbl.text = "SPECTATING %s  ·  [CLICK] NEXT  ·  RESPAWNS NEXT ROUND" % dname
-	player.global_position = tgt.global_position
-	player.rotation.y = tgt.rotation.y
-	player.head_pivot.position.y = player.head_y()
-	player.head_pivot.rotation.x = float(tgt.pitch) if "pitch" in tgt else 0.0
-	player.camera.position = Vector3.ZERO
-	player.camera.rotation = Vector3.ZERO
+	_ensure_spec_cam()
+	var hy: float = tgt.head_y() if tgt.has_method("head_y") else 1.55
+	var p_pitch: float = clampf(float(tgt.pitch) if "pitch" in tgt else 0.0, -1.2, 1.2)
+	var cam_basis := Basis(Vector3.UP, tgt.rotation.y) * Basis(Vector3.RIGHT, p_pitch)
+	_spec_cam.global_position = tgt.global_position + Vector3(0.0, hy, 0.0) - cam_basis.z * 0.15
+	_spec_cam.global_basis = cam_basis
+	_spec_cam.current = true
 
 
 func _on_kill_feed_added(_entry: Dictionary) -> void:

@@ -997,9 +997,6 @@ var flash_lbl: Label
 func _update_flash_label() -> void:
 	if flash_lbl == null:
 		return
-	if GameState.is_overdrive() or GameState.is_pvp():
-		flash_lbl.visible = false
-		return
 	var cells := int(ceil(player.flash_battery * 10.0))
 	flash_lbl.text = "FLASHLIGHT %s  %s%s  %s" % [GameState.key_label("flashlight"), "▮".repeat(cells), "▯".repeat(10 - cells), "ON" if player.flashlight_on else "OFF"]
 	var col := Color(1.0, 0.95, 0.8) if player.flashlight_on else Color(0.6, 0.62, 0.68)
@@ -1324,7 +1321,7 @@ func _on_wave_status(txt: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if augment_menu and augment_menu.visible:
 		return
-	if event.is_action_pressed("pause") and not player.is_dead and not player.extracted:
+	if event.is_action_pressed("pause") and not player.extracted:
 		_toggle_pause()
 	elif event.is_action_pressed("ready_round") and not is_paused and not player.is_dead and not player.extracted and wave_mgr and wave_mgr.in_intermission:
 		wave_mgr.skip_intermission()

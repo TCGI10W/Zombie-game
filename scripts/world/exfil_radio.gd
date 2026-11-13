@@ -45,7 +45,10 @@ func _ready() -> void:
 
 
 func _wave() -> WaveManager:
-	return get_tree().current_scene.get_node_or_null("WaveManager") as WaveManager
+	var tree := get_tree()
+	if tree == null or tree.current_scene == null:
+		return null
+	return tree.current_scene.get_node_or_null("WaveManager") as WaveManager
 
 
 func _powered() -> bool:

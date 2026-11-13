@@ -107,6 +107,7 @@ var _dom_tick_t: float = 0.0
 
 # Assist tracking & gun-fire alerts
 var _recent_hits: Dictionary = {} # victim_key -> { attacker_key: time_sec }
+var _spawn_invuln_until: Dictionary = {} # key -> float seconds
 var _minimap_pings: Array[Dictionary] = [] # { pos, time }
 
 # Local objective hold UI hint
@@ -115,6 +116,9 @@ var local_hold_prog: float = 0.0
 var _local_hold_decay: float = 0.0
 var _sync_t: float = 0.0
 var _spawn_slots: Dictionary = {} # team_id -> Array[Vector3]
+var _spawn_verified: bool = false
+var _pending_net_start: bool = false
+var _regen_delays: Dictionary = {} # key -> float
 
 
 func setup(p_player: PlayerController, p_arena: BunkerArena, p_bots_parent: Node3D, p_net_game: Node) -> void:
@@ -150,21 +154,26 @@ func setup(p_player: PlayerController, p_arena: BunkerArena, p_bots_parent: Node
 	_spawn_objectives()
 	_build_initial_roster()
 	_apply_local_loadout()
+	if not Net.lobby_changed.is_connected(_on_lobby_changed):
+		Net.lobby_changed.connect(_on_lobby_changed)
 
-	# Offline matches start immediately; online matches start once NetGame fires on_net_started() or timeout
-	if not Net.is_online():
-		_started = true
-		_spawn_all_combatants()
+
+func _exit_tree() -> void:
+	if Net.lobby_changed.is_connected(_on_lobby_changed):
+		Net.lobby_changed.disconnect(_on_lobby_changed)
 
 
 func on_net_started() -> void:
 	if _started:
 		return
+	if not _spawn_verified:
+		_pending_net_start = true
+		return
 	_started = true
 	_spawn_all_combatants()
 	state_updated.emit()
 	if Net.is_online() and net_game:
-		net_game.broadcast_pvp_event({"type": "tick", "scores": team_scores, "time": match_time_left, "snd_t": snd_round_time, "bomb_t": snd_bomb_timer})
+		net_game.broadcast_pvp_event(_build_tick_payload())
 
 
 func match_active() -> bool:
@@ -202,6 +211,74 @@ func _verify_spawn_slots_after_physics() -> void:
 		var arr: Array[Vector3] = _spawn_slots[tid]
 		for i in range(arr.size()):
 			arr[i] = arena.find_clear_ground_point(arr[i], zid, 0.42)
+	_spawn_verified = true
+	if (not Net.is_online() and not _started) or (_pending_net_start and not _started):
+		_pending_net_start = false
+		_started = true
+		_spawn_all_combatants()
+		state_updated.emit()
+		if Net.is_online() and Net.is_host() and net_game:
+			net_game.broadcast_pvp_event(_build_tick_payload())
+
+
+func _on_lobby_changed() -> void:
+	if net_game:
+		for pid_v in net_game.avatars.keys():
+			var pid: int = int(pid_v)
+			var k: String = "peer_%d" % pid
+			if roster.has(k):
+				nodes_by_key[k] = net_game.avatars[pid]
+	if not Net.is_online() or not Net.is_host():
+		return
+	for pid_v in Net.players.keys():
+		var pid: int = int(pid_v)
+		var pkey: String = "peer_%d" % pid
+		if not roster.has(pkey):
+			var tid: int = clampi(Net.player_team(pid), 0, team_count - 1)
+			# Replace one bot on the same team (or fullest bot team) if above cap
+			var target_cap: int = maxi(Net.players.size(), GameState.pvp_player_cap)
+			if roster.size() >= target_cap and not bots_by_key.is_empty():
+				var drop_k: String = ""
+				for bk in bots_by_key.keys():
+					if int(roster.get(bk, {}).get("team", -1)) == tid:
+						drop_k = String(bk)
+						break
+				if drop_k == "":
+					drop_k = String(bots_by_key.keys()[0])
+				if drop_k != "":
+					var bnode: Node = bots_by_key.get(drop_k)
+					bots_by_key.erase(drop_k)
+					nodes_by_key.erase(drop_k)
+					roster.erase(drop_k)
+					if is_instance_valid(bnode):
+						bnode.queue_free()
+					if net_game:
+						net_game.broadcast_pvp_event({"type": "bot_remove", "key": drop_k})
+			var pname: String = Net.player_name(pid)
+			var node_ref: Node3D = player if pid == Net.my_id() else (net_game.avatars.get(pid) as Node3D if net_game else null)
+			_register_combatant(pkey, pname, tid, false, pid, node_ref)
+			if _started:
+				var sp: Vector3 = _find_safe_spawn(tid)
+				var sy: float = atan2(-sp.x, -sp.z)
+				_place_combatant(pkey, sp, sy)
+				if net_game:
+					net_game.broadcast_pvp_event({"type": "respawn", "key": pkey, "pos": sp, "yaw": sy})
+		else:
+			var tid_upd: int = clampi(Net.player_team(pid), 0, team_count - 1)
+			roster[pkey]["team"] = tid_upd
+			var nref: Node3D = nodes_by_key.get(pkey) as Node3D
+			if is_instance_valid(nref) and "team_id" in nref:
+				nref.team_id = tid_upd
+	for rk in roster.keys().duplicate():
+		var rs := String(rk)
+		if rs.begins_with("peer_"):
+			var rpid: int = int(roster[rs].get("peer_id", -1))
+			if rpid != Net.my_id() and not Net.players.has(rpid):
+				roster.erase(rs)
+				nodes_by_key.erase(rs)
+				_recent_hits.erase(rs)
+				_regen_delays.erase(rs)
+	state_updated.emit()
 
 
 func _spawn_objectives() -> void:
@@ -364,18 +441,46 @@ func _spawn_all_combatants() -> void:
 
 	var team_slot_cursor: Array[int] = []
 	team_slot_cursor.resize(team_count)
+	var placed_pts: Array[Vector3] = []
+	var sec_zones: Dictionary = arena.get_pvp_sector_zones() if arena and arena.has_method("get_pvp_sector_zones") else SECTOR_ZONES
 
 	for key in roster.keys():
 		var e: Dictionary = roster[key]
 		e["dead"] = false
 		e["hp"] = 100.0
 		e["respawn_t"] = 0.0
+		_regen_delays[key] = 0.0
 		var tid: int = clampi(int(e["team"]), 0, team_count - 1)
 		var slot: int = team_slot_cursor[tid]
 		team_slot_cursor[tid] += 1
 		var pt: Vector3 = _pick_slot_pos(tid, slot)
+		for p_other in placed_pts:
+			if pt.distance_to(p_other) < 1.65:
+				var fallback_arr: Array = _spawn_slots.get(tid, [pt])
+				var found := false
+				for cand in fallback_arr:
+					var ok := true
+					for p2 in placed_pts:
+						if (cand as Vector3).distance_to(p2) < 1.65:
+							ok = false
+							break
+					if ok:
+						pt = cand as Vector3
+						found = true
+						break
+				if not found:
+					var ang := float(placed_pts.size()) * 2.1
+					pt = pt + Vector3(cos(ang), 0.0, sin(ang)) * 1.9
+				break
+		if is_instance_valid(arena) and arena.has_method("find_clear_ground_point"):
+			pt = arena.find_clear_ground_point(pt, String(sec_zones.get(tid, "")), 0.42)
+		placed_pts.append(pt)
 		var yaw: float = atan2(-pt.x, -pt.z) # Face inward toward central plaza
 		_place_combatant(key, pt, yaw)
+		if Net.is_online() and Net.is_host() and net_game:
+			var nref: Node3D = nodes_by_key.get(key) as Node3D
+			var wid: String = nref.weapon_id if (nref is PvpBot) else ""
+			net_game.broadcast_pvp_event({"type": "respawn", "key": key, "pos": pt, "yaw": yaw, "wid": wid})
 	state_updated.emit()
 
 
@@ -387,22 +492,43 @@ func _pick_slot_pos(tid: int, slot_idx: int) -> Vector3:
 
 
 func _find_safe_spawn(tid: int) -> Vector3:
-	var arr: Array = _spawn_slots.get(tid, [Vector3.ZERO])
-	var best_pt: Vector3 = arr[0]
-	var best_min_enemy_d: float = -1.0
-	for pt in arr:
-		var min_d: float = 9999.0
+	var cands: Array[Vector3] = []
+	for s in _spawn_slots.get(tid, [Vector3.ZERO]):
+		cands.append(s as Vector3)
+	if is_instance_valid(arena) and arena.has_method("get_pvp_hotspots"):
+		for hs in arena.get_pvp_hotspots():
+			cands.append(hs as Vector3)
+	if cands.is_empty():
+		cands.append(Vector3.ZERO)
+
+	var space: PhysicsDirectSpaceState3D = arena.get_world_3d().direct_space_state if is_instance_valid(arena) and arena.get_world_3d() else null
+	var best_pt: Vector3 = cands[0]
+	var best_score: float = -1e9
+	for raw_pt in cands:
+		var pt: Vector3 = arena.find_clear_ground_point(raw_pt, "", 0.42) if (is_instance_valid(arena) and arena.has_method("find_clear_ground_point")) else raw_pt
+		var min_any_d: float = 9999.0
+		var min_enemy_d: float = 9999.0
+		var visible_enemies: int = 0
 		for other_k in roster.keys():
 			var oe: Dictionary = roster[other_k]
-			if bool(oe["dead"]) or int(oe["team"]) == tid:
+			if bool(oe["dead"]):
 				continue
 			var n: Node3D = nodes_by_key.get(other_k) as Node3D
-			if is_instance_valid(n):
-				var d: float = pt.distance_to(n.global_position)
-				if d < min_d:
-					min_d = d
-		if min_d > best_min_enemy_d:
-			best_min_enemy_d = min_d
+			if not is_instance_valid(n) or n.global_position.length_squared() < 0.001:
+				continue
+			var d: float = pt.distance_to(n.global_position)
+			min_any_d = minf(min_any_d, d)
+			if int(oe["team"]) != tid:
+				min_enemy_d = minf(min_enemy_d, d)
+				if space and d <= 28.0:
+					var q := PhysicsRayQueryParameters3D.create(pt + Vector3(0.0, 1.5, 0.0), n.global_position + Vector3(0.0, 1.4, 0.0), 1)
+					if space.intersect_ray(q).is_empty():
+						visible_enemies += 1
+		var score: float = minf(min_enemy_d, 26.0) - float(visible_enemies) * 35.0
+		if min_any_d < 1.65:
+			score -= 9999.0
+		if score > best_score:
+			best_score = score
 			best_pt = pt
 	return best_pt
 
@@ -414,6 +540,7 @@ func _place_combatant(key: String, pos: Vector3, yaw: float) -> void:
 	e["dead"] = false
 	e["hp"] = float(e.get("max_hp", 100.0))
 	e["respawn_t"] = 0.0
+	_spawn_invuln_until[key] = Time.get_ticks_msec() / 1000.0 + 1.5
 	var n: Node3D = nodes_by_key.get(key) as Node3D
 	if n == player and is_instance_valid(player):
 		player.pvp_respawn(pos, yaw)
@@ -453,23 +580,59 @@ func _process(delta: float) -> void:
 	# Match / round clock
 	if GameState.pvp_mode == "snd":
 		_process_snd(delta)
+		if not match_ended and snd_freeze_t <= 0.0:
+			for key in roster.keys():
+				var e_snd: Dictionary = roster[key]
+				if bool(e_snd["dead"]):
+					continue
+				var rd_s: float = maxf(0.0, float(_regen_delays.get(key, 0.0)) - delta)
+				_regen_delays[key] = rd_s
+				var max_hs: float = float(e_snd.get("max_hp", 100.0))
+				var cur_hs: float = float(e_snd.get("hp", max_hs))
+				if rd_s <= 0.0 and cur_hs < max_hs:
+					var nhps: float = minf(max_hs, cur_hs + 22.0 * delta)
+					e_snd["hp"] = nhps
+					var nrefs: Node3D = nodes_by_key.get(key) as Node3D
+					if nrefs == player and is_instance_valid(player):
+						player.hp = nhps
+						player.hp_changed.emit(player.hp, player.max_hp, player.overshield)
+					elif nrefs is PvpBot:
+						(nrefs as PvpBot).hp = nhps
 	else:
 		match_time_left = maxf(0.0, match_time_left - delta)
 		if match_time_left <= 0.0:
 			var lead_t: int = _leading_team()
 			_finish_match(lead_t, "TIME EXPIRED")
 			return
-		# Respawns
+		# Respawns & Host-authoritative PvP health regeneration
 		for key in roster.keys():
 			var e: Dictionary = roster[key]
-			if bool(e["dead"]) and float(e["respawn_t"]) > 0.0:
+			if bool(e["dead"]):
+				if float(e["respawn_t"]) <= 0.0:
+					e["respawn_t"] = 0.05 # Watchdog against stuck dead combatants
 				e["respawn_t"] = float(e["respawn_t"]) - delta
 				if float(e["respawn_t"]) <= 0.0:
 					var sp: Vector3 = _find_safe_spawn(int(e["team"]))
 					var sy: float = atan2(-sp.x, -sp.z)
 					_place_combatant(key, sp, sy)
 					if Net.is_online() and net_game:
-						net_game.broadcast_pvp_event({"type": "respawn", "key": key, "pos": sp, "yaw": sy})
+						var rn: Node3D = nodes_by_key.get(key) as Node3D
+						var wid: String = rn.weapon_id if (rn is PvpBot) else ""
+						net_game.broadcast_pvp_event({"type": "respawn", "key": key, "pos": sp, "yaw": sy, "wid": wid})
+			else:
+				var rd: float = maxf(0.0, float(_regen_delays.get(key, 0.0)) - delta)
+				_regen_delays[key] = rd
+				var max_h: float = float(e.get("max_hp", 100.0))
+				var cur_h: float = float(e.get("hp", max_h))
+				if rd <= 0.0 and cur_h < max_h:
+					var nhp: float = minf(max_h, cur_h + 22.0 * delta)
+					e["hp"] = nhp
+					var nref: Node3D = nodes_by_key.get(key) as Node3D
+					if nref == player and is_instance_valid(player):
+						player.hp = nhp
+						player.hp_changed.emit(player.hp, player.max_hp, player.overshield)
+					elif nref is PvpBot:
+						(nref as PvpBot).hp = nhp
 
 	if GameState.pvp_mode == "dom":
 		_process_domination(delta)
@@ -479,7 +642,7 @@ func _process(delta: float) -> void:
 		_sync_t = 0.0
 		state_updated.emit()
 		if Net.is_online() and net_game:
-			net_game.broadcast_pvp_event({"type": "tick", "scores": team_scores, "time": match_time_left, "snd_t": snd_round_time, "bomb_t": snd_bomb_timer})
+			net_game.broadcast_pvp_event(_build_tick_payload())
 
 
 func _process_snd(delta: float) -> void:
@@ -671,6 +834,8 @@ func bot_attempt_fire(bot: PvpBot, target: Node3D, eye: Vector3, aim_dir: Vector
 
 	if bot.global_position.distance_to(cam_pos) <= 48.0:
 		_spawn_tracer(bot.muzzle_world_pos(), hit_end, bot.color.lerp(Color(1.0, 0.9, 0.65), 0.7))
+	if Net.is_online() and Net.is_host() and net_game:
+		net_game.broadcast_bot_shot(bot.bot_key, wid, hit_end)
 
 
 func bot_throw_ordnance(bot: PvpBot, target_pos: Vector3, is_tactical: bool) -> void:
@@ -719,6 +884,30 @@ func _spawn_tracer(a: Vector3, b: Vector3, col: Color) -> void:
 	get_tree().create_timer(0.05).timeout.connect(mi.queue_free)
 
 
+func apply_pvp_heal(target_key: String, amount: float) -> void:
+	if Net.is_online() and not Net.is_host():
+		if net_game and target_key == "peer_%d" % Net.my_id():
+			net_game.request_pvp_heal(amount)
+		return
+	if not roster.has(target_key):
+		return
+	var target: Dictionary = roster[target_key]
+	if bool(target["dead"]):
+		return
+	var max_h: float = float(target.get("max_hp", 100.0))
+	var nhp: float = minf(max_h, float(target.get("hp", max_h)) + maxf(0.0, amount))
+	target["hp"] = nhp
+	var my_key: String = "peer_%d" % Net.my_id()
+	var t_node: Node3D = nodes_by_key.get(target_key) as Node3D
+	if target_key == my_key and is_instance_valid(player):
+		player.hp = nhp
+		player.hp_changed.emit(player.hp, player.max_hp, player.overshield)
+	elif t_node is PvpBot:
+		(t_node as PvpBot).hp = nhp
+	elif Net.is_online() and net_game and not bool(target["is_bot"]):
+		net_game.broadcast_pvp_event({"type": "heal", "target": target_key, "hp": nhp})
+
+
 func apply_pvp_hit(attacker_key: String, target_key: String, raw_dmg: float, is_hs: bool, weapon_id: String, attacker_pos: Vector3) -> void:
 	if not _started or match_ended or snd_freeze_t > 0.0:
 		return
@@ -729,13 +918,15 @@ func apply_pvp_hit(attacker_key: String, target_key: String, raw_dmg: float, is_
 	var target: Dictionary = roster[target_key]
 	if bool(target["dead"]):
 		return
+	if weapon_id != "hazard" and float(_spawn_invuln_until.get(target_key, 0.0)) > Time.get_ticks_msec() / 1000.0:
+		return
 	var attacker: Dictionary = roster.get(attacker_key, {})
 	if not attacker.is_empty() and int(attacker["team"]) == int(target["team"]) and attacker_key != target_key:
 		return # Friendly fire OFF
 
-	var use_raw := raw_dmg > 0.0 and weapon_id in ["frag", "semtex", "thermite", "impact", "rpg7", "m79_thumper", "m32_rotary", "crossbow_fury", "skill", "knife"]
+	var use_raw := raw_dmg > 0.0 and weapon_id in ["frag", "semtex", "thermite", "impact", "impact_nade", "rpg7", "m79", "m79_thumper", "m32_rotary", "crossbow_fury", "skill", "knife", "hazard"]
 	var dmg: float = raw_dmg if use_raw else GameState.pvp_weapon_damage(weapon_id) * (1.6 if is_hs else 1.0)
-	var is_explosive_w := weapon_id in ["frag", "semtex", "thermite", "impact", "rpg7", "m79_thumper", "m32_rotary", "crossbow_fury", "barrett_amr"]
+	var is_explosive_w := weapon_id in ["frag", "semtex", "thermite", "impact", "impact_nade", "rpg7", "m79", "m79_thumper", "m32_rotary", "crossbow_fury", "barrett_amr", "hazard"]
 	var my_key: String = "peer_%d" % Net.my_id()
 	var t_node: Node3D = nodes_by_key.get(target_key) as Node3D
 	if is_explosive_w:
@@ -743,10 +934,19 @@ func apply_pvp_hit(attacker_key: String, target_key: String, raw_dmg: float, is_
 			dmg *= 0.55
 		elif t_node is PvpBot and (t_node as PvpBot).bot_perk == "flak_jacket":
 			dmg *= 0.55
+		elif t_node is RemotePlayer and (t_node as RemotePlayer).field_perk == "flak_jacket":
+			dmg *= 0.55
 	var new_hp: float = maxf(0.0, float(target["hp"]) - dmg)
 	target["hp"] = new_hp
+	_regen_delays[target_key] = 4.5
 	if t_node is PvpBot and new_hp > 0.0:
 		(t_node as PvpBot).notify_damaged_from(attacker_pos)
+
+	# Hitmarker confirmation for remote human attackers
+	if Net.is_online() and net_game and attacker_key.begins_with("peer_") and attacker_key != my_key and not attacker.is_empty():
+		var apid: int = int(attacker.get("peer_id", 0))
+		if apid > 1:
+			net_game.send_pvp_hit_ack(apid, is_hs, new_hp <= 0.0)
 
 	# Assist ledger
 	if attacker_key != "" and attacker_key != target_key:
@@ -997,6 +1197,8 @@ func _start_next_snd_round() -> void:
 	_spawn_all_combatants()
 	var role_note: String = ("ATTACKERS: %s" % GameState.pvp_team_name(snd_attacker_team)) if team_count == 2 else "MULTI-SQUAD SABOTAGE"
 	_announce_banner("ROUND %d  ·  %s" % [snd_round, role_note], Color(0.95, 0.85, 0.35))
+	if Net.is_online() and Net.is_host() and net_game:
+		net_game.broadcast_pvp_event({"type": "snd_round", "round": snd_round, "atk": snd_attacker_team, "scores": team_scores.duplicate()})
 
 
 func _most_alive_team() -> int:
@@ -1059,19 +1261,126 @@ func _finish_match(w_team: int, reason: String) -> void:
 # ---------------------------------------------------------------------------
 # NETWORK STATE SYNC (clients receive host snapshots & events)
 # ---------------------------------------------------------------------------
+func _pack_roster_sync() -> Dictionary:
+	var out: Dictionary = {}
+	for k in roster.keys():
+		var e: Dictionary = roster[k]
+		out[k] = {
+			"n": String(e.get("name", "")),
+			"t": int(e.get("team", 0)),
+			"b": bool(e.get("is_bot", false)),
+			"p": int(e.get("peer_id", -1)),
+			"h": snappedf(float(e.get("hp", 100.0)), 0.5),
+			"mh": float(e.get("max_hp", 100.0)),
+			"d": bool(e.get("dead", false)),
+			"k": int(e.get("kills", 0)),
+			"de": int(e.get("deaths", 0)),
+			"a": int(e.get("assists", 0)),
+			"s": int(e.get("score", 0)),
+			"g": int(e.get("gg_tier", 0)),
+			"rt": snappedf(float(e.get("respawn_t", 0.0)), 0.1),
+		}
+	return out
+
+
+func _apply_roster_sync(rs: Dictionary) -> void:
+	if rs.is_empty():
+		return
+	var my_key: String = "peer_%d" % Net.my_id()
+	for rk in roster.keys().duplicate():
+		if not rs.has(rk):
+			roster.erase(rk)
+			nodes_by_key.erase(rk)
+			if bots_by_key.has(rk):
+				var bn: Node = bots_by_key[rk]
+				bots_by_key.erase(rk)
+				if is_instance_valid(bn):
+					bn.queue_free()
+	for k in rs.keys():
+		var sk := String(k)
+		var se: Dictionary = rs[k]
+		if not roster.has(sk):
+			var pid: int = int(se.get("p", -1))
+			var node_ref: Node3D = player if pid == Net.my_id() else (net_game.avatars.get(pid) as Node3D if net_game and pid > 0 else null)
+			_register_combatant(sk, String(se.get("n", sk)), int(se.get("t", 0)), bool(se.get("b", false)), pid, node_ref)
+		var e: Dictionary = roster[sk]
+		e["name"] = String(se.get("n", e.get("name", "")))
+		e["team"] = int(se.get("t", e.get("team", 0)))
+		e["hp"] = float(se.get("h", e.get("hp", 100.0)))
+		e["max_hp"] = float(se.get("mh", 100.0))
+		e["dead"] = bool(se.get("d", e.get("dead", false)))
+		e["kills"] = int(se.get("k", 0))
+		e["deaths"] = int(se.get("de", 0))
+		e["assists"] = int(se.get("a", 0))
+		e["score"] = int(se.get("s", 0))
+		e["gg_tier"] = int(se.get("g", 0))
+		e["respawn_t"] = float(se.get("rt", 0.0))
+		if sk == my_key and is_instance_valid(player) and not bool(e["dead"]) and not player.is_dead:
+			if absf(player.hp - float(e["hp"])) >= 0.4:
+				player.hp = clampf(float(e["hp"]), 1.0, player.max_hp)
+				player.hp_changed.emit(player.hp, player.max_hp, player.overshield)
+
+
+func _pack_dom_flags() -> Dictionary:
+	var out: Dictionary = {}
+	for z in get_tree().get_nodes_in_group("pvp_objectives"):
+		var oz := z as PvpObjectiveZone
+		if oz and oz.zone_kind == "dom_flag":
+			out[oz.zone_id] = [oz.owner_team, oz.capturing_team, snappedf(oz.capture_progress, 0.02), oz.contested]
+	return out
+
+
+func _apply_dom_flags(dom: Dictionary) -> void:
+	if dom.is_empty():
+		return
+	for z in get_tree().get_nodes_in_group("pvp_objectives"):
+		var oz := z as PvpObjectiveZone
+		if oz and oz.zone_kind == "dom_flag" and dom.has(oz.zone_id):
+			var arr: Array = dom[oz.zone_id]
+			if arr.size() >= 4:
+				oz.owner_team = int(arr[0])
+				oz.capturing_team = int(arr[1])
+				oz.capture_progress = float(arr[2])
+				oz.contested = bool(arr[3])
+
+
+func _build_tick_payload() -> Dictionary:
+	return {
+		"type": "tick",
+		"scores": team_scores,
+		"time": match_time_left,
+		"snd_t": snd_round_time,
+		"bomb_t": snd_bomb_timer,
+		"snd_round": snd_round,
+		"snd_atk": snd_attacker_team,
+		"snd_freeze": snd_freeze_t,
+		"planted_site": snd_planted_site,
+		"planted_team": snd_planted_team,
+		"roster": _pack_roster_sync(),
+		"dom": _pack_dom_flags(),
+	}
+
+
 func export_net_state() -> Dictionary:
-	return {"scores": team_scores, "time": match_time_left, "snd_round": snd_round, "planted_site": snd_planted_site, "planted_team": snd_planted_team, "bomb_t": snd_bomb_timer}
+	var d := _build_tick_payload()
+	d.erase("type")
+	return d
 
 
 func import_net_state(st: Dictionary) -> void:
+	_started = true
 	var sc: Array = st.get("scores", [])
 	for i in range(mini(sc.size(), team_scores.size())):
 		team_scores[i] = int(sc[i])
 	match_time_left = float(st.get("time", match_time_left))
 	snd_round = int(st.get("snd_round", snd_round))
+	snd_attacker_team = int(st.get("snd_atk", snd_attacker_team))
+	snd_freeze_t = float(st.get("snd_freeze", 0.0))
 	snd_planted_site = String(st.get("planted_site", ""))
 	snd_planted_team = int(st.get("planted_team", -1))
 	snd_bomb_timer = float(st.get("bomb_t", 40.0))
+	_apply_roster_sync(st.get("roster", {}))
+	_apply_dom_flags(st.get("dom", {}))
 	state_updated.emit()
 
 
@@ -1079,24 +1388,70 @@ func handle_net_event(ev: Dictionary) -> void:
 	var t: String = String(ev.get("type", ""))
 	match t:
 		"tick":
+			_started = true
 			var sc: Array = ev.get("scores", [])
 			for i in range(mini(sc.size(), team_scores.size())):
 				team_scores[i] = int(sc[i])
 			match_time_left = float(ev.get("time", match_time_left))
 			snd_round_time = float(ev.get("snd_t", snd_round_time))
 			snd_bomb_timer = float(ev.get("bomb_t", snd_bomb_timer))
+			snd_round = int(ev.get("snd_round", snd_round))
+			snd_attacker_team = int(ev.get("snd_atk", snd_attacker_team))
+			snd_freeze_t = float(ev.get("snd_freeze", 0.0))
+			snd_planted_site = String(ev.get("planted_site", snd_planted_site))
+			snd_planted_team = int(ev.get("planted_team", snd_planted_team))
+			_apply_roster_sync(ev.get("roster", {}))
+			_apply_dom_flags(ev.get("dom", {}))
 			state_updated.emit()
 		"dmg":
 			var target_k: String = String(ev.get("target", ""))
 			if target_k == "peer_%d" % Net.my_id() and is_instance_valid(player):
 				player.apply_pvp_damage(float(ev.get("dmg", 15.0)), Vector3(ev.get("from", Vector3.ZERO)), bool(ev.get("fatal", false)))
+		"heal":
+			if String(ev.get("target", "")) == "peer_%d" % Net.my_id() and is_instance_valid(player) and not player.is_dead:
+				player.hp = clampf(float(ev.get("hp", player.max_hp)), 1.0, player.max_hp)
+				player.hp_changed.emit(player.hp, player.max_hp, player.overshield)
 		"respawn":
-			if String(ev.get("key", "")) == "peer_%d" % Net.my_id():
-				_place_local_player_from_net(Vector3(ev.get("pos", Vector3.ZERO)), float(ev.get("yaw", 0.0)))
+			_started = true
+			var rkey: String = String(ev.get("key", ""))
+			var rpos: Vector3 = Vector3(ev.get("pos", Vector3.ZERO))
+			var ryaw: float = float(ev.get("yaw", 0.0))
+			if rkey == "peer_%d" % Net.my_id():
+				_place_local_player_from_net(rpos, ryaw)
+			elif bots_by_key.has(rkey):
+				var b := bots_by_key[rkey] as PvpBot
+				b.spawn_at(rpos, ryaw)
+				var bwid: String = String(ev.get("wid", ""))
+				if bwid != "":
+					b.set_weapon(bwid)
+		"snd_round":
+			_started = true
+			snd_round = int(ev.get("round", snd_round + 1))
+			snd_attacker_team = int(ev.get("atk", snd_attacker_team))
+			snd_planted_site = ""
+			snd_planted_team = -1
+			snd_bomb_timer = 40.0
+			snd_freeze_t = 0.0
+			for z in get_tree().get_nodes_in_group("pvp_objectives"):
+				if z.has_method("reset_site"):
+					z.reset_site()
+			state_updated.emit()
+		"bot_remove":
+			var bk: String = String(ev.get("key", ""))
+			roster.erase(bk)
+			nodes_by_key.erase(bk)
+			if bots_by_key.has(bk):
+				var bn: Node = bots_by_key[bk]
+				bots_by_key.erase(bk)
+				if is_instance_valid(bn):
+					bn.queue_free()
 		"kill":
 			var sc2: Array = ev.get("scores", [])
 			for i in range(mini(sc2.size(), team_scores.size())):
 				team_scores[i] = int(sc2[i])
+			var vkey: String = String(ev.get("victim", ""))
+			if bots_by_key.has(vkey):
+				(bots_by_key[vkey] as PvpBot).mark_dead()
 			var kf: Dictionary = ev.get("feed", {})
 			if not kf.is_empty():
 				kill_feed.push_front(kf)
@@ -1108,7 +1463,7 @@ func handle_net_event(ev: Dictionary) -> void:
 				if String(ev.get("killer", "")) == my_k and is_instance_valid(player):
 					var kt: int = clampi(int(ev.get("k_tier", 0)), 0, GameState.GUN_GAME_LADDER.size() - 1)
 					player.set_gungame_weapon(GameState.GUN_GAME_LADDER[kt])
-				elif String(ev.get("victim", "")) == my_k and is_instance_valid(player):
+				elif vkey == my_k and is_instance_valid(player):
 					var vt: int = clampi(int(ev.get("v_tier", 0)), 0, GameState.GUN_GAME_LADDER.size() - 1)
 					player.set_gungame_weapon(GameState.GUN_GAME_LADDER[vt])
 			state_updated.emit()

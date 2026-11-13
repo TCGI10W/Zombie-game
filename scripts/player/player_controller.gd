@@ -30,6 +30,7 @@ const SLIDE_MAX_TIME := 2.5
 const KNIFE_DAMAGE := 150.0
 const MAX_GRENADES := 4
 const VIEWMODEL_LAYER := 4 # render layer 3
+const WORLD_NO_VM_MASK: int = 0xFFFFF & ~VIEWMODEL_LAYER
 
 var char_id: String = "ravager"
 var base_max_hp: float = 130.0
@@ -107,7 +108,9 @@ var _stress_beat_cd: float = 0.0
 var _flash_hit_flicker: float = 0.0
 var flash_pivot: Node3D
 var flashlight_spill: SpotLight3D
-var flash_beam_mesh: MeshInstance3D
+var flashlight_bounce: OmniLight3D
+var _death_tween: Tween
+var _oob_t: float = 0.0
 var tac_laser_beam: MeshInstance3D
 var tac_laser_dot: MeshInstance3D
 var fire_cooldown: float = 0.0
@@ -281,6 +284,10 @@ func _ready() -> void:
 	base_max_hp = cdata["max_hp"]
 	max_hp = base_max_hp
 	hp = max_hp
+	if GameState.is_pvp():
+		base_max_hp = 100.0
+		max_hp = 100.0
+		hp = 100.0
 	base_move_speed = float(cdata["move_speed"]) * 0.82
 
 	for w_id in GameState.WEAPONS:
@@ -335,49 +342,43 @@ func _build_camera_and_viewmodels() -> void:
 	camera.add_child(flash_pivot)
 
 	flashlight = SpotLight3D.new()
-	flashlight.light_color = Color(0.93, 0.96, 1.0)
+	flashlight.light_color = Color(0.95, 0.97, 1.0)
 	flashlight.light_energy = FLASH_ENERGY
-	flashlight.spot_range = 34.0
-	flashlight.spot_angle = 21.5
-	flashlight.spot_angle_attenuation = 1.65
-	flashlight.spot_attenuation = 0.95
+	flashlight.spot_range = 42.0
+	flashlight.spot_angle = 23.0
+	flashlight.spot_angle_attenuation = 1.15
+	flashlight.spot_attenuation = 0.85
 	flashlight.shadow_enabled = true
-	flashlight.light_volumetric_fog_energy = 1.35
+	flashlight.shadow_bias = 0.035
+	flashlight.shadow_blur = 1.4
+	flashlight.light_cull_mask = WORLD_NO_VM_MASK
+	flashlight.light_volumetric_fog_energy = 0.45
 	flashlight.visible = true
 	flash_pivot.add_child(flashlight)
 
 	flashlight_spill = SpotLight3D.new()
-	flashlight_spill.light_color = Color(0.82, 0.88, 0.98)
-	flashlight_spill.light_energy = 0.52
-	flashlight_spill.spot_range = 10.5
-	flashlight_spill.spot_angle = 54.0
-	flashlight_spill.spot_angle_attenuation = 2.4
-	flashlight_spill.spot_attenuation = 1.5
+	flashlight_spill.light_color = Color(0.84, 0.90, 1.0)
+	flashlight_spill.light_energy = 0.95
+	flashlight_spill.spot_range = 14.0
+	flashlight_spill.spot_angle = 58.0
+	flashlight_spill.spot_angle_attenuation = 1.9
+	flashlight_spill.spot_attenuation = 1.25
 	flashlight_spill.shadow_enabled = false
-	flashlight_spill.light_volumetric_fog_energy = 0.25
+	flashlight_spill.light_cull_mask = WORLD_NO_VM_MASK
+	flashlight_spill.light_volumetric_fog_energy = 0.15
 	flashlight_spill.visible = true
 	flash_pivot.add_child(flashlight_spill)
 
-	flash_beam_mesh = MeshInstance3D.new()
-	var bcm := CylinderMesh.new()
-	bcm.top_radius = 0.03
-	bcm.bottom_radius = 0.65
-	bcm.height = 3.2
-	bcm.radial_segments = 16
-	flash_beam_mesh.mesh = bcm
-	flash_beam_mesh.position = Vector3(0.0, 0.0, -1.65)
-	flash_beam_mesh.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
-	flash_beam_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var bm_mat := StandardMaterial3D.new()
-	bm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bm_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	bm_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	bm_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	bm_mat.albedo_color = Color(0.85, 0.92, 1.0, 0.018)
-	flash_beam_mesh.material_override = bm_mat
-	flash_pivot.add_child(flash_beam_mesh)
-	flashlight_on = not GameState.is_pvp()
+	flashlight_bounce = OmniLight3D.new()
+	flashlight_bounce.light_color = Color(0.94, 0.96, 1.0)
+	flashlight_bounce.light_energy = 0.0
+	flashlight_bounce.omni_range = 4.2
+	flashlight_bounce.omni_attenuation = 1.35
+	flashlight_bounce.shadow_enabled = false
+	flashlight_bounce.light_cull_mask = WORLD_NO_VM_MASK
+	flashlight_bounce.visible = false
+	flash_pivot.add_child(flashlight_bounce)
+	flashlight_on = not GameState.is_pvp() and not GameState.is_overdrive()
 
 	tac_laser_beam = MeshInstance3D.new()
 	var lbm := CylinderMesh.new()
@@ -494,6 +495,7 @@ func _physics_process(delta: float) -> void:
 	_update_timers(delta)
 	_update_stress(delta)
 	_handle_movement(delta)
+	_check_out_of_bounds(delta)
 	_handle_combat_inputs(delta)
 	_animate_viewmodels(delta)
 	_update_tac_laser()
@@ -535,6 +537,12 @@ func burn_into_stat(id: String, amount: int) -> int:
 
 
 func _apply_stats() -> void:
+	if GameState.is_pvp():
+		base_max_hp = 100.0
+		max_hp = 100.0
+		hp = clampf(hp, 0.0, max_hp)
+		hp_changed.emit(hp, max_hp, overshield)
+		return
 	var new_max := base_max_hp + 15.0 * stat_eff("endurance") + (60.0 if has_perk("titan") else 0.0)
 	if GameState.is_overdrive():
 		new_max += 35.0 * float(od_mut_stacks("titan_plated")) + 50.0 * float(od_mut_stacks("phoenix_core"))
@@ -727,13 +735,14 @@ func _update_timers(delta: float) -> void:
 		if reload_timer <= 0.0:
 			_reload_step()
 
-	# Health regen
-	var vit := stat_eff("vitality")
-	if regen_delay_timer > 0.0:
-		regen_delay_timer -= delta
-	elif hp < max_hp and not is_downed:
-		hp = minf(max_hp, hp + 26.0 * (1.0 + 0.15 * vit) * GameState.diff("regen") * delta)
-		hp_changed.emit(hp, max_hp, overshield)
+	# Health regen (PvP regen is driven authoritatively by Host PvpDirector)
+	if not GameState.is_pvp():
+		var vit := stat_eff("vitality")
+		if regen_delay_timer > 0.0:
+			regen_delay_timer -= delta
+		elif hp < max_hp and not is_downed:
+			hp = minf(max_hp, hp + 26.0 * (1.0 + 0.15 * vit) * GameState.diff("regen") * delta)
+			hp_changed.emit(hp, max_hp, overshield)
 
 	if overshield > 0.0 and stim_timer <= 0.0:
 		overshield = maxf(0.0, overshield - 6.0 * delta)
@@ -898,7 +907,6 @@ func _handle_movement(delta: float) -> void:
 				velocity.y = JUMP_VEL * (1.42 if _od_has_mutator("low_grav") else 1.0)
 				if GameState.is_horror_mode() and is_inside_tree():
 					ZombieEnemy.broadcast_sound(get_tree(), global_position, 11.0, true, "jump")
-				_try_vault(wish)
 				vm_vel.y -= 0.32
 				cam_spring_vel.y -= 0.25
 				if is_sliding:
@@ -1326,6 +1334,8 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 	var cam_origin := cam_xf.origin
 	var cam_fwd := -cam_xf.basis.z
 	var muzzle_world := gun_rig.to_global(Vector3(0, w_cfg["muzzle"].x, -w_cfg["muzzle"].y))
+	if Net.is_online() and _net_game():
+		_ng.local_shot(w_id, cam_origin + cam_fwd * 42.0)
 
 	var proj_kind := String(w_cfg.get("projectile", ""))
 	if proj_kind != "":
@@ -1793,11 +1803,20 @@ func _use_tactical() -> void:
 	tactical_count = maxi(0, tactical_count - 1)
 	tactical_cd = 0.8
 	if equipped_tactical == "stim":
-		hp = minf(max_hp, hp + 55.0)
 		flashbang_t = 0.0
 		concuss_t = 0.0
 		stamina = 1.0
 		stim_timer = maxf(stim_timer, 3.0)
+		if GameState.is_pvp() and Net.is_online() and not Net.is_host() and _net_game():
+			_ng.request_pvp_heal(55.0)
+		elif GameState.is_pvp():
+			var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
+			if pvp_dir and pvp_dir.has_method("apply_pvp_heal"):
+				pvp_dir.apply_pvp_heal("peer_%d" % Net.my_id(), 55.0)
+			else:
+				hp = minf(max_hp, hp + 55.0)
+		else:
+			hp = minf(max_hp, hp + 55.0)
 		hp_changed.emit(hp, max_hp, overshield)
 		GameState.play_sfx("perk_drink", -2.0, 1.15)
 		status_banner_requested.emit("STIM INJECTED  +55 HP · STATUS CLEARED", Color(0.32, 0.92, 0.58))
@@ -1805,12 +1824,16 @@ func _use_tactical() -> void:
 	GameState.play_sfx("grenade_pin", -3.0, 1.15)
 	grenade_anim_t = 0.0
 	is_reloading = false
+	var fwd := -camera.global_transform.basis.z
+	var spawn_p := camera.global_position + fwd * 0.55 + camera.global_transform.basis.x * 0.14
+	var throw_v := fwd * 16.0 + Vector3.UP * 3.0 + Vector3(velocity.x, 0, velocity.z) * 0.45
+	if Net.is_online() and _net_game():
+		_ng.broadcast_tactical(equipped_tactical, spawn_p, throw_v)
 	var tg := TacticalGrenade.new()
 	tg.setup(equipped_tactical, self, team_id if GameState.is_pvp() else -1)
 	get_tree().current_scene.add_child(tg)
-	var fwd := -camera.global_transform.basis.z
-	tg.global_position = camera.global_position + fwd * 0.55 + camera.global_transform.basis.x * 0.14
-	tg.linear_velocity = fwd * 16.0 + Vector3.UP * 3.0 + Vector3(velocity.x, 0, velocity.z) * 0.45
+	tg.global_position = spawn_p
+	tg.linear_velocity = throw_v
 	tg.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))
 	recoil_kick.z += 0.04
 
@@ -2168,6 +2191,17 @@ func _on_enemy_killed_by_player(z: ZombieEnemy, was_headshot: bool) -> void:
 func take_damage(amount: float, _from_pos: Vector3 = Vector3.ZERO) -> void:
 	if is_dead or is_downed or revive_invuln > 0.0:
 		return
+	if GameState.is_pvp():
+		var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
+		if pvp_dir != null:
+			var my_key := "peer_%d" % Net.my_id()
+			if Net.is_online() and not Net.is_host():
+				if _net_game():
+					_ng.request_pvp_hit(my_key, amount, false, "hazard", _from_pos, my_key)
+				return
+			elif pvp_dir.has_method("apply_pvp_hit"):
+				pvp_dir.apply_pvp_hit(my_key, my_key, amount, false, "hazard", _from_pos)
+				return
 	var dmg := amount * (1.0 - minf(0.6, 0.025 * stat_eff("endurance")))
 	if is_monster_form:
 		dmg *= 0.60
@@ -2222,6 +2256,8 @@ func take_damage(amount: float, _from_pos: Vector3 = Vector3.ZERO) -> void:
 
 func apply_pvp_damage(amount: float, from_pos: Vector3, fatal: bool) -> void:
 	if is_dead:
+		return
+	if not fatal and revive_invuln > 0.0:
 		return
 	regen_delay_timer = 3.2
 	add_camera_shake(0.18)
@@ -2870,7 +2906,7 @@ func _mark_viewmodel(n: Node) -> void:
 	for m in n.find_children("*", "MeshInstance3D", true, false):
 		var mi := m as MeshInstance3D
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.layers = 1 | VIEWMODEL_LAYER
+		mi.layers = VIEWMODEL_LAYER
 
 
 func _eject_casing(is_shell: bool) -> void:
@@ -3059,7 +3095,10 @@ func _play_death_camera() -> void:
 		tac_laser_dot.visible = false
 	camera.position = Vector3.ZERO
 	var drop_side := -1.0 if randf() < 0.5 else 1.0
-	var tw := create_tween()
+	if _death_tween and _death_tween.is_valid():
+		_death_tween.kill()
+	_death_tween = create_tween()
+	var tw := _death_tween
 	tw.set_parallel(true)
 	tw.tween_property(head_pivot, "position:y", 0.16, 0.85).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
 	tw.tween_property(camera, "rotation:z", deg_to_rad(84.0 * drop_side), 0.72).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -3071,8 +3110,6 @@ func add_camera_shake(amount: float) -> void:
 
 
 func _spawn_bullet_tracer(from_pt: Vector3, to_pt: Vector3, col: Color, radius: float = 0.012) -> void:
-	if Net.is_online() and _net_game():
-		_ng.local_shot(get_current_weapon_id(), to_pt)
 	var dist := from_pt.distance_to(to_pt)
 	if dist < 0.3:
 		return
@@ -3172,25 +3209,68 @@ func revive_by_teammate(by_name: String) -> void:
 
 
 # Co-op: back in at the start of the next round.
-func net_respawn(pos: Vector3) -> void:
+func _reset_for_respawn(pos: Vector3, invuln: float) -> void:
+	if _death_tween and _death_tween.is_valid():
+		_death_tween.kill()
+	_death_tween = null
+	_oob_t = 0.0
+	_mantle_active = false
 	is_dead = false
 	is_downed = false
 	self_reviving = false
 	extracted = false
 	hp = max_hp
 	overshield = 0.0
-	revive_invuln = 3.0
+	revive_invuln = invuln
+	regen_delay_timer = 0.0
+	flashbang_t = 0.0
+	concuss_t = 0.0
+	stim_timer = 0.0
+	adrenaline_timer = 0.0
+	trap_slow_t = 0.0
+	_burst_left = 0
+	is_reloading = false
+	reload_timer = 0.0
+	fire_cooldown = 0.0
+	is_ads = false
+	ads_t = 0.0
+	is_sprinting = false
+	is_tac_sprinting = false
+	is_crouching = false
+	is_sliding = false
+	stamina = 1.0
+	recoil_view = Vector2.ZERO
+	recoil_kick = Vector3.ZERO
+	vm_vel = Vector3.ZERO
+	vm_rot_vel = Vector3.ZERO
+	hurt_roll = 0.0
+	camera_shake = 0.0
+	cam_spring = Vector3.ZERO
+	cam_spring_vel = Vector3.ZERO
+	sway = Vector2.ZERO
+	bob_phase = 0.0
+	was_on_floor = true
+	land_dip = 0.0
+	head_height = STAND_HEAD
 	collision_layer = 2
 	HitboxRig.set_enabled(_hurtboxes, true)
 	global_position = pos
 	velocity = Vector3.ZERO
-	head_pivot.position.y = _head_rest_y
-	head_pivot.rotation.x = 0.0
-	camera.rotation.z = 0.0
+	_head_rest_y = STAND_HEAD
+	head_pivot.position.y = STAND_HEAD
+	head_pivot.rotation = Vector3.ZERO
+	camera.rotation = Vector3.ZERO
 	camera.position = Vector3.ZERO
-	gun_rig.visible = true
-	refill_all_ammo()
+	camera.fov = base_fov
+	camera.current = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func net_respawn(pos: Vector3) -> void:
+	_reset_for_respawn(pos, 3.0)
+	if gun_rig:
+		gun_rig.visible = true
+	refill_all_ammo()
 	GameState.play_sfx("second_wind", -2.0, 0.9)
 	status_banner_requested.emit("BACK IN THE FIGHT!", Color(0.4, 1.0, 0.6))
 	downed_changed.emit(false)
@@ -3198,27 +3278,19 @@ func net_respawn(pos: Vector3) -> void:
 
 
 func pvp_respawn(pos: Vector3, yaw: float) -> void:
-	is_dead = false
-	is_downed = false
-	self_reviving = false
-	extracted = false
-	hp = max_hp
-	overshield = 0.0
-	revive_invuln = 1.5
-	collision_layer = 2
-	HitboxRig.set_enabled(_hurtboxes, true)
-	global_position = pos
+	_reset_for_respawn(pos, 1.5)
 	rotation.y = yaw
-	velocity = Vector3.ZERO
-	head_pivot.position.y = STAND_HEAD
-	head_pivot.rotation = Vector3.ZERO
-	camera.rotation = Vector3.ZERO
-	camera.position = Vector3.ZERO
 	if gun_rig:
 		gun_rig.visible = not pvp_knife_only
 	if knife_rig:
 		knife_rig.visible = pvp_knife_only
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	refill_all_ammo()
+	if GameState.pvp_mode == "gungame" or pvp_knife_only:
+		grenades = 0
+		tactical_count = 0
+	else:
+		grenades = 2
+		tactical_count = 2
 	downed_changed.emit(false)
 	hp_changed.emit(hp, max_hp, overshield)
 	_emit_ammo()
@@ -3531,11 +3603,18 @@ func _try_start_mantle(wish: Vector3) -> bool:
 	if not space.intersect_ray(qhead).is_empty():
 		return false
 
+	# Reject any mantle destination outside playable bounds or inside a locked zone
+	var land_pos := Vector3(land_xz.x, top_y + 0.04, land_xz.z)
+	var arena := get_tree().get_first_node_in_group("arena")
+	if arena != null and arena.has_method("is_point_in_playable_bounds"):
+		if not arena.is_point_in_playable_bounds(land_pos, false):
+			return false
+
 	_mantle_active = true
 	_mantle_t = 0.0
 	_mantle_dur = clampf(0.22 + rise * 0.08, 0.24, 0.36)
 	_mantle_start = feet
-	_mantle_end = Vector3(land_xz.x, top_y + 0.04, land_xz.z)
+	_mantle_end = land_pos
 	_mantle_apex = _mantle_start.lerp(_mantle_end, 0.36) + Vector3(0.0, maxf(0.26, rise * 0.68), 0.0)
 	is_reloading = false
 	_inspect_t = -1.0
@@ -3551,42 +3630,26 @@ func _try_start_mantle(wish: Vector3) -> bool:
 	return true
 
 
-# Jumping into a waist/chest-high obstacle vaults over it: enough lift to clear
-# the top plus a push forward so you carry over instead of bumping into it.
-func _try_vault(wish: Vector3) -> void:
-	var fwd := wish if wish != Vector3.ZERO else -global_basis.z
-	fwd.y = 0.0
-	fwd = fwd.normalized()
-	var space := get_world_3d().direct_space_state
-	var feet := global_position
-	var ex := [get_rid()]
-	var near := 99.0
-	for h in [0.35, 0.8]:
-		var q := PhysicsRayQueryParameters3D.create(feet + Vector3(0, h, 0), feet + Vector3(0, h, 0) + fwd * 2.2, 1, ex)
-		var r := space.intersect_ray(q)
-		if not r.is_empty():
-			near = minf(near, (r["position"] - feet).length())
-	if near > 2.2:
+func _check_out_of_bounds(delta: float) -> void:
+	if is_dead or extracted or _mantle_active or not is_inside_tree():
+		_oob_t = 0.0
 		return
-	# Something at head height means a wall, not a vault
-	var qh := PhysicsRayQueryParameters3D.create(feet + Vector3(0, 2.05, 0), feet + Vector3(0, 2.05, 0) + fwd * (near + 0.6), 1, ex)
-	if not space.intersect_ray(qh).is_empty():
+	var arena := get_tree().get_first_node_in_group("arena")
+	if arena == null or not arena.has_method("is_point_in_playable_bounds"):
 		return
-	# Find the top of the obstacle
-	var probe := feet + fwd * (near + 0.3) + Vector3(0, 2.2, 0)
-	var qd := PhysicsRayQueryParameters3D.create(probe, probe - Vector3(0, 2.4, 0), 1, ex)
-	var hit := space.intersect_ray(qd)
-	if hit.is_empty():
+	var void_fall: bool = global_position.y < -2.2
+	var in_bounds: bool = arena.is_point_in_playable_bounds(global_position, false)
+	if not void_fall and in_bounds:
+		_oob_t = 0.0
 		return
-	var rise: float = hit["position"].y - feet.y
-	if rise < 0.3 or rise > 1.8:
-		return
-	velocity.y = maxf(velocity.y, sqrt(2.0 * GRAVITY * (rise + 0.4)))
-	var flat := Vector3(velocity.x, 0, velocity.z)
-	var push := maxf(flat.dot(fwd), 4.6)
-	velocity.x = fwd.x * push
-	velocity.z = fwd.z * push
-	GameState.play_sfx("slide", -10.0, 1.3)
+	_oob_t += delta
+	if void_fall or _oob_t >= 0.28:
+		_oob_t = 0.0
+		_mantle_active = false
+		velocity = Vector3.ZERO
+		var safe_pt: Vector3 = arena.get_safe_respawn_point(global_position) if arena.has_method("get_safe_respawn_point") else Vector3(0.0, 0.2, 9.0)
+		global_position = safe_pt
+		status_banner_requested.emit("OUT OF BOUNDS — REDEPLOYED TO ARENA", Color(1.0, 0.72, 0.28))
 
 
 func has_perk(id: String) -> bool:
@@ -3641,7 +3704,7 @@ func _detonate_c4() -> void:
 # while it is on and recharges while it is off; it flickers when nearly empty.
 # An Overlord's psychic scream knocks it out for a few seconds.
 # ---------------------------------------------------------------------------
-const FLASH_ENERGY := 4.8
+const FLASH_ENERGY := 7.5
 const FLASH_DRAIN := 1.0 / 180.0 # full battery lasts 180 s
 const FLASH_CHARGE := 1.0 / 45.0
 var flashlight: SpotLight3D
@@ -3662,10 +3725,6 @@ func flashlight_lit() -> bool:
 
 func _update_flashlight(delta: float) -> void:
 	if flashlight == null:
-		return
-	if GameState.is_overdrive():
-		flashlight_on = false
-		flashlight.visible = false
 		return
 	if Input.is_action_just_pressed("flashlight") and not _input_blocked() and not is_dead:
 		if flashlight_on:
@@ -3698,9 +3757,33 @@ func _update_flashlight(delta: float) -> void:
 	flashlight.light_energy = e
 	if flashlight_spill:
 		flashlight_spill.visible = lit
-		flashlight_spill.light_energy = e * 0.11
-	if flash_beam_mesh:
-		flash_beam_mesh.visible = lit and e > 0.8
+		flashlight_spill.light_energy = e * 0.13
+
+	# Wall proximity pullback + bounced illumination
+	var hit_dist: float = 8.0
+	if lit and is_inside_tree() and get_world_3d() != null and camera != null:
+		var fwd := -camera.global_basis.z
+		var q := PhysicsRayQueryParameters3D.create(camera.global_position, camera.global_position + fwd * 8.0, 1, [get_rid()])
+		var r: Dictionary = get_world_3d().direct_space_state.intersect_ray(q)
+		if not r.is_empty():
+			hit_dist = camera.global_position.distance_to(r["position"] as Vector3)
+	if flash_pivot:
+		var pull: float = clampf((0.65 - hit_dist) / 0.65, 0.0, 1.0) if hit_dist < 0.65 else 0.0
+		var want_pos := Vector3(0.15 * (1.0 - 0.55 * pull), -0.13, lerpf(-0.08, 0.10, pull))
+		flash_pivot.position = flash_pivot.position.lerp(want_pos, clampf(16.0 * delta, 0.0, 1.0))
+	if flashlight_bounce:
+		var show_bounce := lit and hit_dist < 2.8 and e > 0.4
+		flashlight_bounce.visible = show_bounce
+		if show_bounce:
+			flashlight_bounce.position = Vector3(0.0, 0.0, -maxf(0.12, hit_dist - 0.16))
+			flashlight_bounce.light_energy = clampf((2.8 - hit_dist) / 2.8, 0.0, 1.0) * 1.15 * (e / FLASH_ENERGY)
+
+	# Sync 1st-person gun rail FlashLens emissive state
+	if is_instance_valid(gun_model):
+		var lens := gun_model.find_child("FlashLens", true, false) as MeshInstance3D
+		if lens and lens.material_override is StandardMaterial3D:
+			(lens.material_override as StandardMaterial3D).emission_energy_multiplier = (4.5 * (e / FLASH_ENERGY)) if lit else 0.0
+
 	# Spring-lag tactical weapon light so beam trails mouse whip & dips on reload/sprint
 	if flash_pivot and is_instance_valid(gun_rig):
 		var want_rx: float = gun_rig.rotation.x * 0.42 - sway.y * 0.45

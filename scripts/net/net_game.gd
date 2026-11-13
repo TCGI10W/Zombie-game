@@ -15,9 +15,11 @@ extends Node
 
 const STATE_INTERVAL := 0.05
 const SNAP_INTERVAL := 1.0 / 15.0
+const BOT_SNAP_INTERVAL := 1.0 / 15.0
 const FIRE_INTERVAL := 0.05
 const READY_TIMEOUT := 45.0
 const RemotePlayerScript := preload("res://scripts/net/remote_player.gd")
+const PERK_LIST := ["fast_hands", "flak_jacket", "scavenger", "tac_mask"]
 
 static var render_delay: float = 0.12
 
@@ -35,10 +37,11 @@ var game_over: bool = false
 var _next_zid: int = 1
 var _state_t: float = 0.0
 var _snap_t: float = 0.0
+var _bot_snap_t: float = 0.0
 var _fire_t: float = 0.0
 var _check_t: float = 0.0
 var _wait_t: float = 0.0
-var _hello_t: float = 0.0
+var _hello_t: float = 0.15
 var _loaded_ack: bool = false
 var _jitter: float = 0.02
 var _ready_peers: Dictionary = {}
@@ -109,7 +112,12 @@ func _my_index() -> int:
 func _place_local_player() -> void:
 	if GameState.is_pvp() and is_instance_valid(player):
 		player.team_id = Net.my_team
-	player.global_position = _spawn_point(_my_index())
+		player.global_position = arena.find_clear_ground_point(Vector3.ZERO, "", 0.42) if arena and arena.has_method("find_clear_ground_point") else arena.player_spawn
+		return
+	var sp := _spawn_point(_my_index())
+	if arena and arena.has_method("find_clear_ground_point"):
+		sp = arena.find_clear_ground_point(sp, "", 0.42)
+	player.global_position = sp
 
 
 func _add_avatar(id: int) -> void:
@@ -149,7 +157,8 @@ func _process(delta: float) -> void:
 	_state_t += delta
 	if _state_t >= STATE_INTERVAL:
 		_state_t = 0.0
-		_send_state()
+		if (Net.is_host() and started) or (not Net.is_host() and _loaded_ack):
+			_send_state()
 	_fire_t += delta
 	if _fire_t >= FIRE_INTERVAL and _fire_pts.size() > 0:
 		_fire_t = 0.0
@@ -185,10 +194,15 @@ func _process(delta: float) -> void:
 			if _check_t >= 0.5:
 				_check_t = 0.0
 				_check_game_over()
+		elif GameState.is_pvp() and started:
+			_bot_snap_t += delta
+			if _bot_snap_t >= BOT_SNAP_INTERVAL:
+				_bot_snap_t = 0.0
+				_send_pvp_bot_snapshot()
 	elif not _loaded_ack:
 		_hello_t -= delta
 		if _hello_t <= 0.0:
-			_hello_t = 1.0
+			_hello_t = 0.35
 			_s_loaded.rpc_id(1)
 	if not GameState.is_pvp():
 		if _revive_show_t > 0.0:
@@ -310,6 +324,7 @@ func _send_state() -> void:
 	b.put_u8(int(clampf(player.bleedout_timer, 0.0, 255.0)))
 	b.put_u16(clampi(GameState.total_kills, 0, 65535))
 	b.put_u8(clampi(GameState.downs, 0, 255))
+	b.put_u8(maxi(0, PERK_LIST.find(player.equipped_perk)))
 	_r_state.rpc(b.data_array)
 
 
@@ -332,6 +347,9 @@ func _r_state(data: PackedByteArray) -> void:
 	if data.size() >= 39:
 		av.kills = b.get_u16()
 		av.downs = b.get_u8()
+	if data.size() >= 40:
+		var pk_idx := clampi(b.get_u8(), 0, PERK_LIST.size() - 1)
+		av.field_perk = PERK_LIST[pk_idx]
 	av.apply_state(t, pos, yaw, {"pitch": pitch, "downed": (f & 1) != 0, "dead": (f & 2) != 0,
 		"extracted": (f & 4) != 0, "crouch": (f & 8) != 0, "self_revive": (f & 16) != 0, "light": (f & 32) != 0, "hp": hp,
 		"weapon": weapon_keys[widx] if widx < weapon_keys.size() else "pistol", "points": pts, "bleed": bleed})
@@ -720,20 +738,38 @@ var _dead_t: float = 0.0
 
 var _spec_idx: int = 0
 var _spec_target: RemotePlayer = null
+var _spec_cam: Camera3D = null
 
 
-# While dead: see the game through a living teammate's eyes until the next
-# round. Your own gun, HUD and body are hidden; click to switch teammate.
+func _exit_tree() -> void:
+	if Net.lobby_changed.is_connected(_on_roster_changed):
+		Net.lobby_changed.disconnect(_on_roster_changed)
+	if is_instance_valid(_spec_cam):
+		_spec_cam.queue_free()
+
+
+func _ensure_spec_cam() -> void:
+	if not is_instance_valid(_spec_cam):
+		_spec_cam = Camera3D.new()
+		_spec_cam.name = "CoopSpectateCam"
+		_spec_cam.fov = 75.0
+		_spec_cam.cull_mask = 0xFFFFF & ~PlayerController.VIEWMODEL_LAYER
+		add_child(_spec_cam)
+		_spec_cam.current = false
+
+
+# While dead: spectate a living teammate via dedicated Camera3D without overwriting player transform.
 func _update_spectate() -> void:
 	if GameState.is_pvp():
 		return
-	var hud := get_parent().get_node_or_null("GameHUD") as CanvasLayer
 	var spectating := player.is_dead and not game_over and not player.extracted
 	if not spectating:
 		_dead_t = 0.0
 		_set_spec_target(null)
-		if hud and not hud.visible:
-			hud.visible = true
+		if is_instance_valid(_spec_cam) and _spec_cam.current:
+			_spec_cam.current = false
+		if is_instance_valid(player) and is_instance_valid(player.camera) and not player.is_dead and not player.camera.current:
+			player.camera.current = true
 		return
 	_dead_t += get_process_delta_time()
 	player.gun_rig.visible = false
@@ -745,20 +781,19 @@ func _update_spectate() -> void:
 			alive.append(av)
 	if alive.is_empty():
 		_set_spec_target(null)
+		if is_instance_valid(_spec_cam) and _spec_cam.current:
+			_spec_cam.current = false
 		return
 	if Input.is_action_just_pressed("fire"):
 		_spec_idx += 1
 	var target: RemotePlayer = alive[_spec_idx % alive.size()]
 	_set_spec_target(target)
-	if hud:
-		hud.visible = false
-	# First person from the teammate's head
-	player.camera.rotation = Vector3.ZERO
-	player.camera.position = Vector3.ZERO
-	player.head_pivot.position.y = player._head_rest_y - (0.25 if target.crouching else 0.0)
-	player.global_position = target.global_position
-	player.rotation.y = target.rotation.y
-	player.head_pivot.rotation.x = target.pitch
+	_ensure_spec_cam()
+	var hy: float = target.head_y() if target.has_method("head_y") else 1.55
+	var cam_basis := Basis(Vector3.UP, target.rotation.y) * Basis(Vector3.RIGHT, clampf(target.pitch, -1.2, 1.2))
+	_spec_cam.global_position = target.global_position + Vector3(0.0, hy, 0.0) - cam_basis.z * 0.12
+	_spec_cam.global_basis = cam_basis
+	_spec_cam.current = true
 	_center_lbl.text = "SPECTATING %s   •   CLICK TO SWITCH
 YOU RESPAWN NEXT ROUND IF THE SQUAD HOLDS" % target.display_name
 
@@ -909,25 +944,135 @@ func _c_zombie_trap(pos: Vector3, t: int) -> void:
 # ---------------------------------------------------------------------------
 # PVP AUTHORITY & EVENT SYNC
 # ---------------------------------------------------------------------------
-func request_pvp_hit(target_key: String, damage: float, is_hs: bool, weapon_id: String, attacker_pos: Vector3) -> void:
+func request_pvp_hit(target_key: String, damage: float, is_hs: bool, weapon_id: String, attacker_pos: Vector3, attacker_key_override: String = "") -> void:
 	var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
 	if pvp_dir == null:
 		return
 	if Net.is_host() or not Net.is_online():
-		var my_key: String = "peer_%d" % Net.my_id()
-		pvp_dir.apply_pvp_hit(my_key, target_key, damage, is_hs, weapon_id, attacker_pos)
+		var atk_key: String = attacker_key_override if attacker_key_override != "" else ("peer_%d" % Net.my_id())
+		pvp_dir.apply_pvp_hit(atk_key, target_key, damage, is_hs, weapon_id, attacker_pos)
 	else:
-		_s_pvp_hit.rpc_id(1, target_key, damage, is_hs, weapon_id, attacker_pos)
+		_s_pvp_hit.rpc_id(1, target_key, damage, is_hs, weapon_id, attacker_pos, attacker_key_override)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _s_pvp_hit(target_key: String, damage: float, is_hs: bool, weapon_id: String, attacker_pos: Vector3) -> void:
+func _s_pvp_hit(target_key: String, damage: float, is_hs: bool, weapon_id: String, attacker_pos: Vector3, attacker_key_override: String = "") -> void:
 	if not Net.is_host():
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
 	var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
 	if pvp_dir:
-		pvp_dir.apply_pvp_hit("peer_%d" % sender, target_key, damage, is_hs, weapon_id, attacker_pos)
+		var atk_key: String = target_key if attacker_key_override == "hazard" else ("peer_%d" % sender)
+		pvp_dir.apply_pvp_hit(atk_key, target_key, damage, is_hs, weapon_id, attacker_pos)
+
+
+func request_pvp_heal(amount: float) -> void:
+	var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
+	if pvp_dir == null:
+		return
+	if Net.is_host() or not Net.is_online():
+		pvp_dir.apply_pvp_heal("peer_%d" % Net.my_id(), clampf(amount, 0.0, 100.0))
+	else:
+		_s_pvp_heal.rpc_id(1, clampf(amount, 0.0, 100.0))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _s_pvp_heal(amount: float) -> void:
+	if not Net.is_host():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
+	if pvp_dir:
+		pvp_dir.apply_pvp_heal("peer_%d" % sender, clampf(amount, 0.0, 100.0))
+
+
+func send_pvp_hit_ack(peer_id: int, is_hs: bool, killed: bool) -> void:
+	if Net.is_host() and Net.is_online() and peer_id > 1:
+		_c_pvp_hit_ack.rpc_id(peer_id, is_hs, killed)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _c_pvp_hit_ack(is_hs: bool, killed: bool) -> void:
+	if is_instance_valid(player):
+		player.hitmarker_triggered.emit(is_hs, killed, false)
+
+
+func broadcast_bot_shot(bot_key: String, wid: String, end_pt: Vector3) -> void:
+	if Net.is_host() and Net.is_online():
+		_c_bot_shot.rpc(bot_key, wid, end_pt)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _c_bot_shot(bot_key: String, wid: String, end_pt: Vector3) -> void:
+	var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
+	if pvp_dir == null or not ("bots_by_key" in pvp_dir):
+		return
+	var bot: Node = pvp_dir.bots_by_key.get(bot_key)
+	if bot and is_instance_valid(bot) and not bot.is_dead:
+		var cam := get_viewport().get_camera_3d()
+		var cam_pos: Vector3 = cam.global_position if cam else Vector3.ZERO
+		if bot.has_method("trigger_muzzle_fx"):
+			bot.trigger_muzzle_fx(wid, cam_pos)
+		if cam_pos.distance_to(bot.global_position) <= 48.0 and pvp_dir.has_method("_spawn_tracer"):
+			var from_p: Vector3 = bot.muzzle_world_pos() if bot.has_method("muzzle_world_pos") else (bot.global_position + Vector3(0, 1.32, 0))
+			pvp_dir._spawn_tracer(from_p, end_pt, bot.color.lerp(Color(1.0, 0.9, 0.65), 0.7))
+
+
+func _send_pvp_bot_snapshot() -> void:
+	var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
+	if pvp_dir == null or not ("bots_by_key" in pvp_dir):
+		return
+	var entries: Array = []
+	for bk in pvp_dir.bots_by_key.keys():
+		var b := pvp_dir.bots_by_key[bk] as PvpBot
+		if not is_instance_valid(b):
+			continue
+		var flags: int = 0
+		if b.crouching:
+			flags |= 1
+		if b._slide_t > 0.0:
+			flags |= 2
+		if b.is_dead:
+			flags |= 4
+		var spd: float = Vector2(b.velocity.x, b.velocity.z).length()
+		entries.append([String(bk), b.global_position, b.rotation.y, b.pitch, snappedf(spd, 0.1), flags, b.weapon_id])
+	if not entries.is_empty():
+		_c_pvp_bot_snap.rpc(entries)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _c_pvp_bot_snap(entries: Array) -> void:
+	var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
+	if pvp_dir == null or not ("bots_by_key" in pvp_dir):
+		return
+	for e in entries:
+		var arr := e as Array
+		if arr.size() < 7:
+			continue
+		var bkey := String(arr[0])
+		var bot := pvp_dir.bots_by_key.get(bkey) as PvpBot
+		if is_instance_valid(bot) and bot.has_method("net_apply_snap"):
+			bot.net_apply_snap(arr[1] as Vector3, float(arr[2]), float(arr[3]), float(arr[4]), int(arr[5]), String(arr[6]))
+
+
+func broadcast_tactical(kind: String, pos: Vector3, vel: Vector3) -> void:
+	if Net.is_online():
+		var tid: int = Net.my_team if GameState.is_pvp() else 0
+		_r_tactical.rpc(kind, pos, vel, tid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _r_tactical(kind: String, pos: Vector3, vel: Vector3, team_id: int) -> void:
+	var sender: int = multiplayer.get_remote_sender_id()
+	var av: Node3D = avatars.get(sender) as Node3D
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var tg := TacticalGrenade.new()
+	tg.setup(kind, av, team_id)
+	scene.add_child(tg)
+	tg.global_position = pos
+	tg.linear_velocity = vel
 
 
 func broadcast_pvp_event(ev: Dictionary) -> void:

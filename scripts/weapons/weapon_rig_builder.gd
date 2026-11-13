@@ -834,6 +834,44 @@ static func _add_structural_chassis(decor: Node3D, w_id: String, cls: String, _s
 		var u_rail := BoxMesh.new()
 		u_rail.size = Vector3(0.020, 0.010, 0.09)
 		_add_mesh(decor, "PistolRail", u_rail, Vector3(0.0, muzzle_y - 0.018, muzzle_z * 0.68), Vector3.ZERO, dark_mat)
+		_add_tactical_flashlight(decor, Vector3(0.0, minf(muzzle_y - 0.025, rail_top_y - 0.028), muzzle_z * 0.78), 0.78, dark_mat, barrel_mat)
+
+	if cls in ["rifle", "br", "lmg", "sniper", "smg", "shotgun"]:
+		var flash_y := minf(muzzle_y - 0.014, rail_top_y - 0.022)
+		var flash_z := minf(muzzle_z * 0.68, -0.22)
+		_add_tactical_flashlight(decor, Vector3(0.023, flash_y, flash_z), 1.0, dark_mat, barrel_mat)
+
+
+static func _add_tactical_flashlight(parent: Node3D, pos: Vector3, scale_f: float, dark_mat: Material, barrel_mat: Material) -> void:
+	var mount := BoxMesh.new()
+	mount.size = Vector3(0.014, 0.012, 0.024) * scale_f
+	_add_mesh(parent, "FlashMount", mount, pos + Vector3(-0.006 * scale_f if pos.x > 0.005 else 0.0, 0.0, 0.010 * scale_f), Vector3.ZERO, dark_mat)
+
+	var body := CylinderMesh.new()
+	body.top_radius = 0.009 * scale_f
+	body.bottom_radius = 0.0085 * scale_f
+	body.height = 0.068 * scale_f
+	_add_mesh(parent, "FlashBody", body, pos, Vector3(PI * 0.5, 0.0, 0.0), dark_mat)
+
+	var bezel := CylinderMesh.new()
+	bezel.top_radius = 0.0115 * scale_f
+	bezel.bottom_radius = 0.0095 * scale_f
+	bezel.height = 0.020 * scale_f
+	_add_mesh(parent, "FlashBezel", bezel, pos + Vector3(0.0, 0.0, -0.042 * scale_f), Vector3(PI * 0.5, 0.0, 0.0), barrel_mat)
+
+	# Instance-unique StandardMaterial3D so toggling one player's flashlight never mutates others
+	var lens_mat := StandardMaterial3D.new()
+	lens_mat.albedo_color = Color(0.88, 0.93, 1.0)
+	lens_mat.roughness = 0.12
+	lens_mat.metallic = 0.1
+	lens_mat.emission_enabled = true
+	lens_mat.emission = Color(1.0, 0.96, 0.86)
+	lens_mat.emission_energy_multiplier = 0.0
+	var lens := CylinderMesh.new()
+	lens.top_radius = 0.0095 * scale_f
+	lens.bottom_radius = 0.0095 * scale_f
+	lens.height = 0.004 * scale_f
+	_add_mesh(parent, "FlashLens", lens, pos + Vector3(0.0, 0.0, -0.0525 * scale_f), Vector3(PI * 0.5, 0.0, 0.0), lens_mat)
 
 
 static func _compute_local_aabb(root: Node3D) -> AABB:
@@ -973,6 +1011,9 @@ static func build_world_gun(gun_root: Node3D, w_id: String, camo_id: String = "f
 		var scope := CylinderMesh.new()
 		scope.top_radius = 0.019; scope.bottom_radius = 0.019; scope.height = 0.18
 		_add_mesh(gun_root, "Scope", scope, Vector3(0.0, body_h * 0.68, -body_len * 0.45), Vector3(PI * 0.5, 0.0, 0.0), dark_mat)
+
+	if w_id != "knife" and w_id != "rpg7":
+		_add_tactical_flashlight(gun_root, Vector3(0.032, 0.008, -body_len * 0.78), 1.35, dark_mat, barrel_mat)
 
 	var muzzle_z := -body_len * 0.85 - barrel_len * 0.90
 	return Vector3(0.0, 0.014, muzzle_z)

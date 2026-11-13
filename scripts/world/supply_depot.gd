@@ -495,7 +495,11 @@ func _buy(id: String) -> void:
 			get_tree().current_scene.add_child(s)
 			var fwd: Vector3 = -_player.global_basis.z
 			fwd.y = 0.0
-			s.global_position = _player.global_position + fwd.normalized() * 1.4
+			var desired_s: Vector3 = _player.global_position + (fwd.normalized() if fwd.length_squared() > 0.01 else Vector3.FORWARD) * 1.4
+			var arena_ref := get_tree().get_first_node_in_group("arena")
+			if arena_ref and arena_ref.has_method("find_clear_ground_point"):
+				desired_s = arena_ref.find_clear_ground_point(desired_s, "", 0.40)
+			s.global_position = desired_s
 			s.rotation.y = _player.rotation.y
 			GameState.play_sfx("power_on", -2.0, 1.2)
 			_player.status_banner_requested.emit("AUTO-SENTRY DEPLOYED (60s)", Color(0.4, 1.0, 0.55))

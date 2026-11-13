@@ -23,6 +23,7 @@ var _visual: Node3D
 var _wreck: MeshInstance3D
 var _exploded: bool = false
 var _chain_queued: bool = false
+var _from_net: bool = false
 var _spent_round: int = -99
 
 
@@ -142,6 +143,15 @@ func is_intact() -> bool:
 	return not _exploded
 
 
+func net_apply(action: String, _args: Array) -> void:
+	if action == "detonate" and not _exploded:
+		_from_net = true
+		detonate(null)
+		_from_net = false
+	elif action == "respawn":
+		try_respawn(9999)
+
+
 func on_shot(attacker: Node = null) -> void:
 	if _exploded:
 		return
@@ -160,6 +170,11 @@ func trigger_chain(attacker: Node = null, delay: float = 0.14) -> void:
 func detonate(attacker: Node = null) -> void:
 	if _exploded:
 		return
+	if Net.is_online() and not _from_net:
+		var ng_b := get_tree().get_first_node_in_group("net_game")
+		if ng_b:
+			ng_b.world_event(self, "detonate", [])
+			return
 	_exploded = true
 	_chain_queued = false
 	_spent_round = GameState.current_round
@@ -177,24 +192,25 @@ func detonate(attacker: Node = null) -> void:
 
 	var any_hit := false
 	var any_kill := false
-	for node in get_tree().get_nodes_in_group("enemies"):
-		var z := node as ZombieEnemy
-		if z == null or z.is_dead:
-			continue
-		var d := z.global_position.distance_to(global_position)
-		if d > BLAST_RADIUS:
-			continue
-		var falloff := 1.0 - 0.55 * (d / BLAST_RADIUS)
-		var res: Dictionary = z.take_damage(BASE_DAMAGE * round_scale * falloff, z.global_position + Vector3(0.0, 1.0, 0.0), false, "explosive")
-		if float(res.get("dealt", 0.0)) > 0.0:
-			any_hit = true
-			if not z.is_dead:
-				z.apply_stun(1.2 if z.is_boss else 2.0)
-			if bool(res.get("killed", false)):
-				any_kill = true
-				FX.gore_burst(z.global_position + Vector3(0.0, 0.9, 0.0), 5, 5.5)
-				if is_instance_valid(attacker) and attacker.has_method("_on_enemy_killed_by_player"):
-					attacker._on_enemy_killed_by_player(z, false)
+	if not Net.is_online() or Net.is_host():
+		for node in get_tree().get_nodes_in_group("enemies"):
+			var z := node as ZombieEnemy
+			if z == null or z.is_dead:
+				continue
+			var d := z.global_position.distance_to(global_position)
+			if d > BLAST_RADIUS:
+				continue
+			var falloff := 1.0 - 0.55 * (d / BLAST_RADIUS)
+			var res: Dictionary = z.take_damage(BASE_DAMAGE * round_scale * falloff, z.global_position + Vector3(0.0, 1.0, 0.0), false, "explosive")
+			if float(res.get("dealt", 0.0)) > 0.0:
+				any_hit = true
+				if not z.is_dead:
+					z.apply_stun(1.2 if z.is_boss else 2.0)
+				if bool(res.get("killed", false)):
+					any_kill = true
+					FX.gore_burst(z.global_position + Vector3(0.0, 0.9, 0.0), 5, 5.5)
+					if is_instance_valid(attacker) and attacker.has_method("_on_enemy_killed_by_player"):
+						attacker._on_enemy_killed_by_player(z, false)
 
 	if any_hit and is_instance_valid(attacker) and attacker.has_signal("hitmarker_triggered"):
 		attacker.hitmarker_triggered.emit(false, any_kill, true)
@@ -209,7 +225,7 @@ func detonate(attacker: Node = null) -> void:
 		if not GameState.is_pvp() and pd < 3.8 and p3.has_method("take_damage"):
 			p3.take_damage(24.0 * (1.0 - pd / 3.8), global_position)
 
-	if GameState.is_pvp():
+	if GameState.is_pvp() and (not Net.is_online() or Net.is_host()):
 		var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
 		if pvp_dir:
 			var atk_key: String = pvp_dir.node_to_key(attacker) if is_instance_valid(attacker) else ""
@@ -226,7 +242,7 @@ func detonate(attacker: Node = null) -> void:
 				if tkey == "":
 					continue
 				var bdmg: float = 95.0 * (1.0 - 0.55 * (cd / BLAST_RADIUS))
-				pvp_dir.apply_pvp_hit(atk_key if atk_key != "" else tkey, tkey, bdmg, false, "grenade", global_position)
+				pvp_dir.apply_pvp_hit(atk_key if atk_key != "" else "hazard", tkey, bdmg, false, "frag", global_position)
 
 	for hb in get_tree().get_nodes_in_group("hazard_barrels"):
 		if hb == self or not is_instance_valid(hb):
