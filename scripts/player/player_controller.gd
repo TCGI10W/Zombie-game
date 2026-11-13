@@ -23,6 +23,7 @@ const STAND_HEAD := 1.62
 const CROUCH_HEAD := 1.05
 const SLIDE_HEAD := 0.82
 const HIP_POS := Vector3(0.19, -0.2, -0.36)
+const RELOAD_FRAMING := Vector3(-0.045, 0.05, 0.0) # extra offset while the reload clip cants the gun
 var base_fov: float = 94.0 # set from the FOV setting
 const SLIDE_FRICTION := 8.5 # m/s lost per second while sliding
 const SLIDE_DRAG := 0.035 # extra loss at high speed (speed squared)
@@ -188,6 +189,9 @@ var reload_was_empty: bool = false
 var _mag_out_played: bool = false
 var _mag_in_played: bool = false
 var _bolt_rel_played: bool = false
+# Baked Blender clips (ViewmodelAnimLib): MagPivot-parent -> ArmL-parent space, gun body rest
+var _mag_to_arm_parent: Transform3D = Transform3D.IDENTITY
+var _gun_model_base_pos: Vector3 = Vector3.ZERO
 var grenade_anim_t: float = -1.0
 var grenade_spawn_t: float = -1.0
 var knife_rig: Node3D
@@ -2575,6 +2579,13 @@ func _equip_weapon_model(w_id: String) -> void:
 			var n := gun_model.find_child(pn, true, false) as Node3D
 			if n:
 				vm_parts[pn] = {"node": n, "pos": n.position, "rot": n.rotation}
+		_gun_model_base_pos = gun_model.position
+		_mag_to_arm_parent = Transform3D.IDENTITY
+		if vm_parts.has("ArmL") and vm_parts.has("MagPivot"):
+			var arm_p := (vm_parts["ArmL"]["node"] as Node3D).get_parent() as Node3D
+			var mag_p := (vm_parts["MagPivot"]["node"] as Node3D).get_parent() as Node3D
+			if arm_p and mag_p and arm_p != mag_p:
+				_mag_to_arm_parent = arm_p.global_transform.affine_inverse() * mag_p.global_transform
 		WeaponRigBuilder.decorate_viewmodel(gun_model, w_id, cfg)
 		_mark_viewmodel(gun_model)
 		var base_ads: Vector3 = cfg.get("ads_pos", Vector3(0.0, -0.075, -0.32))
@@ -2778,8 +2789,13 @@ func _animate_viewmodels(delta: float) -> void:
 	var bob_x := cos(bob_phase * 0.5) * 0.014 * bob_amp
 	var bob_y := absf(sin(bob_phase)) * 0.018 * bob_amp
 
+	var lib_ok := ViewmodelAnimLib.is_ready()
+	var cam_anim_pos := Vector3.ZERO
+	var cam_anim_rot := Vector3.ZERO
 	var ads_pos: Vector3 = cfg.get("ads_pos", Vector3(0, -0.075, -0.32))
-	var target_pos := HIP_POS.lerp(ads_pos, ads_e) + Vector3(bob_x, -bob_y, 0.0)
+	# Going in, the VM_ADS_In clip shapes the hip->sight travel (ease + micro-overshoot)
+	var ads_mix := _ads_clip_progress() if lib_ok and is_ads else ads_e
+	var target_pos := HIP_POS.lerp(ads_pos, ads_mix) + Vector3(bob_x, -bob_y, 0.0)
 	var target_rot := Vector3.ZERO
 	target_rot.z += sin(ads_e * PI) * -0.11
 
@@ -2788,8 +2804,21 @@ func _animate_viewmodels(delta: float) -> void:
 	var tac_w: float = tac_sprint_t * (1.0 - ads_e)
 	target_pos += Vector3(-0.05, -0.05, 0.05) * reg_sprint_w
 	target_rot += Vector3(-0.32, 0.75, 0.32) * reg_sprint_w
-	target_pos += Vector3(-0.07, 0.075 + sin(bob_phase) * 0.010 * bob_scale, 0.03) * tac_w
-	target_rot += Vector3(0.44 + cos(bob_phase * 2.0) * 0.04 * bob_scale, 0.36, -0.34) * tac_w
+	if lib_ok and tac_w > 0.0:
+		# VM_Tactical_Sprint: one clip = two footsteps = one TAU of bob_phase.
+		# The clip's own base cant is far stronger than these models are framed
+		# for, so keep the game's high-port pose and layer the clip's motion
+		# (step impacts, rebounds, yaw swing, camera roll) on top of it.
+		var clip := ViewmodelAnimLib.SPRINT
+		var ss := ViewmodelAnimLib.sample(clip, fposmod(bob_phase, TAU) / TAU * ViewmodelAnimLib.length(clip), true)
+		var sb := ViewmodelAnimLib.sample(clip, 9.0 / ViewmodelAnimLib.FPS) # step impact: base cant, no swing
+		var base_pos := ViewmodelAnimLib.pos(sb, "Weapon_Root") + Vector3(0.0, 0.018, 0.0)
+		target_pos += (Vector3(-0.07, 0.075, 0.03) + (ViewmodelAnimLib.pos(ss, "Weapon_Root") - base_pos) * bob_scale) * tac_w
+		target_rot += (Vector3(0.44, 0.36, -0.34) + (ViewmodelAnimLib.rot(ss, "Weapon_Root") - ViewmodelAnimLib.rot(sb, "Weapon_Root")) * bob_scale) * tac_w
+		cam_anim_rot += ViewmodelAnimLib.rot(ss, "Camera_Bone") * tac_w * bob_scale
+	else:
+		target_pos += Vector3(-0.07, 0.075 + sin(bob_phase) * 0.010 * bob_scale, 0.03) * tac_w
+		target_rot += Vector3(0.44 + cos(bob_phase * 2.0) * 0.04 * bob_scale, 0.36, -0.34) * tac_w
 
 	# Sliding tilt
 	if is_sliding:
@@ -2831,7 +2860,17 @@ func _animate_viewmodels(delta: float) -> void:
 		target_rot += Vector3(-0.42, 0.18, 0.22) * m_w
 
 	# Reload: dip and roll the gun
-	if is_reloading:
+	if _reload_clip_active(cfg):
+		var sr := ViewmodelAnimLib.sample(ViewmodelAnimLib.RELOAD, _reload_clip_time())
+		var wr_pos := ViewmodelAnimLib.pos(sr, "Weapon_Root")
+		target_pos += wr_pos
+		target_rot += ViewmodelAnimLib.rot(sr, "Weapon_Root")
+		# The game's hip pose sits low-right; while canted, frame the mag well
+		# higher and nearer the center so the swap stays on screen.
+		target_pos += RELOAD_FRAMING * clampf(wr_pos.y / 0.025, 0.0, 1.0)
+		cam_anim_pos += ViewmodelAnimLib.pos(sr, "Camera_Bone")
+		cam_anim_rot += ViewmodelAnimLib.rot(sr, "Camera_Bone")
+	elif is_reloading:
 		var p := 1.0 - clampf(reload_timer / maxf(0.01, reload_total), 0.0, 1.0)
 		var dip := sin(p * PI)
 		if cfg["reload_type"] == "shell":
@@ -2861,7 +2900,12 @@ func _animate_viewmodels(delta: float) -> void:
 
 	# Breathing drift & strafe tilt (zeroed at full ADS so sight stays dead-centered on screen)
 	var breathe := 1.0 - ads_e
-	target_pos += Vector3(sin(_vm_time * 0.9) * 0.0016, sin(_vm_time * 1.8) * 0.0022, 0.0) * breathe
+	if lib_ok:
+		var si := ViewmodelAnimLib.sample(ViewmodelAnimLib.IDLE, _vm_time, true)
+		target_pos += ViewmodelAnimLib.pos(si, "Weapon_Root") * breathe
+		target_rot += ViewmodelAnimLib.rot(si, "Weapon_Root") * breathe
+	else:
+		target_pos += Vector3(sin(_vm_time * 0.9) * 0.0016, sin(_vm_time * 1.8) * 0.0022, 0.0) * breathe
 	target_rot.z += -strafe_input * 0.07 * (1.0 - ads_e)
 
 	_animate_gun_parts(delta, cfg)
@@ -2892,7 +2936,7 @@ func _animate_viewmodels(delta: float) -> void:
 	var aim_sway := ads_e * (2.2 if is_scoped() else 0.55) * (0.6 if is_crouching else 1.0) * (0.14 if is_holding_breath else 1.0)
 	var sway_x := (sin(_vm_time * 1.1) * 0.0010 + sin(_vm_time * 2.3) * 0.0003) * aim_sway
 	var sway_y := sin(_vm_time * 0.7 + 1.3) * 0.0010 * aim_sway
-	camera.rotation = Vector3(recoil_view.x + sway_x, recoil_view.y + sway_y, lerpf(camera.rotation.z, lean + hurt_roll + cam_spring.x * 0.5, clampf(10.0 * delta, 0.0, 1.0)))
+	camera.rotation = Vector3(recoil_view.x + sway_x + cam_anim_rot.x, recoil_view.y + sway_y + cam_anim_rot.y, lerpf(camera.rotation.z, lean + hurt_roll + cam_spring.x * 0.5 + cam_anim_rot.z, clampf(10.0 * delta, 0.0, 1.0)))
 	var cam_bob := Vector3(cos(bob_phase * 0.5) * 0.022, absf(sin(bob_phase)) * 0.024, 0.0) * move_amt * (1.0 - ads_e) * bob_scale
 
 	if camera_shake > 0.0:
@@ -2901,7 +2945,50 @@ func _animate_viewmodels(delta: float) -> void:
 	# Footfalls and landings jolt the head on a spring
 	cam_spring_vel += (-cam_spring * 150.0 - cam_spring_vel * 15.0) * delta
 	cam_spring += cam_spring_vel * delta
-	camera.position = cam_bob + Vector3(cam_spring.x * 0.3, cam_spring.y * 0.35, 0.0)
+	camera.position = cam_bob + Vector3(cam_spring.x * 0.3, cam_spring.y * 0.35, 0.0) + cam_anim_pos
+
+
+# Mag reloads (except volt/revolver) play the baked VM_Reload_Tactical_Empty clip.
+func _reload_clip_active(cfg: Dictionary) -> bool:
+	return is_reloading and cfg["reload_type"] != "shell" and ViewmodelAnimLib.is_ready() \
+		and not get_current_weapon_id() in ["volt", "revolver"]
+
+
+# Clip time for the current reload progress. A non-empty reload skips the
+# bolt release (frames 91-112) and goes straight from the slam to the settle.
+func _reload_clip_time() -> float:
+	var pr := 1.0 - clampf(reload_timer / maxf(0.01, reload_total), 0.0, 1.0)
+	var f: float = pr * 126.0
+	if not reload_was_empty:
+		f = pr * 104.0
+		if f > 90.0:
+			f = 113.0 + (f - 90.0) * (13.0 / 14.0)
+	return f / ViewmodelAnimLib.FPS
+
+
+# 0 at hip, 1 at the sights; follows the clip's ease and overshoots slightly.
+func _ads_clip_progress() -> float:
+	var clip := ViewmodelAnimLib.ADS_IN
+	var len_s := ViewmodelAnimLib.length(clip)
+	var a0 := ViewmodelAnimLib.pos(ViewmodelAnimLib.sample(clip, 0.0), "Weapon_Root")
+	var a1 := ViewmodelAnimLib.pos(ViewmodelAnimLib.sample(clip, len_s), "Weapon_Root")
+	var p := ViewmodelAnimLib.pos(ViewmodelAnimLib.sample(clip, ads_t * len_s), "Weapon_Root")
+	var span := a1 - a0
+	return (p - a0).dot(span) / maxf(span.length_squared(), 0.000001)
+
+
+# ArmL offset that puts the left hand where the clip's IK_Hand_L is, measured
+# against this weapon's own MagPivot (so every gun's mag is reached).
+func _hand_clip_offset(hand_off: Vector3) -> Vector3:
+	var arm: Dictionary = _part("ArmL")
+	var mag: Dictionary = _part("MagPivot")
+	if arm.is_empty() or mag.is_empty():
+		return hand_off
+	var rel: Vector3 = ViewmodelAnimLib.hand_rest_from_mag + hand_off
+	var mag_rest := Transform3D(Basis.from_euler(mag["rot"] as Vector3), mag["pos"] as Vector3)
+	var target: Vector3 = _mag_to_arm_parent * (mag_rest * rel)
+	var w := smoothstep(0.0, 0.06, hand_off.length())
+	return (target - (arm["pos"] as Vector3)) * w
 
 
 func _mark_viewmodel(n: Node) -> void:
@@ -2944,6 +3031,10 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 	var bolt_off := Vector3(0, 0, 0.03 * k_fire)
 	var bolt_rot := Vector3.ZERO
 	var mag_off := Vector3.ZERO
+	var mag_rot := Vector3.ZERO
+	var recv_off := Vector3.ZERO
+	var clip_reload := false
+	var mag_hidden := false
 	var arm_l_off := Vector3.ZERO
 	var arm_l_rot := Vector3.ZERO
 	var pump_off := Vector3.ZERO
@@ -2987,6 +3078,37 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 			var reach := sin(pr * PI)
 			arm_l_off = Vector3(0.01, -0.045, 0.3) * reach
 			arm_l_rot = Vector3(0.0, 0.0, -0.5) * reach
+		elif _reload_clip_active(cfg):
+			# Baked VM_Reload_Tactical_Empty: eject, fetch, slam, bolt release
+			clip_reload = true
+			var rt := _reload_clip_time()
+			var rf := rt * ViewmodelAnimLib.FPS
+			var sr := ViewmodelAnimLib.sample(ViewmodelAnimLib.RELOAD, rt)
+			mag_off = ViewmodelAnimLib.pos(sr, "Magazine")
+			mag_rot = ViewmodelAnimLib.rot(sr, "Magazine")
+			recv_off = ViewmodelAnimLib.pos(sr, "Receiver")
+			mag_hidden = rf >= 45.0 and rf < 51.0 # old mag gone, fresh one still in the pouch
+			var hand_off := ViewmodelAnimLib.pos(sr, "IK_Hand_L")
+			arm_l_off = _hand_clip_offset(hand_off)
+			arm_l_rot = ViewmodelAnimLib.rot(sr, "IK_Hand_L") * 0.5
+			if reload_was_empty:
+				# Rig bolt travel is -0.068 on Y; in the game the carrier locks back along +Z
+				var back := clampf(-ViewmodelAnimLib.pos(sr, "Bolt_Carrier").z / 0.068, 0.0, 1.0)
+				if w_id == "pistol":
+					slide_off.z = maxf(slide_off.z, 0.032 * back)
+				else:
+					bolt_off.z = maxf(bolt_off.z, 0.05 * back)
+			if w_id == "lmg":
+				cover_rot.x = 0.75 * smoothstep(5.0, 18.0, rf) * (1.0 - smoothstep(92.0, 112.0, rf))
+			if not _mag_out_played and rf >= 34.0:
+				_mag_out_played = true
+				GameState.play_sfx("mag_out", -4.0, randf_range(0.95, 1.05))
+			if not _mag_in_played and rf >= 83.0:
+				_mag_in_played = true
+				GameState.play_sfx("mag_in", -3.0, randf_range(0.95, 1.05))
+			if reload_was_empty and not _bolt_rel_played and rf >= 102.0:
+				_bolt_rel_played = true
+				GameState.play_sfx("pump_rack", -5.0, 1.32)
 		else:
 			var drop := smoothstep(0.12, 0.3, pr) * (1.0 - smoothstep(0.52, 0.72, pr))
 			var hand := smoothstep(0.1, 0.38, pr) * (1.0 - smoothstep(0.62, 0.85, pr))
@@ -3026,7 +3148,9 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 
 	_set_part("SlidePivot", slide_off, Vector3.ZERO)
 	_set_part("BoltPivot", bolt_off, bolt_rot)
-	_set_part("MagPivot", mag_off, Vector3.ZERO)
+	_set_part("MagPivot", mag_off, mag_rot)
+	if is_instance_valid(gun_model):
+		gun_model.position = _gun_model_base_pos + recv_off
 	_set_part("PumpPivot", pump_off, Vector3.ZERO)
 	_set_part("ArmL", arm_l_off, arm_l_rot)
 	_set_part("CoverPivot", Vector3.ZERO, cover_rot)
@@ -3042,7 +3166,7 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 		(coil["node"] as Node3D).rotation.z += delta * (1.5 + 25.0 * k_fire)
 	var mag: Dictionary = _part("MagPivot")
 	if not mag.is_empty():
-		(mag["node"] as Node3D).visible = mag_off.y > -0.27
+		(mag["node"] as Node3D).visible = not mag_hidden if clip_reload else mag_off.y > -0.27
 	if is_instance_valid(gun_model):
 		var rocket_node := gun_model.find_child("RocketWarhead", true, false) as Node3D
 		if rocket_node:
