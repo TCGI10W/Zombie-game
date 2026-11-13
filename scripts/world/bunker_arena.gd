@@ -77,6 +77,7 @@ func _ready() -> void:
 	_build_rail()
 	_build_cemetery()
 	_build_outside()
+	_build_outer_clip_walls()
 	if not GameState.is_pvp():
 		_window_lights()
 	if GameState.is_overdrive():
@@ -449,7 +450,7 @@ func _build_plaza() -> void:
 	_add_sandbags(Vector3(-6.0, 0, 6.5), 20.0)
 	_add_sandbags(Vector3(7.5, 0, 2.0), -30.0)
 	_add_crate_stack(Vector3(16.5, 0, 9.5), 2)
-	for p in [Vector3(-16.0, 0, 8.0), Vector3(14.0, 0, -11.0), Vector3(4.0, 0, 13.0)]:
+	for p in [Vector3(-14.2, 0.0, 7.2), Vector3(14.0, 0, -11.0), Vector3(4.0, 0, 13.0)]:
 		_add_fire_barrel(p)
 	for bp in [Vector3(-10.5, 0.0, -9.5), Vector3(12.5, 0.0, -3.5), Vector3(-13.5, 0.0, 9.5)]:
 		_barrel(bp)
@@ -857,6 +858,18 @@ func get_boss_spawn(player_pos: Vector3) -> Vector3:
 func find_clear_ground_point(desired: Vector3, required_zone: String = "", radius: float = 0.44) -> Vector3:
 	if not is_inside_tree() or get_world_3d() == null:
 		return desired
+	var found := _scan_clear_ground(desired, required_zone, radius)
+	if found.y > -9000.0:
+		return found
+	if required_zone == "":
+		var fallback := _scan_clear_ground(player_spawn, "", radius)
+		if fallback.y > -9000.0:
+			return fallback
+		return player_spawn
+	return desired
+
+
+func _scan_clear_ground(origin: Vector3, required_zone: String, radius: float) -> Vector3:
 	var space := get_world_3d().direct_space_state
 	var cap := CapsuleShape3D.new()
 	cap.radius = radius
@@ -871,9 +884,12 @@ func find_clear_ground_point(desired: Vector3, required_zone: String = "", radiu
 			var ang := float(k) * (TAU / 12.0)
 			offsets.append(Vector2(cos(ang) * r, sin(ang) * r))
 
+	var ray_top_y: float = maxf(origin.y + 2.5, 3.2)
+	var max_floor_y: float = maxf(origin.y + 0.65, 1.45)
+
 	for off in offsets:
-		var cx := desired.x + off.x
-		var cz := desired.z + off.y
+		var cx := origin.x + off.x
+		var cz := origin.z + off.y
 		var z_here := zone_at(Vector3(cx, 0.0, cz))
 		if required_zone != "":
 			if z_here != required_zone:
@@ -881,19 +897,112 @@ func find_clear_ground_point(desired: Vector3, required_zone: String = "", radiu
 		elif z_here == "" or not is_zone_open(z_here):
 			continue
 
-		var r_q := PhysicsRayQueryParameters3D.create(Vector3(cx, 2.5, cz), Vector3(cx, -0.6, cz), 1)
+		var r_q := PhysicsRayQueryParameters3D.create(Vector3(cx, ray_top_y, cz), Vector3(cx, -0.6, cz), 1)
 		var ray_hit := space.intersect_ray(r_q)
 		if ray_hit.is_empty():
 			continue
 		var floor_y := (ray_hit["position"] as Vector3).y
-		if floor_y > 0.32 or (ray_hit["normal"] as Vector3).y < 0.72:
+		if floor_y > max_floor_y or (ray_hit["normal"] as Vector3).y < 0.72:
 			continue
 
 		sq.transform = Transform3D(Basis.IDENTITY, Vector3(cx, floor_y + 0.92, cz))
 		if space.intersect_shape(sq, 1).is_empty():
 			return Vector3(cx, floor_y + 0.05, cz)
 
-	return desired
+	return Vector3(0.0, -9999.0, 0.0)
+
+
+func is_point_in_playable_bounds(pos: Vector3, allow_locked: bool = false) -> bool:
+	if pos.y < -1.5 or pos.y > 14.0:
+		return false
+	var q := Vector2(pos.x, pos.z)
+	for zid in zone_polys:
+		if _in_zone(zid, q):
+			return allow_locked or GameState.is_pvp() or is_zone_open(zid)
+	return false
+
+
+func get_safe_respawn_point(from_pos: Vector3) -> Vector3:
+	var anchors: Array[Vector3] = [player_spawn]
+	var zone_centers := {
+		"plaza": Vector3(0.0, 0.2, 2.0),
+		"church": Vector3(1.0, 0.2, -31.0),
+		"warehouse": Vector3(36.0, 0.2, 10.0),
+		"hospital": Vector3(-34.0, 0.2, -12.0),
+		"rail": Vector3(-20.0, 0.2, 24.0),
+		"cemetery": Vector3(38.0, 0.2, -40.0),
+	}
+	for zid in zone_centers:
+		if GameState.is_pvp() or is_zone_open(zid):
+			anchors.append(zone_centers[zid])
+	anchors.sort_custom(func(a: Vector3, b: Vector3) -> bool:
+		return a.distance_squared_to(from_pos) < b.distance_squared_to(from_pos)
+	)
+	for a in anchors:
+		var safe := _scan_clear_ground(a, "", 0.44)
+		if safe.y > -9000.0:
+			return safe
+	return player_spawn
+
+
+func _build_outer_clip_walls() -> void:
+	# High perimeter clip walls above fences/roofs/wagons so mantling never escapes the arena
+	var edges := [
+		# Plaza outer diagonal/perimeter edges
+		[Vector2(-20, -10), Vector2(-8, -16)],
+		[Vector2(10, -16), Vector2(20, -8)],
+		[Vector2(20, 12), Vector2(4, 16)],
+		[Vector2(-14, 14), Vector2(-20, 4)],
+		# Rail yard outer perimeter
+		[Vector2(4, 16), Vector2(6, 34)],
+		[Vector2(6, 34), Vector2(-46, 34)],
+		[Vector2(-46, 34), Vector2(-46, 18)],
+		[Vector2(-46, 18), Vector2(-22, 16)],
+		[Vector2(-22, 16), Vector2(-14, 14)],
+		# Cemetery outer perimeter
+		[Vector2(22, -28), Vector2(30, -24)],
+		[Vector2(30, -24), Vector2(46, -26)],
+		[Vector2(46, -26), Vector2(54, -40)],
+		[Vector2(54, -40), Vector2(46, -54)],
+		[Vector2(46, -54), Vector2(28, -52)],
+		[Vector2(28, -52), Vector2(22, -38)],
+		# Hospital outer walls above ceiling
+		[Vector2(-20, 6), Vector2(-44, 6)],
+		[Vector2(-44, 6), Vector2(-44, -30)],
+		[Vector2(-44, -30), Vector2(-32, -30)],
+		[Vector2(-32, -30), Vector2(-32, -12)],
+		[Vector2(-32, -12), Vector2(-20, -12)],
+		# Warehouse outer walls above ceiling
+		[Vector2(20, -12), Vector2(50, -12)],
+		[Vector2(50, -12), Vector2(50, 32)],
+		[Vector2(50, 32), Vector2(34, 32)],
+		[Vector2(34, 32), Vector2(34, 12)],
+		[Vector2(34, 12), Vector2(20, 12)],
+		# Church outer walls (skip Cemetery east connector (22,-28)->(22,-38))
+		[Vector2(10, -16), Vector2(10, -28)],
+		[Vector2(10, -28), Vector2(22, -28)],
+		[Vector2(22, -38), Vector2(10, -38)],
+		[Vector2(10, -38), Vector2(10, -46)],
+		[Vector2(10, -46), Vector2(-8, -46)],
+		[Vector2(-8, -46), Vector2(-8, -38)],
+		[Vector2(-8, -38), Vector2(-20, -38)],
+		[Vector2(-20, -38), Vector2(-20, -28)],
+		[Vector2(-20, -28), Vector2(-8, -28)],
+		[Vector2(-8, -28), Vector2(-8, -16)],
+	]
+	for e in edges:
+		_add_high_clip_edge(e[0], e[1], 3.2, 16.0)
+
+
+func _add_high_clip_edge(a: Vector2, b: Vector2, base_y: float, top_y: float) -> void:
+	var length: float = a.distance_to(b) + 0.4
+	if length <= 0.1 or top_y <= base_y:
+		return
+	var mid: Vector2 = (a + b) * 0.5
+	var d: Vector2 = (b - a).normalized()
+	var rot_y: float = rad_to_deg(atan2(-d.y, d.x))
+	var h: float = top_y - base_y
+	_add_invisible_collider(Vector3(mid.x, base_y + h * 0.5, mid.y), Vector3(length, h, 0.55), rot_y)
 
 
 func _build_environment() -> void:

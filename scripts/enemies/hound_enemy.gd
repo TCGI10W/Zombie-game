@@ -202,6 +202,10 @@ func _physics_process(delta: float) -> void:
 		StepHelper.try_step_up(self, Vector3(velocity.x, 0.0, velocity.z), delta, 0.34)
 
 	move_and_slide()
+	if not net_puppet and not is_dead and global_position.y < -2.5:
+		var ar := get_tree().get_first_node_in_group("arena")
+		global_position = ar.get_safe_respawn_point(global_position) if (ar and ar.has_method("get_safe_respawn_point")) else Vector3(0.0, 0.2, 0.0)
+		velocity = Vector3.ZERO
 	_animate_hound(delta, Vector2(velocity.x, velocity.z).length(), false)
 
 

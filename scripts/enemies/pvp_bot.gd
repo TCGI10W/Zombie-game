@@ -82,6 +82,11 @@ var _has_last_seen: bool = false
 var _last_attacker_pos: Vector3 = Vector3.ZERO
 var _retreat_t: float = 0.0
 var _strafe_lean: float = 0.0
+var _net_pos: Vector3 = Vector3.ZERO
+var _net_yaw: float = 0.0
+var _net_vel: Vector3 = Vector3.ZERO
+var _has_net_snap: bool = false
+var _oob_t: float = 0.0
 
 
 func setup(p_key: String, p_idx: int, p_name: String, p_team: int, p_weapon: String) -> void:
@@ -273,8 +278,33 @@ func spawn_at(pos: Vector3, yaw: float) -> void:
 	rotation.y = yaw
 	velocity = Vector3.ZERO
 	_last_pos = pos
+	_net_pos = pos
+	_net_yaw = yaw
+	_net_vel = Vector3.ZERO
+	_has_net_snap = true
+	_oob_t = 0.0
 	if _nav:
 		_nav.target_position = pos
+
+
+func net_apply_snap(pos: Vector3, yaw: float, pitch_v: float, spd: float, flags: int, wid: String) -> void:
+	pitch = pitch_v
+	crouching = (flags & 1) != 0
+	_slide_t = 0.22 if (flags & 2) != 0 else 0.0
+	var dead_flag := (flags & 4) != 0
+	if dead_flag and not is_dead:
+		mark_dead()
+	elif not dead_flag and is_dead:
+		spawn_at(pos, yaw)
+	if wid != "" and wid != weapon_id:
+		set_weapon(wid)
+	if not _has_net_snap or global_position.distance_to(pos) > 6.0:
+		global_position = pos
+		rotation.y = yaw
+		_has_net_snap = true
+	_net_pos = pos
+	_net_yaw = yaw
+	_net_vel = Vector3(-sin(yaw) * spd, 0.0, -cos(yaw) * spd)
 
 
 func mark_dead() -> void:
@@ -363,8 +393,29 @@ func muzzle_world_pos() -> Vector3:
 
 
 func _physics_process(delta: float) -> void:
-	# Remote clients only play interpolated/dead state when synced, bots run on host or offline.
+	# Remote clients play interpolated/dead state when synced; AI simulation runs on host or offline.
 	if Net.is_online() and not Net.is_host():
+		if _flash_t > 0.0:
+			_flash_t -= delta
+			if _flash_light:
+				_flash_light.visible = true
+				_flash_light.light_energy = 2.6
+		elif _flash_light and _flash_light.visible:
+			_flash_light.visible = false
+		_recoil_t = maxf(0.0, _recoil_t - delta * 7.5)
+		if is_dead:
+			if _death_hide_t > 0.0:
+				_death_hide_t -= delta
+				if rig:
+					rig.update(delta, "dead", 0.0, {"vel": Vector3.ZERO, "yaw_rate": 0.0})
+				if _death_hide_t <= 0.0:
+					visible = false
+			return
+		if _has_net_snap:
+			var k := clampf(16.0 * delta, 0.0, 1.0)
+			global_position = global_position.lerp(_net_pos, k)
+			rotation.y = lerp_angle(rotation.y, _net_yaw, k)
+		_update_presentation(delta, _net_vel)
 		return
 
 	if _flash_t > 0.0:
@@ -642,6 +693,18 @@ func _physics_process(delta: float) -> void:
 		pitch = lerpf(pitch, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 
 	_update_presentation(delta, velocity)
+
+	var arena_node := get_tree().get_first_node_in_group("arena")
+	if global_position.y < -2.2:
+		_oob_t = 1.0
+	elif arena_node and arena_node.has_method("is_point_in_playable_bounds") and not arena_node.is_point_in_playable_bounds(global_position, true):
+		_oob_t += delta
+	else:
+		_oob_t = 0.0
+	if _oob_t >= 0.35:
+		global_position = arena_node.get_safe_respawn_point(global_position) if (arena_node and arena_node.has_method("get_safe_respawn_point")) else Vector3(0.0, 0.2, 0.0)
+		velocity = Vector3.ZERO
+		_oob_t = 0.0
 
 
 func _bot_separation() -> Vector3:

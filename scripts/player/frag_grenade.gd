@@ -127,7 +127,7 @@ func _explode() -> void:
 			any_hit = true
 			if res["killed"]:
 				any_kill = true
-				if is_instance_valid(thrower):
+				if is_instance_valid(thrower) and thrower.has_method("_on_enemy_killed_by_player"):
 					thrower._on_enemy_killed_by_player(z, false)
 	if GameState.is_pvp():
 		var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
@@ -149,17 +149,17 @@ func _explode() -> void:
 				var pdmg: float = pvp_damage * (1.0 - 0.65 * dc / radius)
 				var ng := get_tree().get_first_node_in_group("net_game")
 				if ng and Net.is_online():
-					ng.request_pvp_hit(tkey, pdmg, false, lethal_kind, center)
+					ng.request_pvp_hit(tkey, pdmg, false, lethal_kind, center, att_key)
 				else:
 					pvp_dir.apply_pvp_hit(att_key, tkey, pdmg, false, lethal_kind, center)
 				any_hit = true
 				if bool(pvp_dir.roster.get(tkey, {}).get("dead", false)):
 					any_kill = true
 	if is_instance_valid(thrower):
-		if any_hit:
+		if any_hit and thrower.has_signal("hitmarker_triggered"):
 			thrower.hitmarker_triggered.emit(false, any_kill, true)
 		var pd: float = thrower.global_position.distance_to(center)
-		if pd < 14.0:
+		if pd < 14.0 and thrower.has_method("add_camera_shake"):
 			thrower.add_camera_shake(clampf(0.6 - pd * 0.04, 0.1, 0.6))
 
 	_spawn_fx(center)
@@ -264,7 +264,7 @@ func _apply_thermite_pulse() -> void:
 			any_hit = true
 			if res["killed"]:
 				any_kill = true
-				if is_instance_valid(thrower):
+				if is_instance_valid(thrower) and thrower.has_method("_on_enemy_killed_by_player"):
 					thrower._on_enemy_killed_by_player(z, false)
 	if GameState.is_pvp():
 		var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
@@ -282,7 +282,11 @@ func _apply_thermite_pulse() -> void:
 				var tkey: String = pvp_dir.node_to_key(cn)
 				if tkey == "":
 					continue
-				pvp_dir.apply_pvp_hit(att_key, tkey, pvp_damage * 0.42, false, "thermite", center)
+				var ng := get_tree().get_first_node_in_group("net_game")
+				if ng and Net.is_online():
+					ng.request_pvp_hit(tkey, pvp_damage * 0.42, false, "thermite", center, att_key)
+				else:
+					pvp_dir.apply_pvp_hit(att_key, tkey, pvp_damage * 0.42, false, "thermite", center)
 				any_hit = true
 				if bool(pvp_dir.roster.get(tkey, {}).get("dead", false)):
 					any_kill = true

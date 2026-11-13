@@ -66,7 +66,7 @@ const PAGE_META := {
 const TIPS := [
 	"MULTIPLAYER: Fight across 4 distinct arenas — Outpost Nacht-7, Ironclad Dockyard, Sub-Zero Black Site & Sunscorch Refinery (or Random Rotation).",
 	"MULTIPLAYER: Play TDM, Gun Game, Search & Destroy, or Domination with up to 32 players across 2, 4, or 6 teams.",
-	"GUN GAME: Advance through 9 weapons with every kill — score a final melee kill on Tier 9 to win, or knife foes to demote them!",
+	"GUN GAME: Advance through 12 weapons with every kill — score a final melee kill on Tier 12 to win, or knife foes to demote them!",
 	"SEARCH & DESTROY: No respawns! Hold [E] to plant or defuse at Site A or B, or eliminate all rival squads.",
 	"Commanders hide behind bodyguards — kill the guards to break their damage shield.",
 	"Jump over seismic slams, step out of toxin pools, and leave arc charges before they burst.",
@@ -284,14 +284,18 @@ func _ready() -> void:
 	_build_ambience()
 	_apply_menu_audio()
 	_select_character(GameState.selected_character)
-	var start_page: String = "coop" if Net.is_online() or Net.status_text != "" else "play"
+	var start_p := "play"
+	if Net.is_online() or Net.status_text != "":
+		start_p = "multiplayer" if GameState.is_pvp() else "coop"
 	if GameState.menu_start_page != "" and PAGE_META.has(GameState.menu_start_page):
-		start_page = GameState.menu_start_page
+		start_p = GameState.menu_start_page
 	GameState.menu_start_page = ""
-	_show_page(start_page)
+	_show_page(start_p)
 	Nav_sync_index()
 	Net.lobby_changed.connect(_refresh_coop)
 	Net.lobby_changed.connect(_refresh_play)
+	Net.lobby_changed.connect(_refresh_multiplayer)
+	Net.match_config_changed.connect(_on_match_config_changed)
 	Net.status_changed.connect(_on_net_status)
 	_entrance_animation()
 
@@ -301,12 +305,24 @@ func _exit_tree() -> void:
 		Net.lobby_changed.disconnect(_refresh_coop)
 	if Net.lobby_changed.is_connected(_refresh_play):
 		Net.lobby_changed.disconnect(_refresh_play)
+	if Net.lobby_changed.is_connected(_refresh_multiplayer):
+		Net.lobby_changed.disconnect(_refresh_multiplayer)
+	if Net.match_config_changed.is_connected(_on_match_config_changed):
+		Net.match_config_changed.disconnect(_on_match_config_changed)
 	if Net.status_changed.is_connected(_on_net_status):
 		Net.status_changed.disconnect(_on_net_status)
 
 
+func _on_match_config_changed() -> void:
+	_refresh_multiplayer()
+	_refresh_play()
+	_refresh_coop()
+	_update_stage_mode()
+
+
 func _on_net_status(_text: String) -> void:
 	_refresh_coop()
+	_refresh_multiplayer()
 
 
 func Nav_sync_index() -> void:
@@ -2054,8 +2070,12 @@ func _show_page(key: String) -> void:
 		if GameState.game_mode != "pvp":
 			GameState.last_pve_mode = GameState.game_mode
 		GameState.game_mode = "pvp"
-	elif key == "play" and GameState.game_mode == "pvp":
-		GameState.game_mode = GameState.last_pve_mode
+		if Net.is_online() and Net.is_host():
+			Net.sync_match_config()
+	elif (key == "play" or key == "coop") and GameState.game_mode == "pvp":
+		GameState.game_mode = GameState.last_pve_mode if GameState.last_pve_mode != "pvp" else "casual"
+		if Net.is_online() and Net.is_host():
+			Net.sync_match_config()
 	_current_page = key
 	var meta: Dictionary = PAGE_META.get(key, {})
 	_content_title.text = String(meta.get("title", key.to_upper()))
@@ -2140,7 +2160,7 @@ func _update_left_hud_for_page() -> void:
 		_stage_top_kicker.text = "TACTICAL RECON  //  %s" % String(GameState.PVP_MODES[GameState.pvp_mode]["name"])
 		_stage_top_kicker.add_theme_color_override("font_color", m_col)
 		_stage_top_title.text = "RANDOM MAP ROTATION" if is_rand else String(mp["name"])
-		_stage_top_sub.text = "%s  ·  %s" % [String(GameState.PVP_TEAM_PRESETS[GameState.team_preset]["label"]), String(mp["tag"])]
+		_stage_top_sub.text = "%s  ·  %s" % [String(GameState.PVP_TEAM_PRESETS.get(GameState.team_preset, GameState.PVP_TEAM_PRESETS[2])["label"]), String(mp["tag"])]
 		_stage_btn_a.text = "3D MAP"
 		_stage_btn_b.text = "OPERATOR"
 		_style_btn(_stage_btn_a, not _mp_stage_show_operator, m_col, Color(0.06, 0.08, 0.12, 0.92), 8, 3)
@@ -2251,7 +2271,10 @@ func _build_play_page() -> Control:
 		var m_id: String = mid
 		mbtn.pressed.connect(func():
 			GameState.game_mode = m_id
+			GameState.last_pve_mode = m_id
 			GameState.write_save()
+			if Net.is_online() and Net.is_host():
+				Net.sync_match_config()
 			_sfx("hit_tick", -10.0, 1.15 if m_id == "overdrive" else (0.78 if m_id == "horror" else 1.0))
 			_refresh_play())
 		mgrid.add_child(mcard)
@@ -3123,6 +3146,7 @@ func _build_multiplayer_page() -> Control:
 	host_st.focus_mode = Control.FOCUS_NONE
 	host_st.pressed.connect(func():
 		Net.host_steam()
+		Net.sync_match_config()
 		_refresh_multiplayer())
 	nh.add_child(host_st)
 
@@ -3262,7 +3286,7 @@ func _refresh_multiplayer() -> void:
 		_deploy_summary.text = "%s  ·  %s  ·  %s  ·  %s  ·  %d COMBATANTS" % [
 			map_short,
 			String(GameState.PVP_MODES[GameState.pvp_mode]["name"]),
-			String(GameState.PVP_TEAM_PRESETS[GameState.team_preset]["label"]),
+			String(GameState.PVP_TEAM_PRESETS.get(GameState.team_preset, GameState.PVP_TEAM_PRESETS[2])["label"]),
 			GameState.pvp_team_name(sel_team),
 			target_total
 		]
@@ -3283,7 +3307,7 @@ func _build_intel_page() -> Control:
 	add.call("• 4 ARENAS + RANDOM ROTATION: Outpost Nacht-7 (Town), Ironclad Dockyard (Coastal Port), Sub-Zero Black Site (Arctic Silo), and Sunscorch Refinery (Desert Canyon).", CYAN)
 	add.call("• TEAM STRUCTURES: 2 Teams (16v16 = 32), 4 Teams (4×8 = 32), or 6 Teams (up to 6/team, capped at 32) across all arena sectors with optional AI bot fill.", CYAN)
 	add.call("• TEAM DEATHMATCH & DOMINATION: Race to 75/50 kills (TDM) or hold Flags A/B/C to 150 points (Domination). Unsuppressed gunfire pings radar.", CYAN)
-	add.call("• GUN GAME: 9-weapon ladder (Pistol → Knife). Gun kills advance +1 tier; melee kills advance & demote victims (-1). Knife kill at Tier 9 wins!", GOLD)
+	add.call("• GUN GAME: 12-weapon ladder (Pistol → Knife). Gun kills advance +1 tier; melee kills advance & demote victims (-1). Knife kill at Tier 12 wins!", GOLD)
 	add.call("• SEARCH & DESTROY: No respawns! Hold [E] to plant/defuse Bomb Sites A or B. First to 4 rounds wins.", AMBER)
 
 	_section_header(v, "OVERDRIVE v2 (SOLAR ARCADE MODE)")

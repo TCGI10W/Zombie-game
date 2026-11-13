@@ -167,22 +167,30 @@ func spawn_boss_draft(center: Vector3 = Vector3(0.0, 0.0, 5.5), player: Node3D =
 	if host == null:
 		return
 
+	var drng := RandomNumberGenerator.new()
+	drng.seed = hash("%d_%d_%d" % [GameState.run_id, draft_count, draft_rerolls])
+
 	# Offer 1: Modded (or Pre-Forged MK-II on draft 3+) Weapon
 	var w_candidates: Array[String] = []
 	for wid in GameState.WEAPONS.keys():
 		if String(wid) != "pistol":
 			w_candidates.append(String(wid))
-	w_candidates.shuffle()
-	var picked_w: String = w_candidates[0] if not w_candidates.is_empty() else "rifle"
+	w_candidates.sort()
+	var picked_w: String = w_candidates[drng.randi() % w_candidates.size()] if not w_candidates.is_empty() else "rifle"
 	var w_data: Dictionary = GameState.WEAPONS.get(picked_w, {})
-	var mods: Array[String] = GameState.roll_crate_attachments(picked_w)
-	if draft_count >= 2 and mods.size() < 2:
-		var extra_pool: Array[String] = GameState.roll_crate_attachments(picked_w)
-		for em in extra_pool:
-			if not mods.has(em):
-				mods.append(em)
-				if mods.size() >= 2:
-					break
+	var att_pool: Array[String] = []
+	for ak in GameState.WEAPON_ATTACHMENTS.keys():
+		if GameState.is_attachment_allowed(picked_w, String(ak)):
+			att_pool.append(String(ak))
+	att_pool.sort()
+	var mods: Array[String] = []
+	if not att_pool.is_empty():
+		var mod_count: int = 2 if draft_count >= 2 else (1 if drng.randf() < 0.45 else 2)
+		mod_count = mini(mod_count, att_pool.size())
+		for _mi in range(mod_count):
+			var idx_a: int = drng.randi() % att_pool.size()
+			mods.append(att_pool[idx_a])
+			att_pool.remove_at(idx_a)
 	var is_forged: bool = draft_count >= 3
 	var offer_weapon := {"kind": "weapon", "weapon_id": picked_w, "mods": mods, "forged": is_forged}
 	var w_title: String = String(w_data.get("name", picked_w)).to_upper() + (" MK-II" if is_forged else "")
@@ -190,8 +198,7 @@ func spawn_boss_draft(center: Vector3 = Vector3(0.0, 0.0, 5.5), player: Node3D =
 
 	# Offer 2: Stat Surge (scales with draft count)
 	var s_pool: Array = GameState.STATS.duplicate()
-	s_pool.shuffle()
-	var s_info: Dictionary = s_pool[0] if not s_pool.is_empty() else {"id": "strength", "name": "STRENGTH"}
+	var s_info: Dictionary = s_pool[drng.randi() % s_pool.size()] if not s_pool.is_empty() else {"id": "strength", "name": "STRENGTH"}
 	var s_id: String = String(s_info.get("id", "strength"))
 	var s_name: String = String(s_info.get("name", s_id))
 	var surge_lv: int = 2 + mini(2, (draft_count - 1) / 2)
@@ -200,8 +207,7 @@ func spawn_boss_draft(center: Vector3 = Vector3(0.0, 0.0, 5.5), player: Node3D =
 
 	# Offer 3: Stackable Operator Mutation
 	var mut_pool := MUTATIONS.duplicate()
-	mut_pool.shuffle()
-	var mut: Dictionary = mut_pool[0]
+	var mut: Dictionary = mut_pool[drng.randi() % mut_pool.size()]
 	var offer_mut := {"kind": "mutation", "mut_id": String(mut["id"]), "name": String(mut["name"]), "desc": String(mut["desc"])}
 
 	var specs := [
@@ -316,12 +322,12 @@ func clear_blitz_zone() -> void:
 	active_blitz_zone = null
 
 
-func spawn_blitz_zone(arena: Node3D, player: Node3D) -> void:
+func spawn_blitz_zone(arena: Node3D, player: Node3D) -> Vector3:
 	if not GameState.is_overdrive() or (active_blitz_zone != null and is_instance_valid(active_blitz_zone)):
-		return
+		return Vector3.INF
 	var host := get_parent()
 	if host == null:
-		return
+		return Vector3.INF
 	var candidates: Array[Vector3] = [
 		Vector3(0.0, 0.0, 6.2),
 		Vector3(-11.5, 0.0, 2.5),
@@ -345,6 +351,16 @@ func spawn_blitz_zone(arena: Node3D, player: Node3D) -> void:
 			break
 	if arena != null and arena.has_method("find_clear_ground_point"):
 		chosen = arena.find_clear_ground_point(chosen, "", 0.55)
+	spawn_blitz_zone_at(chosen, player)
+	return chosen
+
+
+func spawn_blitz_zone_at(chosen: Vector3, player: Node3D) -> void:
+	if not GameState.is_overdrive() or (active_blitz_zone != null and is_instance_valid(active_blitz_zone)):
+		return
+	var host := get_parent()
+	if host == null:
+		return
 	var bz := BlitzZoneScript.new()
 	bz.director = self
 	host.add_child(bz)

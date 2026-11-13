@@ -331,18 +331,20 @@ func _mutate_corpse(entry: Dictionary) -> void:
 	var z: Node3D = entry["zombie"]
 	var was_hs: bool = bool(entry["was_headshot"])
 
-	if was_hs:
-		var sac := SporeSacScript.new()
-		var parent_node := get_tree().current_scene if get_tree().current_scene else get_parent()
-		parent_node.add_child(sac)
-		sac.global_position = Vector3(pos.x, 0.02, pos.z)
-		FX.gore_burst(pos + Vector3(0, 0.25, 0), 6, 3.0)
-		GameState.play_sfx("bloater_pop", -4.0, 0.72)
-	else:
-		if wave_mgr and wave_mgr.has_method("spawn_crimson_reborn"):
-			wave_mgr.spawn_crimson_reborn(pos)
-		FX.gore_burst(pos + Vector3(0, 0.4, 0), 8, 3.6)
-		GameState.play_sfx("zombie_attack_roar", -3.0, 1.24)
+	if not Net.is_online() or Net.is_host():
+		if was_hs:
+			var sac_pos: Vector3 = arena.find_clear_ground_point(pos, "", 0.35) if (is_instance_valid(arena) and arena.has_method("find_clear_ground_point")) else Vector3(pos.x, 0.02, pos.z)
+			var sac := SporeSacScript.new()
+			var parent_node := get_tree().current_scene if get_tree().current_scene else get_parent()
+			parent_node.add_child(sac)
+			sac.global_position = Vector3(sac_pos.x, maxf(0.02, sac_pos.y), sac_pos.z)
+			FX.gore_burst(pos + Vector3(0, 0.25, 0), 6, 3.0)
+			GameState.play_sfx("bloater_pop", -4.0, 0.72)
+		else:
+			if wave_mgr and wave_mgr.has_method("spawn_crimson_reborn"):
+				wave_mgr.spawn_crimson_reborn(pos)
+			FX.gore_burst(pos + Vector3(0, 0.4, 0), 8, 3.6)
+			GameState.play_sfx("zombie_attack_roar", -3.0, 1.24)
 
 	if is_instance_valid(z) and z.has_method("despawn_corpse"):
 		z.despawn_corpse(0.08)
