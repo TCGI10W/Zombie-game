@@ -1,8 +1,10 @@
 """Procedural first-person viewmodel animations for Dead Protocol (60 FPS).
 
-Standalone Blender tool: it is not wired into the game. Run it on a rig to
-bake 4 Actions and push them onto NLA tracks so one .glb export carries all
-of them into Godot 4.
+Run it on a rig to bake 4 Actions and push them onto NLA tracks so one .glb
+export carries all of them into Godot 4. The game reads
+assets/animations/viewmodel_anims.glb through
+scripts/player/viewmodel_anim_lib.gd (import it at 60 FPS); re-export there
+after changing anything below.
 
     VM_Idle_Breath            0-180  seamless loop
     VM_Tactical_Sprint        0-36   seamless 2-step cycle
