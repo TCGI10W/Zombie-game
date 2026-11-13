@@ -34,9 +34,6 @@ const BAR_W_HOVER := 6.0
 
 ## Scene to open when CAMPAIGN is pressed. Empty = only emit campaign_requested.
 @export_file("*.tscn") var campaign_scene_path: String = ""
-## Full (legacy) console opened by the side panel button, on the page in
-## STATE_PAGES (via GameState.menu_start_page). Also used while online.
-@export_file("*.tscn") var handoff_scene_path: String = "res://scenes/main_menu_legacy.tscn"
 ## Quit the application on QUIT (otherwise only emit quit_requested).
 @export var quit_on_request: bool = true
 @export var hover_sfx: AudioStream
@@ -82,6 +79,8 @@ var _buttons: Array[Button] = []
 var _hover_tweens: Dictionary = {}
 var _leaving := false
 var _open_btn: Button
+var _pages: PanelContainer
+var _page_id: String = ""
 var _muted := true   # no hover sound for the initial auto-focus
 
 # id, label, description, action
@@ -106,20 +105,22 @@ const NAV_STATES: Dictionary = {
 	"settings": MenuState.SETTINGS,
 }
 
-# Camera state -> page of the full console (scripts/ui/main_menu_legacy.gd PAGE_ORDER).
-const STATE_PAGES: Dictionary = {
-	MenuState.HOME: "play",
-	MenuState.MULTIPLAYER: "multiplayer",
-	MenuState.LOADOUT: "loadouts",
-	MenuState.SETTINGS: "options",
+# Nav id -> content page (scripts/ui/tactical_menu/tactical_pages.gd).
+const NAV_PAGES: Dictionary = {
+	"campaign": "deploy",
+	"multiplayer": "multiplayer",
+	"loadouts": "loadout",
+	"settings": "settings",
 }
 
-const OPEN_LABELS: Dictionary = {
-	MenuState.HOME: "OPEN DEPLOYMENT CONSOLE  >",
-	MenuState.MULTIPLAYER: "OPEN MULTIPLAYER LOBBY  >",
-	MenuState.LOADOUT: "OPEN GUNSMITH  >",
-	MenuState.SETTINGS: "OPEN SYSTEM OPTIONS  >",
+const PAGE_STATES: Dictionary = {
+	"deploy": MenuState.HOME,
+	"multiplayer": MenuState.MULTIPLAYER,
+	"loadout": MenuState.LOADOUT,
+	"settings": MenuState.SETTINGS,
 }
+
+const PagesScript := preload("res://scripts/ui/tactical_menu/tactical_pages.gd")
 
 const STATE_INFO: Dictionary = {
 	MenuState.HOME: ["SECTOR // ARMORY", "Bench online. Primary weapon staged for inspection."],
@@ -139,18 +140,16 @@ func _ready() -> void:
 	_build_nav()
 	_setup_audio()
 	_build_open_button()
+	_build_pages()
 	_ticker_label.text = TICKER_TEXT + TICKER_TEXT
 	_ticker_half = _font_mono.get_string_size(TICKER_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, TAG_SIZE).x
 	_lat_bars.draw.connect(_draw_latency_bars)
 	set_state(MenuState.HOME, true)
-	# Lobby / network flows return to the main menu scene: route them straight
-	# to the full console's co-op or multiplayer page.
-	var net: Node = get_node_or_null("/root/Net")
-	var gs: Node = get_node_or_null("/root/GameState")
-	if net and (bool(net.call("is_online")) or str(net.get("status_text")) != ""):
-		var page: String = "multiplayer" if gs and bool(gs.call("is_pvp")) else "coop"
-		_hand_off.call_deferred(handoff_scene_path, page)
+	_rank_label.text = "RANK // LVL %d" % GameState.career_level()
 	_buttons[0].grab_focus.call_deferred()
+	# Lobby / network flows return to the main menu scene: reopen the lobby.
+	if Net.is_online() or Net.status_text != "":
+		open_page.call_deferred("multiplayer", "pvp" if GameState.is_pvp() else "coop")
 	_unmute.call_deferred()
 
 
@@ -171,7 +170,12 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel") and state != MenuState.HOME:
+	if not event.is_action_pressed("ui_cancel") or _leaving:
+		return
+	if _page_id != "":
+		close_page()
+		get_viewport().set_input_as_handled()
+	elif state != MenuState.HOME:
 		set_state(MenuState.HOME)
 		get_viewport().set_input_as_handled()
 
@@ -192,8 +196,11 @@ func set_state(new_state: MenuState, instant: bool = false) -> void:
 	var info: Array = STATE_INFO[new_state]
 	_state_title.text = str(info[0])
 	_state_body.text = str(info[1])
-	if _open_btn:
-		_open_btn.text = str(OPEN_LABELS[new_state])
+	if new_state == MenuState.HOME:
+		var op: Dictionary = GameState.CHARACTERS.get(GameState.selected_character, {})
+		var mode_name: String = "PVP" if GameState.is_pvp() else GameState.game_mode.to_upper()
+		_state_body.text = "%s
+%s  //  %s" % [String(op.get("name", "")), mode_name, GameState.active_diff_name()]
 	_state_body.visible_ratio = 0.0
 	var t := create_tween()
 	t.tween_property(_state_body, "visible_ratio", 1.0, 0.35)
@@ -345,7 +352,7 @@ func _on_nav_focus(i: int, on: bool, with_sound: bool) -> void:
 			_play(hover_sfx, randf_range(0.96, 1.06))
 		_show_description(str(NAV_ITEMS[i]["desc"]))
 		var nav_id: String = str(NAV_ITEMS[i]["id"])
-		if NAV_STATES.has(nav_id) and not _leaving:
+		if NAV_STATES.has(nav_id) and not _leaving and _page_id == "":
 			var preview: MenuState = NAV_STATES[nav_id] as MenuState
 			if preview != state:
 				set_state(preview)
@@ -361,55 +368,87 @@ func _show_description(text: String) -> void:
 func _on_nav_pressed(id: String) -> void:
 	if _leaving:
 		return
-	_play(confirm_sfx, 1.0)
-	match id:
-		"quit":
-			quit_requested.emit()
-			if quit_on_request:
-				get_tree().quit()
-		"campaign":
-			campaign_requested.emit()
-			if campaign_scene_path != "":
-				_hand_off(campaign_scene_path, "")
-			else:
-				_deploy_campaign()
-		_:
-			var target_state: MenuState = NAV_STATES.get(id, MenuState.HOME) as MenuState
-			if target_state != state:
-				set_state(target_state)
-			if _open_btn:
-				_open_btn.grab_focus()
-
-
-## Start a solo PvE run with the operator, mode and difficulty last chosen in
-## the full console (same steps as the console's DEPLOY button).
-func _deploy_campaign() -> void:
-	var gs: Node = get_node_or_null("/root/GameState")
-	var net: Node = get_node_or_null("/root/Net")
-	if gs == null or (net and bool(net.call("is_online"))):
-		_hand_off(handoff_scene_path, "coop" if net and bool(net.call("is_online")) else "play")
+	play_confirm()
+	if id == "quit":
+		quit_requested.emit()
+		if quit_on_request:
+			get_tree().quit()
 		return
-	if bool(gs.call("is_pvp")):
-		gs.set("game_mode", "casual")
-	gs.call("reset_run")
-	gs.set("run_id", gs.call("new_run_id"))
-	gs.set("pending_resume", false)
-	gs.set("late_join", false)
-	_play(_try_load_audio("res://assets/audio/bolt_cycle.wav"), 0.95)
-	_hand_off("res://scenes/game.tscn", "")
+	if id == "campaign":
+		campaign_requested.emit()
+		if campaign_scene_path != "":
+			fade_to(campaign_scene_path, "")
+			return
+	if NAV_PAGES.has(id):
+		open_page(str(NAV_PAGES[id]))
 
 
-## Opens the full (legacy) console on the page matching the camera state.
+## Opens a content page on the glass panel and flies the camera to its marker.
+func open_page(page_id: String, mp_tab: String = "") -> void:
+	_page_id = page_id
+	var target: MenuState = PAGE_STATES.get(page_id, MenuState.HOME) as MenuState
+	if target != state:
+		set_state(target)
+	else:
+		_refresh_active_marks()
+	_state_panel.visible = false
+	_pages.visible = true
+	_pages.call("show_page", page_id, mp_tab)
+	_pages.modulate.a = 0.0
+	_pages.position.x += 40.0
+	var t := create_tween().set_parallel(true).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	t.tween_property(_pages, "modulate:a", 1.0, 0.3)
+	t.tween_property(_pages, "position:x", _pages.position.x - 40.0, 0.35)
+	_link_focus.call_deferred()
+
+
+func close_page() -> void:
+	_page_id = ""
+	_pages.visible = false
+	_state_panel.visible = true
+	set_state(MenuState.HOME)
+	_buttons[0].grab_focus()
+
+
+func _link_focus() -> void:
+	var first: Control = _pages.call("first_focus") as Control
+	if first == null:
+		return
+	for b in _buttons:
+		b.focus_neighbor_right = b.get_path_to(first)
+	first.focus_neighbor_left = first.get_path_to(_buttons[0])
+	first.grab_focus()
+
+
+func _build_pages() -> void:
+	_pages = PagesScript.new() as PanelContainer
+	_pages.name = "ContentPanel"
+	_hud.add_child(_pages)
+	_hud.move_child(_pages, _hud.get_node("HUD_PostFX").get_index())
+	_pages.anchor_left = 0.5
+	_pages.anchor_right = 1.0
+	_pages.anchor_top = 0.0
+	_pages.anchor_bottom = 1.0
+	_pages.offset_left = 10.0
+	_pages.offset_right = -48.0
+	_pages.offset_top = 150.0
+	_pages.offset_bottom = -124.0
+	_pages.call("setup", self, _font_ui, _font_mono)
+	_pages.visible = false
+
+
+## Quick deploy from the home panel with the current campaign setup.
 func _on_open_pressed() -> void:
 	if _leaving:
 		return
-	_play(confirm_sfx, 1.0)
-	_hand_off(handoff_scene_path, str(STATE_PAGES.get(state, "play")))
+	play_confirm()
+	_pages.call("deploy_pve")
 
 
 func _build_open_button() -> void:
 	_open_btn = Button.new()
-	_open_btn.name = "OpenConsole"
+	_open_btn.name = "QuickDeploy"
+	_open_btn.text = "QUICK DEPLOY  >"
 	_open_btn.focus_mode = Control.FOCUS_ALL
 	_open_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_open_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -435,45 +474,56 @@ func _build_open_button() -> void:
 	_open_btn.add_theme_color_override("font_hover_color", Color.WHITE)
 	_open_btn.add_theme_color_override("font_focus_color", Color.WHITE)
 	_open_btn.pressed.connect(_on_open_pressed)
-	_open_btn.mouse_entered.connect(func() -> void: _play(hover_sfx, 1.12))
+	_open_btn.mouse_entered.connect(play_hover)
 	_state_body.get_parent().add_child(_open_btn)
-	_open_btn.focus_neighbor_left = _open_btn.get_path_to(_buttons[0])
-	for b in _buttons:
-		b.focus_neighbor_right = b.get_path_to(_open_btn)
 
 
-## Fly the camera, fade out, then open the full menu on the matching page.
-func _hand_off(scene_path: String, page: String) -> void:
+func play_hover() -> void:
+	if not _muted:
+		_play(hover_sfx, randf_range(1.05, 1.15))
+
+
+func play_confirm() -> void:
+	_play(confirm_sfx, 1.0)
+
+
+## Fade to black (with a status line) and change scene.
+func fade_to(scene_path: String, text: String) -> void:
+	if _leaving:
+		return
 	_leaving = true
 	for b in _buttons:
 		b.disabled = true
-	var gs: Node = get_node_or_null("/root/GameState")
-	if page != "" and gs and "menu_start_page" in gs:
-		gs.set("menu_start_page", page)
 	var fade := ColorRect.new()
 	fade.name = "HandOffFade"
 	fade.mouse_filter = Control.MOUSE_FILTER_STOP
 	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	fade.color = Color(0.027, 0.039, 0.059, 0.0)
 	add_child(fade)
+	if text != "":
+		var l := Label.new()
+		l.text = text + "  ..."
+		l.set_anchors_preset(Control.PRESET_CENTER)
+		l.add_theme_font_override("font", _font_ui)
+		l.add_theme_font_size_override("font_size", 30)
+		l.add_theme_color_override("font_color", AMBER)
+		l.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		l.grow_vertical = Control.GROW_DIRECTION_BOTH
+		fade.add_child(l)
 	var t := create_tween()
-	t.tween_interval(RIG_TWEEN_TIME * 0.45)
-	t.tween_property(fade, "color:a", 1.0, RIG_TWEEN_TIME * 0.55)
+	t.tween_property(fade, "color:a", 1.0, 0.5).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_IN)
+	t.tween_interval(0.15)
 	t.tween_callback(func() -> void: get_tree().change_scene_to_file(scene_path))
 
 
 func _refresh_active_marks() -> void:
-	var active_idx: int = -1
-	match state:
-		MenuState.MULTIPLAYER:
-			active_idx = 1
-		MenuState.LOADOUT:
-			active_idx = 2
-		MenuState.SETTINGS:
-			active_idx = 3
+	var active_id: String = ""
+	for k in NAV_PAGES.keys():
+		if str(NAV_PAGES[k]) == _page_id:
+			active_id = str(k)
 	for i in _buttons.size():
 		var mark: ColorRect = _buttons[i].get_node("ActiveMark") as ColorRect
-		mark.visible = i == active_idx
+		mark.visible = str(NAV_ITEMS[i]["id"]) == active_id
 
 
 # ---------------------------------------------------------------- telemetry
