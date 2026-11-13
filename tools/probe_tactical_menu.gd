@@ -71,12 +71,26 @@ func _run() -> void:
 	sheet.save_png(out_path)
 	print("PROBE saved ", out_path)
 
-	# Hand-off: MULTIPLAYER should open the full menu on its multiplayer page.
+	# Side-panel button: MULTIPLAYER state -> legacy console on its multiplayer page.
 	(menu.get_node("HUD_Overlay/NavRoot/NavList/Btn_Multiplayer") as Button).pressed.emit()
+	await _wait(10)
+	var open_btn: Button = menu.get_node("HUD_Overlay/StatePanel/VBox/OpenConsole") as Button
+	print("PROBE open_btn='", open_btn.text, "' state=", menu.get("state"))
+	open_btn.pressed.emit()
 	await _wait(150)
 	for c in root.get_children():
-		if c.get_script() and str(c.get_script().resource_path).ends_with("ui/main_menu.gd"):
-			print("PROBE handoff page=", c.get("_current_page"), " start_page_left='", root.get_node("GameState").get("menu_start_page"), "'")
-			var full: Image = await _shot()
-			full.save_png(out_path.replace(".png", "_handoff.png"))
+		if c.get_script() and str(c.get_script().resource_path).ends_with("ui/main_menu_legacy.gd"):
+			print("PROBE legacy page=", c.get("_current_page"))
+			c.queue_free()
+	# CAMPAIGN deploys straight into the game.
+	var ps2: PackedScene = load("res://scenes/main_menu.tscn") as PackedScene
+	var menu2: Control = ps2.instantiate() as Control
+	root.add_child(menu2)
+	current_scene = menu2
+	await _wait(30)
+	(menu2.get_node("HUD_Overlay/NavRoot/NavList/Btn_Campaign") as Button).pressed.emit()
+	await _wait(200)
+	print("PROBE after campaign current_scene=", current_scene.scene_file_path if current_scene else "null")
+	var g: Image = await _shot()
+	g.save_png(out_path.replace(".png", "_game.png"))
 	quit()

@@ -34,10 +34,9 @@ const BAR_W_HOVER := 6.0
 
 ## Scene to open when CAMPAIGN is pressed. Empty = only emit campaign_requested.
 @export_file("*.tscn") var campaign_scene_path: String = ""
-## Full menu that CAMPAIGN / MULTIPLAYER / LOADOUTS / SETTINGS hand off to.
-## It opens on the page in HANDOFF_PAGES (via GameState.menu_start_page).
-## Empty = stay here and only move the camera.
-@export_file("*.tscn") var handoff_scene_path: String = "res://scenes/main_menu.tscn"
+## Full (legacy) console opened by the side panel button, on the page in
+## STATE_PAGES (via GameState.menu_start_page). Also used while online.
+@export_file("*.tscn") var handoff_scene_path: String = "res://scenes/main_menu_legacy.tscn"
 ## Quit the application on QUIT (otherwise only emit quit_requested).
 @export var quit_on_request: bool = true
 @export var hover_sfx: AudioStream
@@ -82,6 +81,7 @@ var _rifle: Node3D
 var _buttons: Array[Button] = []
 var _hover_tweens: Dictionary = {}
 var _leaving := false
+var _open_btn: Button
 var _muted := true   # no hover sound for the initial auto-focus
 
 # id, label, description, action
@@ -106,12 +106,19 @@ const NAV_STATES: Dictionary = {
 	"settings": MenuState.SETTINGS,
 }
 
-# Nav id -> page of the full menu (scripts/ui/main_menu.gd PAGE_ORDER).
-const HANDOFF_PAGES: Dictionary = {
-	"campaign": "play",
-	"multiplayer": "multiplayer",
-	"loadouts": "loadouts",
-	"settings": "options",
+# Camera state -> page of the full console (scripts/ui/main_menu_legacy.gd PAGE_ORDER).
+const STATE_PAGES: Dictionary = {
+	MenuState.HOME: "play",
+	MenuState.MULTIPLAYER: "multiplayer",
+	MenuState.LOADOUT: "loadouts",
+	MenuState.SETTINGS: "options",
+}
+
+const OPEN_LABELS: Dictionary = {
+	MenuState.HOME: "OPEN DEPLOYMENT CONSOLE  >",
+	MenuState.MULTIPLAYER: "OPEN MULTIPLAYER LOBBY  >",
+	MenuState.LOADOUT: "OPEN GUNSMITH  >",
+	MenuState.SETTINGS: "OPEN SYSTEM OPTIONS  >",
 }
 
 const STATE_INFO: Dictionary = {
@@ -131,10 +138,18 @@ func _ready() -> void:
 	_style_hud()
 	_build_nav()
 	_setup_audio()
+	_build_open_button()
 	_ticker_label.text = TICKER_TEXT + TICKER_TEXT
 	_ticker_half = _font_mono.get_string_size(TICKER_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, TAG_SIZE).x
 	_lat_bars.draw.connect(_draw_latency_bars)
 	set_state(MenuState.HOME, true)
+	# Lobby / network flows return to the main menu scene: route them straight
+	# to the full console's co-op or multiplayer page.
+	var net: Node = get_node_or_null("/root/Net")
+	var gs: Node = get_node_or_null("/root/GameState")
+	if net and (bool(net.call("is_online")) or str(net.get("status_text")) != ""):
+		var page: String = "multiplayer" if gs and bool(gs.call("is_pvp")) else "coop"
+		_hand_off.call_deferred(handoff_scene_path, page)
 	_buttons[0].grab_focus.call_deferred()
 	_unmute.call_deferred()
 
@@ -177,6 +192,8 @@ func set_state(new_state: MenuState, instant: bool = false) -> void:
 	var info: Array = STATE_INFO[new_state]
 	_state_title.text = str(info[0])
 	_state_body.text = str(info[1])
+	if _open_btn:
+		_open_btn.text = str(OPEN_LABELS[new_state])
 	_state_body.visible_ratio = 0.0
 	var t := create_tween()
 	t.tween_property(_state_body, "visible_ratio", 1.0, 0.35)
@@ -345,19 +362,84 @@ func _on_nav_pressed(id: String) -> void:
 	if _leaving:
 		return
 	_play(confirm_sfx, 1.0)
-	if id == "quit":
-		quit_requested.emit()
-		if quit_on_request:
-			get_tree().quit()
+	match id:
+		"quit":
+			quit_requested.emit()
+			if quit_on_request:
+				get_tree().quit()
+		"campaign":
+			campaign_requested.emit()
+			if campaign_scene_path != "":
+				_hand_off(campaign_scene_path, "")
+			else:
+				_deploy_campaign()
+		_:
+			var target_state: MenuState = NAV_STATES.get(id, MenuState.HOME) as MenuState
+			if target_state != state:
+				set_state(target_state)
+			if _open_btn:
+				_open_btn.grab_focus()
+
+
+## Start a solo PvE run with the operator, mode and difficulty last chosen in
+## the full console (same steps as the console's DEPLOY button).
+func _deploy_campaign() -> void:
+	var gs: Node = get_node_or_null("/root/GameState")
+	var net: Node = get_node_or_null("/root/Net")
+	if gs == null or (net and bool(net.call("is_online"))):
+		_hand_off(handoff_scene_path, "coop" if net and bool(net.call("is_online")) else "play")
 		return
-	if id == "campaign":
-		campaign_requested.emit()
-	var target_state: MenuState = NAV_STATES.get(id, MenuState.HOME) as MenuState
-	if target_state != state:
-		set_state(target_state)
-	var scene_path: String = campaign_scene_path if (id == "campaign" and campaign_scene_path != "") else handoff_scene_path
-	if scene_path != "":
-		_hand_off(scene_path, str(HANDOFF_PAGES.get(id, "play")))
+	if bool(gs.call("is_pvp")):
+		gs.set("game_mode", "casual")
+	gs.call("reset_run")
+	gs.set("run_id", gs.call("new_run_id"))
+	gs.set("pending_resume", false)
+	gs.set("late_join", false)
+	_play(_try_load_audio("res://assets/audio/bolt_cycle.wav"), 0.95)
+	_hand_off("res://scenes/game.tscn", "")
+
+
+## Opens the full (legacy) console on the page matching the camera state.
+func _on_open_pressed() -> void:
+	if _leaving:
+		return
+	_play(confirm_sfx, 1.0)
+	_hand_off(handoff_scene_path, str(STATE_PAGES.get(state, "play")))
+
+
+func _build_open_button() -> void:
+	_open_btn = Button.new()
+	_open_btn.name = "OpenConsole"
+	_open_btn.focus_mode = Control.FOCUS_ALL
+	_open_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_open_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_open_btn.add_theme_font_override("font", _font_mono)
+	_open_btn.add_theme_font_size_override("font_size", TAG_SIZE)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(CYAN, 0.08)
+	normal.border_color = Color(CYAN, 0.6)
+	normal.set_border_width_all(1)
+	normal.content_margin_left = 10
+	normal.content_margin_right = 10
+	normal.content_margin_top = 6
+	normal.content_margin_bottom = 6
+	var hot: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
+	hot.bg_color = Color(AMBER, 0.22)
+	hot.border_color = AMBER
+	hot.border_width_left = 6
+	_open_btn.add_theme_stylebox_override("normal", normal)
+	_open_btn.add_theme_stylebox_override("hover", hot)
+	_open_btn.add_theme_stylebox_override("focus", hot)
+	_open_btn.add_theme_stylebox_override("pressed", hot)
+	_open_btn.add_theme_color_override("font_color", CYAN)
+	_open_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	_open_btn.add_theme_color_override("font_focus_color", Color.WHITE)
+	_open_btn.pressed.connect(_on_open_pressed)
+	_open_btn.mouse_entered.connect(func() -> void: _play(hover_sfx, 1.12))
+	_state_body.get_parent().add_child(_open_btn)
+	_open_btn.focus_neighbor_left = _open_btn.get_path_to(_buttons[0])
+	for b in _buttons:
+		b.focus_neighbor_right = b.get_path_to(_open_btn)
 
 
 ## Fly the camera, fade out, then open the full menu on the matching page.
@@ -366,7 +448,7 @@ func _hand_off(scene_path: String, page: String) -> void:
 	for b in _buttons:
 		b.disabled = true
 	var gs: Node = get_node_or_null("/root/GameState")
-	if gs and "menu_start_page" in gs:
+	if page != "" and gs and "menu_start_page" in gs:
 		gs.set("menu_start_page", page)
 	var fade := ColorRect.new()
 	fade.name = "HandOffFade"

@@ -12,7 +12,7 @@ config_version=5
 
 config/name="Dead Protocol: Nacht Outbreak"
 config/description="COD Zombies-inspired 3D survival shooter featuring selectable Operators (Monster Transformation & Boss Pain-Drug Specialist) and unique Round Bosses."
-run/main_scene="res://scenes/tactical_menu/MainMenu.tscn"
+run/main_scene="res://scenes/main_menu.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 

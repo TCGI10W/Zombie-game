@@ -1,4 +1,7 @@
 extends Node3D
+## LEGACY BACKUP of the original full main menu (scenes/main_menu_legacy.tscn).
+## The game now starts on scenes/main_menu.tscn (tactical armory menu), which
+## opens this one for the deploy console, co-op lobby, career, intel, etc.
 # DEAD PROTOCOL // NACHT OUTBREAK — Professional AAA Command Menu
 # Mode-reactive 3D Diorama (Horror Outpost <-> Golden-Hour Overdrive Showcase),
 # armed operator centerpiece, top command bar, left callout HUD, and frosted
@@ -488,7 +491,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	var kc: int = event.keycode
 	if kc == KEY_ESCAPE:
 		if focused == null:
-			_show_page("play")
+			if _current_page == "play" and not Net.is_online():
+				get_tree().change_scene_to_file("res://scenes/main_menu.tscn")  # back to the tactical front menu
+			else:
+				_show_page("play")
 		else:
 			focused.release_focus()
 		return
