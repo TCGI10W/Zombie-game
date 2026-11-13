@@ -472,9 +472,14 @@ def _neutralize(mat, socket_names):
     return restore
 
 
-def bake_pbr_to_godot(output_dir="//godot_textures/", size=2048, samples=32, materials=None):
+def bake_pbr_to_godot(output_dir="//godot_textures/", size=2048, samples=32, materials=None,
+                      neutralize=None):
     """Bake albedo / roughness / normal PNGs for every material in `materials`
-    (default: the four tactical materials) from the object that wears it."""
+    (default: the four tactical materials) from the object that wears it.
+    `neutralize` maps a pass suffix to the Principled inputs zeroed while it
+    bakes (default: NEUTRALIZE)."""
+    if neutralize is None:
+        neutralize = NEUTRALIZE
     out_dir = bpy.path.abspath(output_dir)
     if output_dir.startswith("//") and not bpy.data.filepath:
         out_dir = os.path.join(os.getcwd(), output_dir[2:])
@@ -526,7 +531,7 @@ def bake_pbr_to_godot(output_dir="//godot_textures/", size=2048, samples=32, mat
             target.select = True
             nt.nodes.active = target
 
-            restore = _neutralize(mat, NEUTRALIZE.get(suffix, ()))
+            restore = _neutralize(mat, neutralize.get(suffix, ()))
             try:
                 bpy.ops.object.bake(type=bake_type, margin=16, use_clear=True, **kwargs)
             finally:
