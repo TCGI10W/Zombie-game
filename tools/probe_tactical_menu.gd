@@ -70,4 +70,13 @@ func _run() -> void:
 		sheet.blit_rect(im, Rect2i(0, 0, 640, 360), Vector2i((i % 2) * 640, (i / 2) * 360))
 	sheet.save_png(out_path)
 	print("PROBE saved ", out_path)
+
+	# Hand-off: MULTIPLAYER should open the full menu on its multiplayer page.
+	(menu.get_node("HUD_Overlay/NavRoot/NavList/Btn_Multiplayer") as Button).pressed.emit()
+	await _wait(150)
+	for c in root.get_children():
+		if c.get_script() and str(c.get_script().resource_path).ends_with("ui/main_menu.gd"):
+			print("PROBE handoff page=", c.get("_current_page"), " start_page_left='", root.get_node("GameState").get("menu_start_page"), "'")
+			var full: Image = await _shot()
+			full.save_png(out_path.replace(".png", "_handoff.png"))
 	quit()

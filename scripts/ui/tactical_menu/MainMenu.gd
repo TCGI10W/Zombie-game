@@ -34,6 +34,10 @@ const BAR_W_HOVER := 6.0
 
 ## Scene to open when CAMPAIGN is pressed. Empty = only emit campaign_requested.
 @export_file("*.tscn") var campaign_scene_path: String = ""
+## Full menu that CAMPAIGN / MULTIPLAYER / LOADOUTS / SETTINGS hand off to.
+## It opens on the page in HANDOFF_PAGES (via GameState.menu_start_page).
+## Empty = stay here and only move the camera.
+@export_file("*.tscn") var handoff_scene_path: String = "res://scenes/main_menu.tscn"
 ## Quit the application on QUIT (otherwise only emit quit_requested).
 @export var quit_on_request: bool = true
 @export var hover_sfx: AudioStream
@@ -77,6 +81,7 @@ var _font_mono: FontVariation
 var _rifle: Node3D
 var _buttons: Array[Button] = []
 var _hover_tweens: Dictionary = {}
+var _leaving := false
 var _muted := true   # no hover sound for the initial auto-focus
 
 # id, label, description, action
@@ -92,6 +97,22 @@ const NAV_ITEMS: Array[Dictionary] = [
 	{"id": "quit", "label": "QUIT", "tag": "05",
 		"desc": "Terminate session and power down the terminal."},
 ]
+
+# Nav id -> camera state previewed on hover/press.
+const NAV_STATES: Dictionary = {
+	"campaign": MenuState.HOME,
+	"multiplayer": MenuState.MULTIPLAYER,
+	"loadouts": MenuState.LOADOUT,
+	"settings": MenuState.SETTINGS,
+}
+
+# Nav id -> page of the full menu (scripts/ui/main_menu.gd PAGE_ORDER).
+const HANDOFF_PAGES: Dictionary = {
+	"campaign": "play",
+	"multiplayer": "multiplayer",
+	"loadouts": "loadouts",
+	"settings": "options",
+}
 
 const STATE_INFO: Dictionary = {
 	MenuState.HOME: ["SECTOR // ARMORY", "Bench online. Primary weapon staged for inspection."],
@@ -306,6 +327,11 @@ func _on_nav_focus(i: int, on: bool, with_sound: bool) -> void:
 		if with_sound and not _muted:
 			_play(hover_sfx, randf_range(0.96, 1.06))
 		_show_description(str(NAV_ITEMS[i]["desc"]))
+		var nav_id: String = str(NAV_ITEMS[i]["id"])
+		if NAV_STATES.has(nav_id) and not _leaving:
+			var preview: MenuState = NAV_STATES[nav_id] as MenuState
+			if preview != state:
+				set_state(preview)
 
 
 func _show_description(text: String) -> void:
@@ -316,23 +342,42 @@ func _show_description(text: String) -> void:
 
 
 func _on_nav_pressed(id: String) -> void:
+	if _leaving:
+		return
 	_play(confirm_sfx, 1.0)
-	match id:
-		"campaign":
-			set_state(MenuState.HOME)
-			campaign_requested.emit()
-			if campaign_scene_path != "":
-				get_tree().change_scene_to_file(campaign_scene_path)
-		"multiplayer":
-			set_state(MenuState.MULTIPLAYER)
-		"loadouts":
-			set_state(MenuState.LOADOUT)
-		"settings":
-			set_state(MenuState.SETTINGS)
-		"quit":
-			quit_requested.emit()
-			if quit_on_request:
-				get_tree().quit()
+	if id == "quit":
+		quit_requested.emit()
+		if quit_on_request:
+			get_tree().quit()
+		return
+	if id == "campaign":
+		campaign_requested.emit()
+	var target_state: MenuState = NAV_STATES.get(id, MenuState.HOME) as MenuState
+	if target_state != state:
+		set_state(target_state)
+	var scene_path: String = campaign_scene_path if (id == "campaign" and campaign_scene_path != "") else handoff_scene_path
+	if scene_path != "":
+		_hand_off(scene_path, str(HANDOFF_PAGES.get(id, "play")))
+
+
+## Fly the camera, fade out, then open the full menu on the matching page.
+func _hand_off(scene_path: String, page: String) -> void:
+	_leaving = true
+	for b in _buttons:
+		b.disabled = true
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs and "menu_start_page" in gs:
+		gs.set("menu_start_page", page)
+	var fade := ColorRect.new()
+	fade.name = "HandOffFade"
+	fade.mouse_filter = Control.MOUSE_FILTER_STOP
+	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fade.color = Color(0.027, 0.039, 0.059, 0.0)
+	add_child(fade)
+	var t := create_tween()
+	t.tween_interval(RIG_TWEEN_TIME * 0.45)
+	t.tween_property(fade, "color:a", 1.0, RIG_TWEEN_TIME * 0.55)
+	t.tween_callback(func() -> void: get_tree().change_scene_to_file(scene_path))
 
 
 func _refresh_active_marks() -> void:
@@ -444,6 +489,9 @@ func _style_hud() -> void:
 
 
 func _setup_audio() -> void:
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs and "menu_sound" in gs and not bool(gs.get("menu_sound")):
+		_sfx.volume_db = -80.0
 	if hover_sfx == null:
 		hover_sfx = _try_load_audio("res://assets/audio/hit_tick.wav")
 	if confirm_sfx == null:

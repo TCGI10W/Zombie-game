@@ -284,7 +284,11 @@ func _ready() -> void:
 	_build_ambience()
 	_apply_menu_audio()
 	_select_character(GameState.selected_character)
-	_show_page("coop" if Net.is_online() or Net.status_text != "" else "play")
+	var start_page: String = "coop" if Net.is_online() or Net.status_text != "" else "play"
+	if GameState.menu_start_page != "" and PAGE_META.has(GameState.menu_start_page):
+		start_page = GameState.menu_start_page
+	GameState.menu_start_page = ""
+	_show_page(start_page)
 	Nav_sync_index()
 	Net.lobby_changed.connect(_refresh_coop)
 	Net.lobby_changed.connect(_refresh_play)
