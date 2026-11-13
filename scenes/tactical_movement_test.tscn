@@ -1,0 +1,133 @@
+[gd_scene load_steps=19 format=3]
+
+[ext_resource type="Script" path="res://scripts/player/tactical_movement/tactical_movement_test.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/player/tactical_movement/PlayerMovement.gd" id="2"]
+
+[sub_resource type="StandardMaterial3D" id="mat_1"]
+albedo_color = Color(0.32, 0.34, 0.36, 1)
+
+[sub_resource type="StandardMaterial3D" id="mat_2"]
+albedo_color = Color(0.55, 0.47, 0.36, 1)
+
+[sub_resource type="StandardMaterial3D" id="mat_3"]
+albedo_color = Color(0.6, 0.2, 0.18, 1)
+
+[sub_resource type="Environment" id="env"]
+background_mode = 1
+background_color = Color(0.55, 0.62, 0.7, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.6, 0.62, 0.66, 1)
+ambient_light_energy = 0.6
+
+[sub_resource type="BoxShape3D" id="shape_0"]
+size = Vector3(80, 1, 80)
+
+[sub_resource type="BoxMesh" id="mesh_0"]
+material = SubResource("mat_1")
+size = Vector3(80, 1, 80)
+
+[sub_resource type="BoxShape3D" id="shape_1"]
+size = Vector3(4, 1.4, 3)
+
+[sub_resource type="BoxMesh" id="mesh_1"]
+material = SubResource("mat_2")
+size = Vector3(4, 1.4, 3)
+
+[sub_resource type="BoxShape3D" id="shape_2"]
+size = Vector3(4, 3, 4)
+
+[sub_resource type="BoxMesh" id="mesh_2"]
+material = SubResource("mat_2")
+size = Vector3(4, 3, 4)
+
+[sub_resource type="BoxShape3D" id="shape_3"]
+size = Vector3(4, 0.5, 11.6)
+
+[sub_resource type="BoxMesh" id="mesh_3"]
+material = SubResource("mat_2")
+size = Vector3(4, 0.5, 11.6)
+
+[sub_resource type="BoxShape3D" id="shape_4"]
+size = Vector3(4, 0.3, 4)
+
+[sub_resource type="BoxMesh" id="mesh_4"]
+material = SubResource("mat_3")
+size = Vector3(4, 0.3, 4)
+
+[sub_resource type="BoxShape3D" id="shape_5"]
+size = Vector3(4, 1, 6)
+
+[sub_resource type="BoxMesh" id="mesh_5"]
+material = SubResource("mat_2")
+size = Vector3(4, 1, 6)
+
+[node name="TacticalMovementTest" type="Node3D"]
+script = ExtResource("1")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.9, 0.6, 0)
+shadow_enabled = true
+
+[node name="Level" type="Node3D" parent="."]
+
+[node name="Floor" type="StaticBody3D" parent="Level"]
+position = Vector3(0, -0.5, 0)
+
+[node name="Shape" type="CollisionShape3D" parent="Level/Floor"]
+shape = SubResource("shape_0")
+
+[node name="Mesh" type="MeshInstance3D" parent="Level/Floor"]
+mesh = SubResource("mesh_0")
+
+[node name="Ledge_1m4" type="StaticBody3D" parent="Level"]
+position = Vector3(10, 0.7, -6)
+
+[node name="Shape" type="CollisionShape3D" parent="Level/Ledge_1m4"]
+shape = SubResource("shape_1")
+
+[node name="Mesh" type="MeshInstance3D" parent="Level/Ledge_1m4"]
+mesh = SubResource("mesh_1")
+
+[node name="RampPlatform" type="StaticBody3D" parent="Level"]
+position = Vector3(-10, 1.5, 2)
+
+[node name="Shape" type="CollisionShape3D" parent="Level/RampPlatform"]
+shape = SubResource("shape_2")
+
+[node name="Mesh" type="MeshInstance3D" parent="Level/RampPlatform"]
+mesh = SubResource("mesh_2")
+
+[node name="Ramp_15deg" type="StaticBody3D" parent="Level"]
+position = Vector3(-10, 1.2585, -5.533)
+rotation = Vector3(-0.261799, 0, 0)
+
+[node name="Shape" type="CollisionShape3D" parent="Level/Ramp_15deg"]
+shape = SubResource("shape_3")
+
+[node name="Mesh" type="MeshInstance3D" parent="Level/Ramp_15deg"]
+mesh = SubResource("mesh_3")
+
+[node name="LowCeiling_1m4" type="StaticBody3D" parent="Level"]
+position = Vector3(-25, 1.55, -5)
+
+[node name="Shape" type="CollisionShape3D" parent="Level/LowCeiling_1m4"]
+shape = SubResource("shape_4")
+
+[node name="Mesh" type="MeshInstance3D" parent="Level/LowCeiling_1m4"]
+mesh = SubResource("mesh_4")
+
+[node name="CoyotePlatform" type="StaticBody3D" parent="Level"]
+position = Vector3(20, 0.5, 0)
+
+[node name="Shape" type="CollisionShape3D" parent="Level/CoyotePlatform"]
+shape = SubResource("shape_5")
+
+[node name="Mesh" type="MeshInstance3D" parent="Level/CoyotePlatform"]
+mesh = SubResource("mesh_5")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+position = Vector3(0, 0, 12)
+script = ExtResource("2")

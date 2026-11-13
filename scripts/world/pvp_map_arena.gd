@@ -375,7 +375,7 @@ func _build_dockyard() -> void:
 	)
 
 	# Pier foundation + surrounding ocean water plane
-	var dock_asphalt := MaterialLib.get_world("asphalt", 0.35, Color(0.68, 0.72, 0.76), 0.02, 0.85, 0.55, 0.2, true)
+	var dock_asphalt := MaterialLib.get_world("tac_asphalt", 0.35, Color(0.68, 0.72, 0.76), 0.02, 0.85, 0.55, 0.2, true)
 	_add_static_box(Vector3(0.0, -0.30, 0.0), Vector3(88.0, 0.60, 76.0), dock_asphalt)
 
 	var ocean := MeshInstance3D.new()
@@ -758,7 +758,7 @@ func _build_quarry() -> void:
 	var desert_sand := MaterialLib.get_world("concrete", 0.35, Color(0.86, 0.68, 0.48), 0.0, 0.92, 0.0, 0.2, true)
 	var sandstone := MaterialLib.get_world("concrete", 0.45, Color(0.76, 0.54, 0.36), 0.0, 0.90, 0.0, 0.3, true)
 	var rust_steel := MaterialLib.get_world("rusted_metal", 0.45, Color(0.72, 0.46, 0.34), 0.38, 0.78, 0.0, 0.2)
-	var road_mat := MaterialLib.get_world("asphalt", 0.35, Color(0.56, 0.52, 0.48), 0.02, 0.88, 0.15, 0.1, true)
+	var road_mat := MaterialLib.get_world("tac_asphalt", 0.35, Color(0.56, 0.52, 0.48), 0.02, 0.88, 0.15, 0.1, true)
 	var conc_pad := MaterialLib.get_world("concrete_floor", 0.5, Color(0.68, 0.62, 0.54), 0.0, 0.85, 0.0, 0.1, true)
 
 	_add_static_box(Vector3(0.0, -0.30, 0.0), Vector3(100.0, 0.60, 88.0), desert_sand)

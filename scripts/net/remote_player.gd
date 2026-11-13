@@ -105,6 +105,8 @@ func _ready() -> void:
 	if ResourceLoader.exists(MODEL):
 		var inst: Node3D = (load(MODEL) as PackedScene).instantiate()
 		model.add_child(inst)
+		TacticalSkin.apply(inst)
+		TacticalSkin.add_face_gear(inst, "mask")
 		rig = ZombieRigScript.new()
 		var proxies := SkinRigAdapter.attach(inst)
 		if rig.bind(proxies if proxies else inst):
