@@ -172,6 +172,8 @@ var cam_spring: Vector3 = Vector3.ZERO
 var cam_spring_vel: Vector3 = Vector3.ZERO
 var _vm_time: float = 0.0
 var camera_shake: float = 0.0
+# 0..1, set by the horror director: shaky aim, trembling view, panic breathing
+var fear: float = 0.0
 var sway: Vector2 = Vector2.ZERO
 var hurt_roll: float = 0.0
 var nearby_station: Node = null
@@ -562,7 +564,7 @@ func _handle_movement(delta: float) -> void:
 	is_sprinting = want_sprint and not winded and stamina > 0.0
 	if is_sprinting:
 		is_crouching = false
-		stamina -= delta / stamina_duration()
+		stamina -= delta / stamina_duration() * (1.0 + 0.7 * fear) # panic burns your breath
 		stamina_regen_delay = 0.7
 		if stamina <= 0.0:
 			stamina = 0.0
@@ -828,8 +830,8 @@ func current_spread_deg() -> float:
 		hip *= 0.75
 	if not is_on_floor():
 		hip *= 1.9
-	hip += bloom
-	return lerpf(hip, float(cfg["ads_spread_deg"]) + bloom * 0.25, _ease_ads())
+	hip += bloom + fear * 1.6 # shaking hands
+	return lerpf(hip, float(cfg["ads_spread_deg"]) + bloom * 0.25 + fear * 0.9, _ease_ads())
 
 
 func _try_fire_weapon(w_id: String, w_cfg: Dictionary) -> void:
@@ -1813,6 +1815,11 @@ func _animate_viewmodels(delta: float) -> void:
 	var aim_sway := ads_e * (2.6 if is_scoped() else 1.0) * (0.6 if is_crouching else 1.0)
 	var sway_x := (sin(_vm_time * 1.1) * 0.0011 + sin(_vm_time * 2.3) * 0.0004) * aim_sway
 	var sway_y := sin(_vm_time * 0.7 + 1.3) * 0.0012 * aim_sway
+	# Fear: the view trembles and drifts like a panicked breath
+	if fear > 0.05:
+		var fk := fear * fear
+		sway_x += (sin(_vm_time * 1.7) * 0.004 + sin(_vm_time * 23.0) * 0.0012) * fk
+		sway_y += (sin(_vm_time * 2.9 + 0.7) * 0.004 + cos(_vm_time * 19.0) * 0.0012) * fk
 	camera.rotation = Vector3(recoil_view.x + sway_x, recoil_view.y + sway_y, lerpf(camera.rotation.z, lean + hurt_roll + cam_spring.x * 0.5, clampf(10.0 * delta, 0.0, 1.0)))
 	var cam_bob := Vector3(cos(bob_phase * 0.5) * 0.02, absf(sin(bob_phase)) * 0.025, 0.0) * move_amt * (1.0 - ads_e)
 
@@ -2477,5 +2484,7 @@ func _update_flashlight(delta: float) -> void:
 		e *= 0.0 if randf() < 0.85 else 0.5
 	elif flash_battery < 0.2:
 		e *= (0.35 + 0.65 * flash_battery / 0.2) * (0.3 if randf() < 0.12 else 1.0)
+	elif fear > 0.6 and randf() < 0.05 * fear:
+		e *= 0.12 # your hand shakes, the bulb stutters
 	flashlight.visible = lit
 	flashlight.light_energy = e

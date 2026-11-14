@@ -635,7 +635,9 @@ func _preload_audio() -> void:
 		"hound_growl", "hound_bark", "hound_howl", "hound_bite", "hound_death", "hound_round_sting",
 		"lightning_strike", "thunder_far", "bloater_pop", "player_cough", "player_downed", "second_wind",
 		"heli_loop", "flare_ignite", "flare_burn", "radio_call", "radio_beep", "exfil_siren", "exfil_success",
-		"carpenter", "fire_sale", "powerup_spawn"
+		"carpenter", "fire_sale", "powerup_spawn",
+		"jumpscare_sting", "stalker_shriek", "whisper_1", "whisper_2", "whisper_3", "music_box", "knock",
+		"metal_scrape", "glitch_burst", "breath_loop", "static_loop", "tinnitus_loop", "dread_loop"
 	]
 	for n in names:
 		var path := "res://assets/audio/%s.wav" % n
@@ -887,12 +889,12 @@ const DIFFICULTY_NAMES := ["EASY", "NORMAL", "HARD", "VETERAN", "NIGHTMARE", "AP
 #  horror: 0 = a normal zombie shooter .. 1 = dark, lights fail, things stalk you
 #  points: points you earn   score: run score at the end
 const DIFFICULTIES := [
-	{"hp": 0.75, "dmg": 0.7, "speed": 1.0, "crowd": 1.0, "special": 1.0, "boss": 1.0, "regen": 1.0, "points": 1.0, "score": 0.75, "horror": 0.0},
-	{"hp": 1.0, "dmg": 1.0, "speed": 1.0, "crowd": 1.0, "special": 1.0, "boss": 1.0, "regen": 1.0, "points": 1.0, "score": 1.0, "horror": 0.2},
-	{"hp": 1.2, "dmg": 1.15, "speed": 1.0, "crowd": 1.0, "special": 1.0, "boss": 1.0, "regen": 1.0, "points": 1.0, "score": 1.5, "horror": 0.4},
-	{"hp": 1.4, "dmg": 1.3, "speed": 1.04, "crowd": 1.1, "special": 1.2, "boss": 1.05, "regen": 1.0, "points": 1.0, "score": 2.0, "horror": 0.55},
-	{"hp": 1.65, "dmg": 1.45, "speed": 1.08, "crowd": 1.2, "special": 1.4, "boss": 1.15, "regen": 0.9, "points": 1.0, "score": 2.75, "horror": 0.7},
-	{"hp": 1.95, "dmg": 1.65, "speed": 1.12, "crowd": 1.3, "special": 1.7, "boss": 1.25, "regen": 0.8, "points": 0.95, "score": 3.5, "horror": 0.85},
+	{"hp": 0.75, "dmg": 0.7, "speed": 1.0, "crowd": 1.0, "special": 1.0, "boss": 1.0, "regen": 1.0, "points": 1.0, "score": 0.75, "horror": 0.3},
+	{"hp": 1.0, "dmg": 1.0, "speed": 1.0, "crowd": 1.0, "special": 1.0, "boss": 1.0, "regen": 1.0, "points": 1.0, "score": 1.0, "horror": 0.45},
+	{"hp": 1.2, "dmg": 1.15, "speed": 1.0, "crowd": 1.0, "special": 1.0, "boss": 1.0, "regen": 1.0, "points": 1.0, "score": 1.5, "horror": 0.6},
+	{"hp": 1.4, "dmg": 1.3, "speed": 1.04, "crowd": 1.1, "special": 1.2, "boss": 1.05, "regen": 1.0, "points": 1.0, "score": 2.0, "horror": 0.72},
+	{"hp": 1.65, "dmg": 1.45, "speed": 1.08, "crowd": 1.2, "special": 1.4, "boss": 1.15, "regen": 0.9, "points": 1.0, "score": 2.75, "horror": 0.84},
+	{"hp": 1.95, "dmg": 1.65, "speed": 1.12, "crowd": 1.3, "special": 1.7, "boss": 1.25, "regen": 0.8, "points": 0.95, "score": 3.5, "horror": 0.93},
 	{"hp": 2.3, "dmg": 1.9, "speed": 1.16, "crowd": 1.4, "special": 2.0, "boss": 1.35, "regen": 0.7, "points": 0.9, "score": 4.5, "horror": 1.0},
 ]
 const FINAL_ROUND := 20
@@ -958,9 +960,10 @@ func diff_lines(i: int) -> Array[String]:
 		out.append("No horror: bright, classic zombie game")
 	else:
 		var bits: Array[String] = ["darker, flashlight needed" if hr < 0.5 else "dark, flashlight needed"]
-		if hr >= 0.35:
+		if hr >= 0.25:
 			bits.append("lights fail")
-		bits.append("stalking zombies, sound scares")
+		bits.append("stalking zombies, sound scares, fear and hallucinations")
+		bits.append("something follows you")
 		if hr >= 0.55:
 			bits.append("no minimap")
 		if hr >= 0.7:
