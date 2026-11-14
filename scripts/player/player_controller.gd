@@ -33,8 +33,7 @@ const TAC_MULT := 8.4 / 4.8
 const CROUCH_MULT := 2.6 / 4.8
 const SLIDE_MIN_MULT := 6.2 / 4.8
 const SPRINT_MAX_ANGLE_DEG := 45.0
-const GROUND_ACCEL := 42.0
-const GROUND_FRICTION := 38.0
+# Ground accel / decel now come from bodycam_tuning (24 / 32 m/s^2; were 42 / 38).
 const AIR_ACCEL := 10.0
 const AIR_SPEED_CAP := 0.76
 const COYOTE_TIME := 0.12
@@ -289,6 +288,13 @@ var _mantle_end: Vector3 = Vector3.ZERO
 var _inspect_t: float = -1.0
 var _inspect_click2: bool = false
 var _wall_tuck_t: float = 0.0
+# Bodycam layer (scripts/player/bodycam): pivots between head_pivot and camera,
+# a feel pivot inside the weapon chain, shared movement tuning and a lens pass.
+const BODYCAM_LENS_LAYER := -2 # under PostFX (-1), HorrorFX (0) and the HUD
+var bodycam_tuning: BodycamMovementTuning = BodycamMovementTuning.new()
+var bodycam_rig: BodycamCameraRig
+var bodycam_feel: BodycamWeaponFeel
+var _bodycam_lens: CanvasLayer
 
 
 func _ready() -> void:
@@ -388,6 +394,16 @@ func _build_camera_and_viewmodels() -> void:
 	camera.far = 180.0
 	camera.current = true
 	head_pivot.add_child(camera)
+	# head_pivot is the collarbone pivot: LeanPivot -> AngularInertiaPivot ->
+	# HandheldNoisePivot -> camera. The player keeps its own head height blend.
+	bodycam_rig = BodycamCameraRig.new()
+	bodycam_rig.name = "BodycamCameraRig"
+	bodycam_rig.manage_height = false
+	bodycam_rig.read_lean_input = false
+	bodycam_rig.lean_collision_mask = 1
+	add_child(bodycam_rig)
+	bodycam_rig.setup(self, head_pivot, camera)
+	_build_bodycam_lens()
 
 	gun_rig = Node3D.new()
 	gun_rig.position = HIP_POS
@@ -470,7 +486,8 @@ func _build_camera_and_viewmodels() -> void:
 	tac_laser_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tac_laser_dot.material_override = MaterialLib.get_emissive(Color(0.3, 1.0, 0.45), 3.2, 0.95)
 	tac_laser_dot.visible = false
-	get_tree().current_scene.add_child(tac_laser_dot)
+	# deferred: the scene may still be adding its children (player built in its _ready)
+	get_tree().current_scene.add_child.call_deferred(tac_laser_dot)
 
 	muzzle_light = OmniLight3D.new()
 	muzzle_light.light_color = Color(1.0, 0.72, 0.30)
@@ -535,17 +552,67 @@ func _build_weapon_aim() -> void:
 	aim_ctrl.hip_fov = base_fov
 	aim_ctrl.move_spread_scale = 0.6
 	aim_ctrl.parent_rest_in_camera = Transform3D(Basis.IDENTITY, HIP_POS)
+	aim_ctrl.strafe_roll_deg = 0.0 # strafe roll comes from the bodycam feel springs
 	var sway_pivot := Node3D.new()
 	sway_pivot.name = "WeaponSwayPivot"
 	aim_ctrl.add_child(sway_pivot)
+	# aim_ctrl owns WeaponSwayPivot's transform, so the bodycam feel gets its
+	# own identity-rest pivot under it (ADS alignment stays exact).
+	bodycam_feel = BodycamWeaponFeel.new()
+	bodycam_feel.name = "BodycamFeelPivot"
+	bodycam_feel.read_stance_input = false
+	bodycam_feel.draw_laser = false # the canted stance reuses the tac laser
+	sway_pivot.add_child(bodycam_feel)
+	bodycam_feel.setup(self, head_pivot, camera)
+	aim_ctrl.recoil_pivot_path = ^"WeaponSwayPivot/BodycamFeelPivot/WeaponRecoilPivot"
+	aim_ctrl.model_path = ^"WeaponSwayPivot/BodycamFeelPivot/WeaponRecoilPivot/WeaponModel"
 	var recoil_pivot := Node3D.new()
 	recoil_pivot.name = "WeaponRecoilPivot"
-	sway_pivot.add_child(recoil_pivot)
+	bodycam_feel.add_child(recoil_pivot)
 	_vm_model_root = Node3D.new()
 	_vm_model_root.name = "WeaponModel"
 	recoil_pivot.add_child(_vm_model_root)
 	gun_rig.add_child(aim_ctrl)
 	_hip_fov_smooth = base_fov
+	bodycam_rig.aim_controller = aim_ctrl
+	bodycam_feel.muzzle_provider = aim_ctrl.get_muzzle_transform
+
+
+## Gentle bodycam lens (barrel, edge CA, corner vignette). Horror mode already
+## has its own bodycam look, so the pass stays off there.
+func _build_bodycam_lens() -> void:
+	if GameState.is_horror_mode():
+		return
+	_bodycam_lens = CanvasLayer.new()
+	_bodycam_lens.name = "BodycamLens"
+	_bodycam_lens.layer = BODYCAM_LENS_LAYER
+	add_child(_bodycam_lens)
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://assets/shaders/bodycam_lens.gdshader")
+	rect.material = mat
+	_bodycam_lens.add_child(rect)
+
+
+## Per-frame inputs for the bodycam rig + weapon feel (after movement/aim).
+func _update_bodycam(_delta: float) -> void:
+	if bodycam_rig == null or bodycam_feel == null:
+		return
+	var can_lean: bool = not (is_dead or is_downed or is_monster_form or is_sliding or is_sprinting or is_tac_sprinting or _input_blocked())
+	var lean_in: float = 0.0
+	if can_lean and InputMap.has_action("lean_left") and InputMap.has_action("lean_right"):
+		lean_in = Input.get_action_strength("lean_right") - Input.get_action_strength("lean_left")
+	bodycam_rig.lean_input = lean_in
+	bodycam_rig.enabled = not is_dead
+	bodycam_rig.ads_weight = aim_ctrl.ads_weight
+	bodycam_rig.hold_breath = aim_ctrl.hold_breath_weight
+	bodycam_rig.sprint_fatigue = clampf(maxf(maxf(1.0 - stamina, tac_sprint_t * 0.55), fear * 0.6), 0.0, 1.0)
+	if InputMap.has_action("weapon_stance") and Input.is_action_just_pressed("weapon_stance") and not _input_blocked() and not is_monster_form:
+		bodycam_feel.toggle_stance()
+	bodycam_feel.enabled = not is_monster_form and not is_dead
+	bodycam_feel.ads_alpha = aim_ctrl.ads_weight
 
 
 ## Per-weapon recoil pattern (deterministic per weapon id) and kick weight.
@@ -580,7 +647,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# x0.55 in ADS from the aim controller; the ADS sensitivity setting (default 0.85) scales around it
 		var ads_scale: float = lerpf(1.0, GameState.ads_sens_mult / 0.85, ads_t) * aim_ctrl.get_look_sensitivity_multiplier()
 		var sens := MOUSE_SENS * GameState.mouse_sens_mult * zoom_scale * ads_scale
-		rotate_y(-event.relative.x * sens)
+		rotate_y(-event.relative.x * sens * bodycam_tuning.yaw_multiplier_for(is_tac_sprinting, is_sliding))
 		var dy: float = -event.relative.y if GameState.invert_y else event.relative.y
 		head_pivot.rotation.x = clampf(head_pivot.rotation.x - dy * sens, deg_to_rad(-86.0), deg_to_rad(86.0))
 
@@ -613,6 +680,7 @@ func _physics_process(delta: float) -> void:
 	aim_ctrl.set_hold_breath(Input.is_action_pressed("sprint"))
 	is_holding_breath = aim_ctrl.hold_breath_weight > 0.5
 	breath_stamina = aim_ctrl.breath_remaining / maxf(aim_ctrl.hold_breath_max_time, 0.01)
+	_update_bodycam(delta)
 
 
 # ---------------------------------------------------------------------------
@@ -1100,9 +1168,9 @@ func _handle_movement(delta: float) -> void:
 		if on_floor:
 			var hv := Vector3(velocity.x, 0.0, velocity.z)
 			if wish != Vector3.ZERO:
-				hv = hv.move_toward(wish * speed, GROUND_ACCEL * delta)
+				hv = hv.move_toward(wish * speed, bodycam_tuning.ground_accel * delta)
 			else:
-				hv = hv.move_toward(Vector3.ZERO, GROUND_FRICTION * delta)
+				hv = hv.move_toward(Vector3.ZERO, bodycam_tuning.ground_decel * delta)
 			velocity.x = hv.x
 			velocity.z = hv.z
 		else:
@@ -1128,9 +1196,12 @@ func _handle_movement(delta: float) -> void:
 		var k := clampf(impact / LAND_IMPACT_REF, 0.0, 1.0)
 		land_dip = maxf(land_dip, LAND_DIP_Y * k)
 		_land_pitch = maxf(_land_pitch, k)
+		# Gun drop + muzzle dip come from the bodycam feel springs, shake from the rig
+		if bodycam_feel != null:
+			bodycam_feel.on_landed(impact)
+		if bodycam_rig != null:
+			bodycam_rig.add_landing(k)
 		if impact > 3.0:
-			vm_vel.y -= clampf(impact * 0.07, 0.15, 0.8)
-			vm_rot_vel.x -= clampf(impact * 0.25, 0.4, 2.5)
 			cam_spring_vel.y -= clampf(impact * 0.09, 0.2, 1.1)
 			GameState.play_sfx("player_step_1", -6.0, 0.8)
 			footstep_triggered.emit(clampf(impact / LAND_IMPACT_REF, 0.3, 1.5))
@@ -1153,7 +1224,9 @@ func _handle_movement(delta: float) -> void:
 			vm_vel.y -= 0.09 * hard
 			vm_rot_vel.z += 0.35 * side * hard
 			cam_spring_vel.y -= 0.16 * hard
-			cam_spring_vel.x += 0.05 * side * hard
+			if bodycam_rig != null:
+				# Asymmetric step roll (left +0.9, right -0.9 deg), 1.0x walk -> 2.2x tac sprint
+				bodycam_rig.footstep(-side, tac_sprint_t, 0.6 if is_crouching else 1.0)
 			footstep_triggered.emit(clampf(h_speed / maxf(sprint_speed, 0.1), 0.2, 1.3) * (0.5 if is_crouching else 1.0))
 			var vol := -13.0 if is_crouching else (-8.0 if is_sprinting else -11.0)
 			GameState.play_sfx("player_step_1" if step_index % 2 == 0 else "player_step_2", vol, randf_range(0.9, 1.1))
@@ -1199,7 +1272,7 @@ func _handle_movement(delta: float) -> void:
 	# The aim controller blends hip -> ADS FOV (and the hold-breath zoom)
 	_hip_fov_smooth = lerpf(_hip_fov_smooth, target_fov, 1.0 - exp(-8.0 * delta))
 	aim_ctrl.hip_fov = _hip_fov_smooth
-	aim_ctrl.ads_fov = ads_fov
+	aim_ctrl.ads_fov = bodycam_feel.get_ads_fov(ads_fov) if bodycam_feel != null else ads_fov
 
 
 ## Sprint only counts when the move input is within SPRINT_MAX_ANGLE of forward.
@@ -1268,6 +1341,8 @@ func _ease_ads() -> float:
 
 
 func is_scoped() -> bool:
+	if bodycam_feel != null and bodycam_feel.canted:
+		return false
 	return not is_monster_form and bool(get_weapon_cfg(get_current_weapon_id()).get("scoped", false)) and ads_t > 0.92
 
 
@@ -2494,6 +2569,8 @@ func _on_enemy_killed_by_player(z: ZombieEnemy, was_headshot: bool) -> void:
 func take_damage(amount: float, _from_pos: Vector3 = Vector3.ZERO) -> void:
 	if is_dead or is_downed or revive_invuln > 0.0:
 		return
+	if bodycam_rig != null:
+		bodycam_rig.add_suppression(clampf(amount / 40.0, 0.15, 0.8))
 	if GameState.is_pvp():
 		var pvp_dir := get_tree().get_first_node_in_group("pvp_director")
 		if pvp_dir != null:
@@ -3133,20 +3210,8 @@ func _animate_viewmodels(delta: float) -> void:
 	if is_sliding:
 		target_rot.z += 0.25
 
-	# Wall-proximity barrel tuck (prevents long barrels clipping into nearby walls)
-	var tuck_goal: float = 0.0
-	if is_inside_tree() and get_world_3d() != null and not is_monster_form:
-		var sp := get_world_3d().direct_space_state
-		var cam_fwd := -camera.global_transform.basis.z
-		var wq := PhysicsRayQueryParameters3D.create(camera.global_position, camera.global_position + cam_fwd * 0.92, 1, [get_rid()])
-		var whit: Dictionary = sp.intersect_ray(wq)
-		if not whit.is_empty():
-			var wdist: float = camera.global_position.distance_to(whit["position"] as Vector3)
-			tuck_goal = clampf(1.0 - wdist / 0.92, 0.0, 1.0) * (1.0 - ads_e * 0.75)
-	_wall_tuck_t = lerpf(_wall_tuck_t, tuck_goal, clampf(14.0 * delta, 0.0, 1.0))
-	if _wall_tuck_t > 0.005:
-		target_pos += Vector3(-0.03, -0.045, 0.145) * _wall_tuck_t
-		target_rot += Vector3(0.36, 0.22, -0.14) * _wall_tuck_t
+	# Wall tuck (high ready, 0.92 -> 0.35 m) lives on the bodycam feel pivot.
+	_wall_tuck_t = bodycam_feel.tuck_factor if bodycam_feel != null else 0.0
 
 	# Weapon Inspect [I] choreography
 	if _inspect_t >= 0.0:
@@ -4333,7 +4398,7 @@ func _update_tac_laser() -> void:
 	if tac_laser_beam == null or tac_laser_dot == null:
 		return
 	var cfg := get_weapon_cfg(get_current_weapon_id())
-	var active := not is_dead and not is_monster_form and gun_rig != null and gun_rig.visible and bool(cfg.get("has_laser", false))
+	var active := not is_dead and not is_monster_form and gun_rig != null and gun_rig.visible and (bool(cfg.get("has_laser", false)) or (bodycam_feel != null and bodycam_feel.canted_weight * ads_t > 0.25))
 	if not active:
 		tac_laser_beam.visible = false
 		tac_laser_dot.visible = false
