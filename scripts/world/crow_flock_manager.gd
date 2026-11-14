@@ -73,7 +73,7 @@ func setup(p_arena: Node3D, p_player: Node3D, p_wave: Node, p_weather: Node) -> 
 	for i in range(FLOCK_SIZE):
 		_spawn_crow(i < 5)
 	if wave_mgr and wave_mgr.has_signal("round_started"):
-		wave_mgr.round_started.connect(func(_r: int): on_round_started())
+		wave_mgr.round_started.connect(func(_r: int, _boss_cfg: Dictionary): on_round_started())
 
 
 func _spawn_crow(start_perched: bool = false) -> Node3D:

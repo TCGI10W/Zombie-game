@@ -784,7 +784,9 @@ func _preload_audio() -> void:
 		"heli_loop", "flare_ignite", "flare_burn", "radio_call", "radio_beep", "exfil_siren",
 		"carpenter", "powerup_spawn",
 		"breath_panic", "whisper_eerie", "metal_scrape", "fluorescent_buzz",
-		"flashlight_click", "headshot_crunch", "boss_blackout", "gun_suppressed"
+		"flashlight_click", "headshot_crunch", "boss_blackout", "gun_suppressed",
+		"jumpscare_sting", "stalker_shriek", "whisper_1", "whisper_2", "whisper_3", "music_box", "knock",
+		"glitch_burst", "breath_loop", "static_loop", "tinnitus_loop", "dread_loop"
 	]
 	for n in names:
 		var path := "res://assets/audio/%s.wav" % n
@@ -1308,7 +1310,7 @@ func diff_lines(i: int) -> Array[String]:
 	pct.call("Points earned", "points")
 	if is_horror_mode():
 		var hr := clampf(float(d.get("horror", 0.85)), 0.80, 1.0)
-		var bits: Array[String] = ["pitch-black blackout", "tactical flashlight", "LOS & sound infected", "carrion crows & 6s corpse mutations"]
+		var bits: Array[String] = ["pitch-black blackout", "tactical flashlight", "LOS & sound infected", "carrion crows & 6s corpse mutations", "fear & hallucinations", "something follows you"]
 		if hr >= 0.92:
 			bits.append("hidden zombie count")
 		out.append("Survival Horror %d%%: %s" % [roundi(hr * 100.0), ", ".join(bits)])

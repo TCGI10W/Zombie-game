@@ -248,6 +248,8 @@ var cam_spring: Vector3 = Vector3.ZERO
 var cam_spring_vel: Vector3 = Vector3.ZERO
 var _vm_time: float = 0.0
 var camera_shake: float = 0.0
+# 0..1, set by the horror director: shaky aim, trembling view, panic breathing
+var fear: float = 0.0
 var sway: Vector2 = Vector2.ZERO
 var hurt_roll: float = 0.0
 ## Incoming-fire camera punch (pitch, yaw, roll radians) fed by CombatHUDFeedback's spring.
@@ -948,9 +950,9 @@ func _handle_movement(delta: float) -> void:
 			_set_tac(true)
 		if is_tac_sprinting:
 			sprint_speed = walk_speed * TAC_MULT
-			stamina -= delta * 1.18 / stamina_duration()
+			stamina -= delta * 1.18 / stamina_duration() * (1.0 + 0.7 * fear) # panic burns your breath
 		else:
-			stamina -= delta / stamina_duration()
+			stamina -= delta / stamina_duration() * (1.0 + 0.7 * fear)
 		stamina_regen_delay = 0.7
 		if stamina <= 0.0:
 			stamina = 0.0
@@ -1388,7 +1390,7 @@ func current_spread_deg() -> float:
 	aim_ctrl.ads_spread_deg = float(cfg["ads_spread_deg"])
 	var ads_e := _ease_ads()
 	var sp: float = aim_ctrl.compute_spread_deg(velocity, is_on_floor(), is_crouching, ads_e)
-	return sp + bloom * lerpf(1.0, 0.25, ads_e)
+	return sp + bloom * lerpf(1.0, 0.25, ads_e) + fear * lerpf(1.6, 0.9, ads_e) # shaking hands
 
 
 func _try_fire_weapon(w_id: String, w_cfg: Dictionary) -> void:
@@ -3227,6 +3229,11 @@ func _animate_viewmodels(delta: float) -> void:
 	# so the clip / landing / hit-punch offsets are applied as deltas too and reported to aim_ctrl
 	# so it doesn't mistake them for the player pulling against recoil.
 	var cam_extra := Vector2(cam_anim_rot.x - deg_to_rad(LAND_PITCH_DEG) * _land_pitch + hit_punch.x, cam_anim_rot.y + hit_punch.y)
+	# Fear (horror director): the view trembles and drifts like a panicked breath
+	if fear > 0.05:
+		var fk := fear * fear
+		cam_extra.x += (sin(_vm_time * 2.9 + 0.7) * 0.004 + cos(_vm_time * 19.0) * 0.0012) * fk
+		cam_extra.y += (sin(_vm_time * 1.7) * 0.004 + sin(_vm_time * 23.0) * 0.0012) * fk
 	var cam_extra_d := cam_extra - _cam_extra_applied
 	_cam_extra_applied = cam_extra
 	camera.rotation.x += cam_extra_d.x
@@ -4200,6 +4207,8 @@ func _update_flashlight(delta: float) -> void:
 		e *= 0.08 if randf() < 0.55 else 0.78
 	elif flash_battery < 0.2:
 		e *= (0.35 + 0.65 * flash_battery / 0.2) * (0.3 if randf() < 0.12 else 1.0)
+	elif fear > 0.6 and randf() < 0.05 * fear:
+		e *= 0.12 # your hand shakes, the bulb stutters
 	flashlight.visible = lit
 	flashlight.light_energy = e
 	if flashlight_spill:
@@ -4280,6 +4289,7 @@ func _update_stress(delta: float) -> void:
 	var horror_node := get_tree().current_scene.get_node_or_null("Horror") if get_tree().current_scene else null
 	if horror_node and horror_node.get("blackout") == true:
 		target += 0.18
+	target = maxf(target, fear * 0.95) # the horror director's fear meter
 	if is_downed:
 		target = maxf(target, 0.85)
 	target = clampf(target, 0.0, 1.0)
@@ -4301,6 +4311,8 @@ func _update_stress(delta: float) -> void:
 		if _stress_beat_cd <= 0.0:
 			_stress_beat_cd = lerpf(0.92, 0.42, stress)
 			GameState.play_sfx("heartbeat", lerpf(-13.0, -2.5, stress), lerpf(0.95, 1.15, stress))
+			if horror_node and horror_node.has_method("pulse"):
+				horror_node.pulse() # the fear tunnel throbs with the beat
 	else:
 		_stress_beat_cd = minf(_stress_beat_cd, 0.25)
 
