@@ -66,6 +66,9 @@ var active_pvp_map: String = "nacht"
 var team_preset: int = 2 # 1 (FFA), 2 (16v16), 4 (4x8), or 6 (6x6)
 var pvp_player_cap: int = 32 # 12, 16, 24, or 32
 var pvp_bot_skill: int = 1 # 0 humans only, 1 tactical, 2 veteran
+var pvp_bot_count: int = -1 # custom-games lobby: exact bot count (-1 = fill to pvp_player_cap)
+var pvp_score_limit: int = 0 # custom-games lobby override (0 = mode default)
+var pvp_time_limit: float = 0.0 # seconds; custom-games lobby override (0 = mode default; per round in S&D)
 var pvp_loadout_weapon: String = "m4_carbine"
 var pvp_selected_team: int = 0
 var active_loadout_index: int = 0
@@ -1199,6 +1202,8 @@ func pvp_bot_profile() -> Dictionary:
 func pvp_target_roster(humans: int) -> int:
 	if pvp_bot_skill <= 0:
 		return maxi(1, humans)
+	if pvp_bot_count >= 0:
+		return mini(MAX_PVP_PLAYERS, maxi(1, humans) + pvp_bot_count)
 	return mini(MAX_PVP_PLAYERS, maxi(humans, pvp_player_cap))
 
 

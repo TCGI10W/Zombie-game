@@ -149,6 +149,16 @@ func setup(p_player: PlayerController, p_arena: BunkerArena, p_bots_parent: Node
 		"dom":
 			score_limit = 150
 			match_time_left = 600.0
+	# Custom-games lobby overrides (0 = keep the mode default above).
+	if GameState.pvp_score_limit > 0:
+		if GameState.pvp_mode == "snd":
+			snd_win_target = GameState.pvp_score_limit
+		elif GameState.pvp_mode != "gungame":
+			score_limit = GameState.pvp_score_limit
+	if GameState.pvp_time_limit > 0.0:
+		if GameState.pvp_mode == "snd":
+			snd_round_time = GameState.pvp_time_limit
+		match_time_left = GameState.pvp_time_limit
 
 	_build_spawn_slots()
 	_spawn_objectives()
