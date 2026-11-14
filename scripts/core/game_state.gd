@@ -680,6 +680,11 @@ func _setup_input_map() -> void:
 	_bind_keys("ready_round", [KEY_N])
 	_bind_keys("flashlight", [KEY_L])
 	_bind_keys("inspect_weapon", [KEY_I])
+	# Bodycam: Q/E are skill_1/interact here, so lean defaults to the mouse side buttons
+	# and the canted laser stance to H (V is melee). All three are rebindable.
+	_bind_mouse("lean_left", MOUSE_BUTTON_XBUTTON1)
+	_bind_mouse("lean_right", MOUSE_BUTTON_XBUTTON2)
+	_bind_keys("weapon_stance", [KEY_H])
 	var mmb := InputEventMouseButton.new()
 	mmb.button_index = MOUSE_BUTTON_MIDDLE
 	InputMap.action_add_event("flashlight", mmb)
@@ -697,7 +702,8 @@ const REBINDABLE := [
 	["reload", "RELOAD"], ["interact", "INTERACT / BUY"], ["melee", "KNIFE"], ["grenade", "LETHAL GRENADE"], ["tactical", "TACTICAL (FLASH / SMOKE)"],
 	["skill_1", "SKILL 1"], ["skill_2", "SKILL 2 (ULTIMATE)"], ["weapon_1", "WEAPON 1"], ["weapon_2", "WEAPON 2"],
 	["throw_c4", "C4 (TAP / HOLD)"], ["place_mine", "PLACE MINE"], ["borrowed_skill", "RELIC SKILL 1"], ["borrowed_skill_2", "RELIC SKILL 2"],
-	["flashlight", "FLASHLIGHT"], ["inspect_weapon", "INSPECT WEAPON"], ["ready_round", "READY NEXT ROUND"], ["map", "FULL MAP"], ["scoreboard", "SCOREBOARD (HOLD)"],
+	["flashlight", "FLASHLIGHT"], ["inspect_weapon", "INSPECT WEAPON"],
+	["lean_left", "LEAN LEFT"], ["lean_right", "LEAN RIGHT"], ["weapon_stance", "CANTED LASER STANCE"], ["ready_round", "READY NEXT ROUND"], ["map", "FULL MAP"], ["scoreboard", "SCOREBOARD (HOLD)"],
 ]
 var _default_events: Dictionary = {}
 
