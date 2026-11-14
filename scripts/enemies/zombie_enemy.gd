@@ -729,7 +729,10 @@ func _physics_process(delta: float) -> void:
 			_play_3d_roar("boss_roar", randf_range(0.88, 1.06))
 		else:
 			var dist_to_p := global_position.distance_to(target_player.global_position)
-			if dist_to_p <= 24.0 and GameState.request_zombie_vocal(1.05):
+			# With horror many of them are silent: lurkers never make a sound
+			if move_style == "lurker" or randf() < 0.4 * GameState.horror():
+				roar_timer = randf_range(3.0, 6.0)
+			elif dist_to_p <= 24.0 and GameState.request_zombie_vocal(1.05):
 				roar_timer = randf_range(4.8, 9.5)
 				var clips := ["zombie_roar_1", "zombie_roar_2", "zombie_groan"]
 				var chosen: String = "zombie_roar_2" if is_sprinter and randf() < 0.6 else clips[randi() % clips.size()]

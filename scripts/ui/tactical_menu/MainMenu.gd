@@ -32,6 +32,27 @@ const LABEL_X := 18.0
 const LABEL_X_HOVER := 32.0             # +14 px
 const BAR_W_HOVER := 6.0
 
+# --- Ops layout -------------------------------------------------------------
+# The right UI stack is anchored to the right edge so the open centre gap
+# grows with the viewport instead of the panels crawling over the hologram.
+const HUD_MARGIN := 48.0
+const STACK_GAP := 16.0
+const OPS_PANEL_W := 384.0
+const DOSSIER_W := 272.0
+const PAGE_TOP := 150.0
+const PAGE_BOTTOM := -124.0
+const NAV_WIDE_LEFT := 72.0
+const NAV_WIDE_W := 400.0
+const NAV_COMPACT_LEFT := 24.0
+const NAV_COMPACT_W := 268.0
+const NAV_BTN_H := 52.0
+const NAV_BTN_H_COMPACT := 46.0
+# Hologram framing: the command table top is 2.0 m across; fit it to the gap.
+const OPS_TABLE_W := 2.10
+const OPS_FOCUS_Y := 0.34
+const OPS_VIEW_DIR := Vector3(0.38, 0.46, 0.80)
+const OPS_PARALLAX := 0.32
+
 ## Scene to open when CAMPAIGN is pressed. Empty = only emit campaign_requested.
 @export_file("*.tscn") var campaign_scene_path: String = ""
 ## Quit the application on QUIT (otherwise only emit quit_requested).
@@ -48,6 +69,7 @@ const BAR_W_HOVER := 6.0
 @onready var _targets: Node3D = _world.get_node("CameraTargets")
 
 @onready var _hud: Control = $HUD_Overlay
+@onready var _nav_root: Control = $HUD_Overlay/NavRoot
 @onready var _nav_header: Label = $HUD_Overlay/NavRoot/Header
 @onready var _nav_title: Label = $HUD_Overlay/NavRoot/Title
 @onready var _nav_list: VBoxContainer = $HUD_Overlay/NavRoot/NavList
@@ -102,8 +124,20 @@ var _hover_tweens: Dictionary = {}
 var _leaving := false
 var _open_btn: Button
 var _pages: PanelContainer
+var _gunsmith: GunsmithController
+var _loadout: LoadoutMenu
+var briefing: Node # MapBriefingController
+var staging: Control # MatchStaging
 var _page_id: String = ""
+var _nav_compact := false
+var _nav_tween: Tween
+var _last_vp_size := Vector2.ZERO
 var _muted := true   # no hover sound for the initial auto-focus
+var router: Node            # MenuRouter.gd
+var lobby: Control          # MultiplayerLobby.gd
+var _root_hidden := false   # true while the router shows a screen above MAIN_MENU
+var _ops_gap_override := Rect2()
+var _gap_kind: String = ""
 
 # id, label, description, action
 const NAV_ITEMS: Array[Dictionary] = [
@@ -125,7 +159,6 @@ const NAV_ITEMS: Array[Dictionary] = [
 const NAV_STATES: Dictionary = {
 	"campaign": MenuState.HOME,
 	"operators": MenuState.OPERATORS,
-	"multiplayer": MenuState.MULTIPLAYER,
 	"loadouts": MenuState.LOADOUT,
 	"settings": MenuState.SETTINGS,
 }
@@ -148,6 +181,16 @@ const PAGE_STATES: Dictionary = {
 }
 
 const PagesScript := preload("res://scripts/ui/tactical_menu/tactical_pages.gd")
+const BriefingScript := preload("res://scripts/ui/tactical_menu/MapBriefingController.gd")
+const StagingScript := preload("res://scripts/ui/tactical_menu/MatchStaging.gd")
+## Screen 0 shows only the ARMORY rail, the rank badge and the workbench.
+const SHOW_STATE_PANEL := false
+const RouterScript := preload("res://scripts/ui/tactical_menu/MenuRouter.gd")
+const LobbyScene := preload("res://scenes/tactical_menu/MultiplayerLobby.tscn")
+# Custom-games lobby column widths (mirrors MultiplayerLobby.gd) for camera framing.
+const LOBBY_LEFT := 64.0 + 340.0
+const LOBBY_RIGHT := 64.0 + 410.0
+const LOBBY_CARD_H := 270.0 + 40.0
 
 const STATE_INFO: Dictionary = {
 	MenuState.HOME: ["SECTOR // ARMORY", "Bench online. Primary weapon staged for inspection."],
@@ -169,6 +212,11 @@ func _ready() -> void:
 	_setup_audio()
 	_build_open_button()
 	_build_pages()
+	_build_gunsmith()
+	_build_loadout_menu()
+	_build_briefing()
+	_build_lobby()
+	_state_panel.visible = false
 	_ticker_label.text = TICKER_TEXT + TICKER_TEXT
 	_ticker_half = _font_mono.get_string_size(TICKER_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, TAG_SIZE).x
 	_lat_bars.draw.connect(_draw_latency_bars)
@@ -178,8 +226,9 @@ func _ready() -> void:
 	_rank_label.text = "RANK // LVL %d" % GameState.career_level()
 	_buttons[0].grab_focus.call_deferred()
 	# Lobby / network flows return to the main menu scene: reopen the lobby.
-	if Net.is_online() or Net.status_text != "":
-		open_page.call_deferred("multiplayer", "pvp" if GameState.is_pvp() else "coop")
+	if GameState.return_to_mp_page or Net.is_online() or Net.status_text != "":
+		GameState.return_to_mp_page = false
+		_reopen_lobby.call_deferred()
 	_unmute.call_deferred()
 
 
@@ -194,22 +243,25 @@ func _unmute() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
-	_pedestal.rotate_y(PEDESTAL_SPEED * delta)
-	if _rifle:
+	var bench_free: bool = not _gunsmith.active and not _loadout.active
+	if bench_free:
+		_pedestal.rotate_y(PEDESTAL_SPEED * delta)
+	if _rifle and _rifle.visible:
 		_rifle.position.y = sin(_time * 0.9) * 0.012
-	if is_instance_valid(_operator_root):
+	if is_instance_valid(_operator_root) and _operator_root.visible:
 		var target_yaw: float = (PI + _operator_spin_yaw) if state == MenuState.OPERATORS else (PI + 0.36)
 		_operator_root.rotation.y = lerp_angle(_operator_root.rotation.y, target_yaw, minf(1.0, delta * 9.0))
-	if _operator_rig:
-		var look_local := Vector3(0.0, 1.58, -2.8) if state == MenuState.OPERATORS else Vector3(0.12 - _parallax.x * 0.45, 1.58 - _parallax.y * 0.16, -2.8)
-		_operator_rig.update(delta, "idle", 0.0, {"look_local": look_local})
-		SkinRigAdapterScript.pose_tactical_arms(_operator_rig.nodes, -0.05, false, false, _time, true)
-		if _operator_gun:
-			_operator_gun.visible = not (state == MenuState.OPERATORS and operator_zoom_mask)
-			_operator_gun.position.y = 1.15 + sin(_time * 1.3) * 0.008
-		if _operator_adapter:
-			_operator_adapter.call("sync_now")
-	_update_parallax(delta)
+		if _operator_rig:
+			var look_local := Vector3(0.0, 1.58, -2.8) if state == MenuState.OPERATORS else Vector3(0.12 - _parallax.x * 0.45, 1.58 - _parallax.y * 0.16, -2.8)
+			_operator_rig.update(delta, "idle", 0.0, {"look_local": look_local})
+			SkinRigAdapterScript.pose_tactical_arms(_operator_rig.nodes, -0.05, false, false, _time, true)
+			if _operator_gun:
+				_operator_gun.visible = not (state == MenuState.OPERATORS and operator_zoom_mask)
+				_operator_gun.position.y = 1.15 + sin(_time * 1.3) * 0.008
+			if _operator_adapter:
+				_operator_adapter.call("sync_now")
+	if bench_free:
+		_update_parallax(delta)
 	_update_telemetry(delta)
 	_ticker_label.position.x -= 58.0 * delta
 	if _ticker_label.position.x <= -_ticker_half:
@@ -217,16 +269,25 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _leaving or state != MenuState.OPERATORS:
+	if _leaving:
+		_operator_dragging = false
+		return
+	# Right-click goes back one screen (Escape is handled in _unhandled_input
+	# so text fields and sub-panels get first say).
+	if router != null and event is InputEventMouseButton and router.call("handle_back_input", event):
+		_operator_dragging = false
+		get_viewport().set_input_as_handled()
+		return
+	if state != MenuState.OPERATORS or _root_hidden:
 		_operator_dragging = false
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed and mb.position.x < size.x * 0.55 and _page_id == "operators":
-				var nav_root := _nav_list.get_parent() as Control
-				var on_nav: bool = is_instance_valid(nav_root) and nav_root.get_global_rect().has_point(mb.position)
-				_operator_dragging = not on_nav
+			if mb.pressed and _page_id == "operators":
+				var on_pages: bool = is_instance_valid(_pages) and _pages.visible and _pages.get_global_rect().has_point(mb.position)
+				var on_nav: bool = is_instance_valid(_nav_root) and _nav_root.visible and _nav_root.get_global_rect().has_point(mb.position)
+				_operator_dragging = not on_pages and not on_nav
 			elif not mb.pressed:
 				_operator_dragging = false
 	elif event is InputEventMouseMotion and _operator_dragging:
@@ -236,6 +297,10 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel") or _leaving:
+		return
+	if router and int(router.call("depth")) > 1:
+		router.call("back")
+		get_viewport().set_input_as_handled()
 		return
 	if _page_id != "":
 		close_page()
@@ -252,15 +317,17 @@ func set_state(new_state: MenuState, instant: bool = false) -> void:
 	if new_state != MenuState.OPERATORS:
 		operator_zoom_mask = false
 		_operator_dragging = false
-	var marker: Marker3D = _marker_for(new_state)
+	_update_operator_visibility()
+	var goal: Transform3D = _target_transform(new_state)
 	if _rig_tween and _rig_tween.is_valid():
 		_rig_tween.kill()
 	if instant:
-		_rig.global_transform = marker.global_transform
+		_rig.global_transform = goal
 	else:
 		_rig_tween = create_tween()
-		_rig_tween.tween_property(_rig, "global_transform", marker.global_transform, RIG_TWEEN_TIME) \
+		_rig_tween.tween_property(_rig, "global_transform", goal, RIG_TWEEN_TIME) \
 			.set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	_set_nav_compact(new_state == MenuState.MULTIPLAYER or new_state == MenuState.OPERATORS, instant)
 	var info: Array = STATE_INFO[new_state]
 	_state_title.text = str(info[0])
 	_state_body.text = str(info[1])
@@ -305,6 +372,122 @@ func reset_operator_view() -> void:
 	_operator_spin_yaw = -0.08
 
 
+func _update_operator_visibility() -> void:
+	var show_op: bool = (state == MenuState.HOME or state == MenuState.OPERATORS) and not _root_hidden
+	if is_instance_valid(_operator_root):
+		_operator_root.visible = show_op
+	for lgt in [_operator_light, _operator_fill_light, _operator_rim_light]:
+		if is_instance_valid(lgt):
+			lgt.visible = show_op
+
+
+func _target_transform(s: MenuState) -> Transform3D:
+	var fallback: Transform3D = _marker_for(s).global_transform
+	return _ops_framing(fallback) if s == MenuState.MULTIPLAYER else fallback
+
+
+## Frames the command table inside the open gap between the compact ARMORY
+## rail and the right UI stack, at whatever size the viewport actually is.
+## Solving it here (instead of hand-authoring a marker) keeps the hologram
+## clear of the panels on ultrawide and 4:3 displays alike.
+func _ops_framing(fallback: Transform3D) -> Transform3D:
+	var proj := _world.find_child("HoloProjector", true, false) as Node3D
+	var vp := get_viewport_rect().size
+	if proj == null or vp.x < 320.0 or vp.y < 240.0:
+		return fallback
+	var focus: Vector3 = proj.global_position + Vector3(0.0, OPS_FOCUS_Y, 0.0)
+	var gap_l := NAV_COMPACT_LEFT + NAV_COMPACT_W + 20.0
+	var gap_r := vp.x - (HUD_MARGIN + DOSSIER_W + STACK_GAP + OPS_PANEL_W) - 20.0
+	var cy := (PAGE_TOP + vp.y + PAGE_BOTTOM) * 0.5
+	var gap_h := 0.0
+	if _ops_gap_override.has_area():
+		gap_l = _ops_gap_override.position.x
+		gap_r = _ops_gap_override.end.x
+		cy = _ops_gap_override.get_center().y
+		gap_h = _ops_gap_override.size.y
+	var gap_w := maxf(220.0, gap_r - gap_l)
+	var cx := (gap_l + gap_r) * 0.5
+	var tan_v := tan(deg_to_rad(_camera.fov) * 0.5)
+	var tan_h := tan_v * (vp.x / vp.y)
+	var dist := OPS_TABLE_W / (2.0 * (gap_w / vp.x) * tan_h)
+	if gap_h > 0.0:
+		# The lobby gap is short (the showcase card sits under it): fit height too.
+		dist = maxf(dist, OPS_TABLE_W * 0.62 / (2.0 * (gap_h / vp.y) * tan_v))
+	dist = clampf(dist, 2.2, 9.0)
+	var xf := Transform3D(Basis.IDENTITY, focus + OPS_VIEW_DIR.normalized() * dist).looking_at(focus, Vector3.UP)
+	var ndc_x := (cx / vp.x) * 2.0 - 1.0
+	var ndc_y := 1.0 - (cy / vp.y) * 2.0
+	# Right-multiplying rotates about the camera's OWN axes, which is what the
+	# NDC offset solve assumes: ndc_x = tan(yaw)/tan_h, ndc_y = -tan(pitch)/tan_v.
+	xf.basis = xf.basis * Basis(Vector3.UP, atan(ndc_x * tan_h))
+	xf.basis = xf.basis * Basis(Vector3.RIGHT, -atan(ndc_y * tan_v))
+	return xf
+
+
+## Re-solve the ops framing when the window changes size mid-page.
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_RESIZED and what != NOTIFICATION_WM_SIZE_CHANGED:
+		return
+	var vp := get_viewport_rect().size
+	if vp == _last_vp_size:
+		return
+	_last_vp_size = vp
+	if state == MenuState.MULTIPLAYER and not _leaving:
+		if _ops_gap_override.has_area():
+			_set_gap(_gap_kind)
+		_reframe_ops.call_deferred()
+
+
+func _reframe_ops() -> void:
+	if state != MenuState.MULTIPLAYER or _leaving:
+		return
+	if _rig_tween and _rig_tween.is_valid():
+		_rig_tween.kill()
+	_rig_tween = create_tween()
+	_rig_tween.tween_property(_rig, "global_transform", _ops_framing(_marker_for(state).global_transform), 0.25) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+## The ARMORY rail contracts while the ops table is up, widening the gap the
+## hologram lives in. Everything the rail holds stays reachable.
+func _set_nav_compact(on: bool, instant: bool = false) -> void:
+	if on == _nav_compact and not instant:
+		return
+	_nav_compact = on
+	if _nav_tween and _nav_tween.is_valid():
+		_nav_tween.kill()
+	var left := NAV_COMPACT_LEFT if on else NAV_WIDE_LEFT
+	var width := NAV_COMPACT_W if on else NAV_WIDE_W
+	var btn_h := NAV_BTN_H_COMPACT if on else NAV_BTN_H
+	var btn_w := width - 24.0
+	var font := 19 if on else BUTTON_SIZE
+	var title_font := 30 if on else 40
+	var header := "// TACTICAL OPS NODE 07" if on else "// DEAD PROTOCOL  ::  TACTICAL OPS NODE 07"
+	_nav_header.text = header
+	_nav_header.add_theme_font_size_override("font_size", 11 if on else TAG_SIZE)
+	_nav_list.offset_top = 84.0 if on else 96.0
+	_nav_list.offset_right = width - 20.0
+	for b in _buttons:
+		b.custom_minimum_size = Vector2(btn_w, btn_h)
+		var lbl: Label = b.get_node("Text")
+		lbl.size = Vector2(btn_w - LABEL_X - 52.0, btn_h)
+		lbl.add_theme_font_size_override("font_size", font)
+		var mark: ColorRect = b.get_node("ActiveMark")
+		mark.position.y = btn_h * 0.5 - 3.0
+	if instant:
+		_nav_root.offset_left = left
+		_nav_root.offset_right = left + width
+		_nav_title.add_theme_font_size_override("font_size", title_font)
+		return
+	_nav_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_nav_tween.tween_property(_nav_root, "offset_left", left, 0.4)
+	_nav_tween.tween_property(_nav_root, "offset_right", left + width, 0.4)
+	_nav_tween.tween_property(_nav_title, "theme_override_font_sizes/font_size", title_font, 0.4)
+	for b in _buttons:
+		var lbl: Label = b.get_node("Text")
+		_nav_tween.tween_property(lbl, "theme_override_font_sizes/font_size", font, 0.4)
+
+
 ## The rig owns the tweened world transform; parallax only touches the
 ## camera's LOCAL transform under it, so the two never fight.
 func _update_parallax(delta: float) -> void:
@@ -315,8 +498,11 @@ func _update_parallax(delta: float) -> void:
 		target = (m / vp_size) * 2.0 - Vector2.ONE
 		target = target.clamp(Vector2(-1, -1), Vector2(1, 1))
 	_parallax = _parallax.lerp(target, clampf(PARALLAX_SPEED * delta, 0.0, 1.0))
-	var rot := deg_to_rad(PARALLAX_ROT_DEG)
-	_camera.position = Vector3(_parallax.x * PARALLAX_MOVE, -_parallax.y * PARALLAX_MOVE, 0.0)
+	# The ops framing is solved against the panel edges, so the pointer drift
+	# has to stay small there or the hologram wanders under the dossier.
+	var amount := OPS_PARALLAX if state == MenuState.MULTIPLAYER else 1.0
+	var rot := deg_to_rad(PARALLAX_ROT_DEG) * amount
+	_camera.position = Vector3(_parallax.x * PARALLAX_MOVE * amount, -_parallax.y * PARALLAX_MOVE * amount, 0.0)
 	_camera.rotation = Vector3(-_parallax.y * rot, -_parallax.x * rot, 0.0)
 
 
@@ -464,22 +650,36 @@ func _on_nav_pressed(id: String) -> void:
 		if campaign_scene_path != "":
 			fade_to(campaign_scene_path, "")
 			return
+	if id == "multiplayer":
+		router.call("push", RouterScript.Screen.LOBBY)
+		return
 	if NAV_PAGES.has(id):
 		open_page(str(NAV_PAGES[id]))
 
 
 ## Opens a content page on the glass panel and flies the camera to its marker.
+## LOADOUTS opens the interactive 3D gunsmith instead of the glass page; the
+## classic kit page stays reachable through the gunsmith's KIT SETUP button.
 func open_page(page_id: String, mp_tab: String = "") -> void:
 	_page_id = page_id
+	exit_staging()
 	var target: MenuState = PAGE_STATES.get(page_id, MenuState.HOME) as MenuState
 	if target != state:
 		set_state(target)
 	else:
 		_refresh_active_marks()
 	_state_panel.visible = false
+	if page_id == "loadout":
+		_pages.visible = false
+		_gunsmith.exit()
+		_loadout.enter()
+		return
+	_gunsmith.exit()
+	_loadout.exit()
+	_apply_page_layout()
 	_pages.visible = true
 	_pages.call("show_page", page_id, mp_tab)
-	var target_left: float = 64.0 if page_id == "operators" else 10.0
+	var target_left: float = _pages.offset_left
 	if _page_tween and _page_tween.is_valid():
 		_page_tween.kill()
 	_pages.modulate.a = 0.0
@@ -490,10 +690,40 @@ func open_page(page_id: String, mp_tab: String = "") -> void:
 	_link_focus.call_deferred()
 
 
-func close_page() -> void:
-	_page_id = ""
+## Loadout overview (State A), from the gunsmith's KIT SETUP button.
+func show_loadout_overview() -> void:
+	_page_id = "loadout"
+	_gunsmith.exit()
+	set_state(MenuState.LOADOUT)
+	_state_panel.visible = false
 	_pages.visible = false
-	_state_panel.visible = true
+	_loadout.enter()
+	_refresh_active_marks()
+
+
+## Back to the bench gunsmith from the loadout overview.
+func open_gunsmith(slot: String = "primary", w_id: String = "") -> void:
+	_page_id = "loadout"
+	if state != MenuState.LOADOUT:
+		set_state(MenuState.LOADOUT)
+	_state_panel.visible = false
+	_pages.visible = false
+	_loadout.exit()
+	_rifle.visible = false
+	var wid := w_id if w_id != "" else String(GameState.get_active_loadout().get(slot, "rifle" if slot == "primary" else "pistol"))
+	_gunsmith.enter_for(wid, slot)
+	_refresh_active_marks()
+
+
+func close_page() -> void:
+	if staging and staging.visible:
+		exit_staging()
+		return
+	_page_id = ""
+	_gunsmith.exit()
+	_loadout.exit()
+	_pages.visible = false
+	_state_panel.visible = SHOW_STATE_PANEL and (true)
 	set_state(MenuState.HOME)
 	_buttons[0].grab_focus()
 
@@ -513,16 +743,325 @@ func _build_pages() -> void:
 	_pages.name = "ContentPanel"
 	_hud.add_child(_pages)
 	_hud.move_child(_pages, _hud.get_node("HUD_PostFX").get_index())
-	_pages.anchor_left = 0.5
+	_pages.anchor_left = 1.0
 	_pages.anchor_right = 1.0
 	_pages.anchor_top = 0.0
 	_pages.anchor_bottom = 1.0
-	_pages.offset_left = 10.0
-	_pages.offset_right = -48.0
-	_pages.offset_top = 150.0
-	_pages.offset_bottom = -124.0
+	_pages.offset_left = -790.0
+	_pages.offset_right = -HUD_MARGIN
+	_pages.offset_top = PAGE_TOP
+	_pages.offset_bottom = PAGE_BOTTOM
+	_pages.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_pages.call("setup", self, _font_ui, _font_mono)
 	_pages.visible = false
+
+
+## Ops keeps a narrow column so the hologram owns the centre; every other
+## page gets the full right half. Applied while the panel is hidden or fading
+## in, so it never fights the entrance slide.
+func _apply_page_layout() -> void:
+	if _page_id == "operators":
+		_pages.offset_right = -HUD_MARGIN
+		_pages.offset_left = -720.0
+		return
+	var ops := _page_id == "multiplayer"
+	var right := -(HUD_MARGIN + DOSSIER_W + STACK_GAP) if ops else -HUD_MARGIN
+	_pages.offset_right = right
+	_pages.offset_left = right - OPS_PANEL_W if ops else -790.0
+
+
+# ---------------------------------------------------------------- gunsmith
+
+func _build_gunsmith() -> void:
+	_gunsmith = GunsmithController.new()
+	_gunsmith.name = "Gunsmith"
+	add_child(_gunsmith)
+	_gunsmith.setup(self, _pedestal, _rig, _camera, _hud,
+		$SubViewportContainer, $SubViewportContainer/SubViewport, _font_ui, _font_mono)
+
+
+# ---------------------------------------------------------------- loadout
+
+func _build_loadout_menu() -> void:
+	_loadout = LoadoutMenu.new()
+	_loadout.name = "LoadoutMenu"
+	_hud.add_child(_loadout)
+	_hud.move_child(_loadout, _hud.get_node("HUD_PostFX").get_index())
+	_loadout.setup(self, _pedestal, _rig, _camera, _hud,
+		$SubViewportContainer, $SubViewportContainer/SubViewport, _font_ui, _font_mono)
+
+
+## Hide the menu chrome that would overlap the loadout overview / drawer.
+func set_loadout_chrome(on: bool) -> void:
+	_state_panel.visible = SHOW_STATE_PANEL and (on and not _root_hidden)
+	_badge.visible = on and not _root_hidden
+	_hud.get_node("BottomBar").visible = on and not _root_hidden
+	if on:
+		_pages.visible = false
+
+
+## Fade the left command-table hologram cone so it never crosses the weapon.
+func set_command_table_visible(on: bool) -> void:
+	var table := _world.get_node_or_null("ArmorySet/CommandTable") as Node3D
+	if table:
+		table.visible = on
+
+
+## The gunsmith flies the rig itself while inspecting a rail; stop the menu's
+## state tween first so the two never fight over the same transform.
+func cancel_camera_tween() -> void:
+	if _rig_tween and _rig_tween.is_valid():
+		_rig_tween.kill()
+
+
+func set_nav_visible(on: bool) -> void:
+	_nav_root.visible = on and not _root_hidden
+
+
+# ---------------------------------------------------------------- briefing
+
+func _build_briefing() -> void:
+	briefing = BriefingScript.new()
+	briefing.name = "MapBriefing"
+	add_child(briefing)
+	briefing.setup(self, _world, _hud, _font_ui, _font_mono)
+	briefing.active_changed.connect(_on_briefing_active)
+	staging = StagingScript.new()
+	staging.name = "MatchStaging"
+	_hud.add_child(staging)
+	_hud.move_child(staging, _hud.get_node("HUD_PostFX").get_index())
+	staging.setup(self, briefing, _font_ui, _font_mono)
+	staging.cancelled.connect(exit_staging)
+
+
+# ---------------------------------------------------------------- router / lobby
+
+func _build_lobby() -> void:
+	lobby = LobbyScene.instantiate() as Control
+	_hud.add_child(lobby)
+	_hud.move_child(lobby, _hud.get_node("HUD_PostFX").get_index())
+	lobby.call("setup", self, _font_ui, _font_mono)
+	router = RouterScript.new()
+	router.name = "MenuRouter"
+	add_child(router)
+	router.call("setup", self, lobby)
+
+
+## Coming back from a PvP match / lobby flow: reopen the lobby directly.
+func _reopen_lobby() -> void:
+	router.call("push", RouterScript.Screen.LOBBY, true)
+	if Net.is_online() and not GameState.is_pvp():
+		router.call("push", RouterScript.Screen.NETWORK)
+
+
+func router_push(kind: String) -> void:
+	var screens := {"map": RouterScript.Screen.MAP_SELECT, "mode": RouterScript.Screen.MODE_SELECT,
+		"loadout": RouterScript.Screen.LOADOUT, "network": RouterScript.Screen.NETWORK}
+	if screens.has(kind):
+		router.call("push", int(screens[kind]))
+
+
+func router_back() -> void:
+	router.call("back")
+
+
+## Slide/fade the root ARMORY menu out (or back in). Never visible beside the lobby.
+func set_root_menu_visible(on: bool, instant: bool = false) -> void:
+	_root_hidden = not on
+	_update_operator_visibility()
+	var chrome: Array[Control] = [_nav_root, _state_panel, _badge, _hud.get_node("BottomBar") as Control]
+	if not on:
+		_pages.visible = false
+		_page_id = ""
+		_refresh_active_marks()
+	for c in chrome:
+		if instant:
+			c.visible = on
+			c.modulate.a = 1.0
+			continue
+		var t := create_tween().set_parallel(true).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		if on:
+			c.visible = true
+			c.modulate.a = 0.0
+			t.tween_property(c, "modulate:a", 1.0, 0.22)
+		else:
+			t.tween_property(c, "modulate:a", 0.0, 0.22)
+			t.chain().tween_callback(_finish_hide.bind(c))
+	if not instant:
+		var goal_x: float = _nav_root.position.x
+		var nt := create_tween().set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		if on:
+			_nav_root.position.x = goal_x - 40.0
+			nt.tween_property(_nav_root, "position:x", goal_x, 0.22)
+		else:
+			nt.tween_property(_nav_root, "position:x", goal_x - 40.0, 0.22)
+			nt.tween_callback(func() -> void: _nav_root.position.x = goal_x)
+	if on:
+		_state_panel.visible = SHOW_STATE_PANEL and (_page_id == "")
+		_buttons[mini(2, _buttons.size() - 1)].grab_focus.call_deferred()
+
+
+func _finish_hide(c: Control) -> void:
+	if _root_hidden:
+		c.visible = false
+	c.modulate.a = 1.0
+
+
+func enter_lobby_view(instant: bool = false) -> void:
+	exit_staging()
+	_pages.visible = false
+	_page_id = ""
+	if briefing:
+		briefing.set_dossier_suppressed(true)
+	_set_gap("lobby")
+	if state != MenuState.MULTIPLAYER:
+		set_state(MenuState.MULTIPLAYER, instant)
+	else:
+		_reframe_ops()
+	if lobby:
+		briefing_select(String(lobby.call("resolved_preview_map")))
+
+
+func exit_lobby_view() -> void:
+	_set_gap("")
+	set_state(MenuState.HOME)
+	if briefing:
+		briefing.set_dossier_suppressed(false)
+
+
+func set_ops_gap_screen(kind: String) -> void:
+	_set_gap(kind)
+	if state == MenuState.MULTIPLAYER:
+		_reframe_ops()
+
+
+func _set_gap(kind: String) -> void:
+	_gap_kind = kind
+	var vp := get_viewport_rect().size
+	match kind:
+		"lobby":
+			_ops_gap_override = Rect2(LOBBY_LEFT + 16.0, 96.0, vp.x - LOBBY_RIGHT - LOBBY_LEFT - 32.0, vp.y - LOBBY_CARD_H - 96.0 - 16.0)
+		"map":
+			_ops_gap_override = Rect2(64.0 + 680.0 + 16.0, 96.0, vp.x - 64.0 - 410.0 - 760.0 - 32.0, vp.y - 136.0)
+		"mode":
+			_ops_gap_override = Rect2(64.0 + 470.0 + 16.0, 96.0, vp.x - 64.0 - 430.0 - 550.0 - 32.0, vp.y - 136.0)
+		_:
+			_ops_gap_override = Rect2()
+
+
+func lobby_open_loadout() -> void:
+	_set_gap("")
+	open_page("loadout")
+
+
+func lobby_open_network() -> void:
+	_set_gap("")
+	if briefing:
+		briefing.set_dossier_suppressed(false)
+	open_page("multiplayer", "pvp" if GameState.is_pvp() else "coop")
+
+
+## Leave a lobby sub-screen (loadout bench / network page) without showing
+## the root menu again.
+func lobby_close_subscreen() -> void:
+	exit_staging()
+	_gunsmith.exit()
+	_loadout.exit()
+	_pages.visible = false
+	_page_id = ""
+	_nav_root.visible = false
+	_state_panel.visible = false
+	_badge.visible = false
+	_hud.get_node("BottomBar").visible = false
+	if lobby:
+		lobby.call("refresh_all")
+
+
+func map_data_for(id: String) -> MapData:
+	return briefing.map_for(id) if briefing else null
+
+
+func lobby_launch(map_id: String) -> void:
+	briefing_launch(map_id)
+
+
+# ---------------------------------------------------------------- staging
+
+## DEPLOY swaps the ops column for the wide pre-match staging lobby. The
+## hologram keeps turning behind it while the map streams in off-thread.
+func enter_staging(map_id: String) -> void:
+	if _leaving or staging == null:
+		return
+	var md = briefing.map_for(map_id)
+	if md == null:
+		return
+	_pages.visible = false
+	staging.open(md)
+	_refresh_active_marks()
+
+
+func exit_staging() -> void:
+	if staging == null or not staging.visible:
+		return
+	staging.close()
+	if _page_id == "multiplayer":
+		_apply_page_layout()
+		_pages.visible = true
+		_pages.call("refresh")
+		_link_focus.call_deferred()
+
+
+func staging_active() -> bool:
+	return staging != null and staging.visible
+
+
+## The dossier docks right of the ops panel; the state panel yields to it.
+func _on_briefing_active(on: bool) -> void:
+	_state_panel.visible = SHOW_STATE_PANEL and (not on and _page_id == "" and not _root_hidden)
+	_apply_page_layout()
+
+
+func briefing_preview(map_id: String) -> void:
+	if briefing:
+		briefing.preview_map(map_id)
+
+
+func briefing_clear_preview() -> void:
+	if briefing:
+		briefing.clear_preview()
+
+
+## World-space camera the hologram lives in, for screen-space pin occlusion.
+func ops_camera() -> Camera3D:
+	return _camera
+
+
+## Every glass rectangle a holographic pin must not draw itself over.
+func ui_occluder_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	var nodes: Array = [
+		_nav_root, _pages, staging, _badge, _state_panel,
+		_hud.get_node_or_null("MapDossier"), _hud.get_node_or_null("BottomBar"),
+	]
+	for n in nodes:
+		var c := n as Control
+		if c and c.visible and c.modulate.a > 0.05:
+			out.append(c.get_global_rect())
+	return out
+
+
+func briefing_select(map_id: String) -> void:
+	if briefing:
+		briefing.select_map(map_id)
+
+
+func briefing_launch(map_id: String) -> void:
+	if briefing:
+		var md = briefing.map_for(map_id)
+		if md:
+			briefing.launch_match(md)
+			return
+	fade_to("res://scenes/game.tscn", "DEPLOYING")
 
 
 ## Quick deploy from the home panel with the current campaign setup.
@@ -872,9 +1411,9 @@ func _build_armory_set() -> void:
 	_box(bench, Vector3(0.42, 0.1, 0.28), Vector3(-0.8, 0.96, -0.2), steel, Vector3(0, -0.2, 0))
 	_box(bench, Vector3(0.1, 0.006, 0.01), Vector3(-0.8, 1.012, -0.2), amber_strip, Vector3(0, -0.2, 0))
 
-	# Map table (multiplayer).
+	# Command table (multiplayer ops + holographic map briefing).
 	var map_table := Node3D.new()
-	map_table.name = "MapTable"
+	map_table.name = "CommandTable"
 	map_table.position = Vector3(-2.95, 0, -1.6)
 	map_table.rotation.y = 0.15
 	set_root.add_child(map_table)
@@ -888,6 +1427,41 @@ func _build_armory_set() -> void:
 	table_glow.omni_range = 2.2
 	table_glow.position = Vector3(0, 1.25, 0)
 	map_table.add_child(table_glow)
+
+	# Hologram projector: MapBriefingController spins HoloContent above this.
+	var projector := Node3D.new()
+	projector.name = "HoloProjector"
+	projector.position = Vector3(0, 0.93, 0)
+	map_table.add_child(projector)
+	_cyl(projector, 0.09, 0.03, Vector3(0, 0.015, 0), dark_steel, false, 24)
+	var proj_ring := MeshInstance3D.new()
+	var proj_tor := TorusMesh.new()
+	proj_tor.inner_radius = 0.10
+	proj_tor.outer_radius = 0.13
+	proj_tor.rings = 40
+	proj_tor.ring_segments = 8
+	proj_ring.mesh = proj_tor
+	proj_ring.material_override = _emissive(CYAN, 2.0)
+	proj_ring.position.y = 0.035
+	projector.add_child(proj_ring)
+	var proj_beam := MeshInstance3D.new()
+	var proj_cone := CylinderMesh.new()
+	proj_cone.top_radius = 0.5
+	proj_cone.bottom_radius = 0.07
+	proj_cone.height = 0.5
+	proj_cone.cap_top = false
+	proj_cone.cap_bottom = false
+	proj_beam.mesh = proj_cone
+	proj_beam.material_override = _emissive(CYAN, 0.5, 0.04)
+	proj_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	proj_beam.position.y = 0.28
+	projector.add_child(proj_beam)
+	var proj_light := OmniLight3D.new()
+	proj_light.light_color = CYAN
+	proj_light.light_energy = 0.5
+	proj_light.omni_range = 1.8
+	proj_light.position.y = 0.5
+	projector.add_child(proj_light)
 
 	# Server rack (settings).
 	var rack := Node3D.new()
@@ -914,7 +1488,7 @@ func _build_armory_set() -> void:
 	_place_prop(set_root, "res://assets/models/prop_crate.glb", Vector3(1.4, 0, -2.9), 0.4)
 	_place_prop(set_root, "res://assets/models/prop_crate.glb", Vector3(-4.6, 0, -0.4), -0.7)
 
-	_rifle = _build_rifle()
+	_rifle = (GunsmithCatalog.rifle_preset().base_scene.instantiate()) as Node3D
 	_pedestal.add_child(_rifle)
 	_build_operator_showcase(set_root)
 
@@ -1012,6 +1586,7 @@ func _build_operator_showcase(set_root: Node3D) -> void:
 	set_root.add_child(_operator_rim_light)
 
 	refresh_operator_showcase()
+	_update_operator_visibility()
 
 
 func refresh_operator_showcase() -> void:
@@ -1053,82 +1628,3 @@ func _place_prop(parent: Node3D, path: String, pos: Vector3, yaw: float) -> void
 	inst.position = pos
 	inst.rotation.y = yaw
 	parent.add_child(inst)
-
-
-## Near-future 5.56 carbine built from primitives, barrel along +X,
-## receiver centred on the pedestal axis.
-func _build_rifle() -> Node3D:
-	var rifle := Node3D.new()
-	rifle.name = "Rifle"
-	if ResourceLoader.exists("res://godot_characters/wpn_m4_rifle.glb"):
-		var ps: PackedScene = load("res://godot_characters/wpn_m4_rifle.glb") as PackedScene
-		if ps:
-			var inst := ps.instantiate() as Node3D
-			if inst:
-				inst.rotation.y = -PI * 0.5
-				inst.position = Vector3(-0.05, 0.02, 0.0)
-				rifle.add_child(inst)
-				rifle.rotation = Vector3(0.0, 0.0, 0.04)
-				return rifle
-	var gun := _mat(Color(0.06, 0.065, 0.07), 0.9, 0.3)
-	var gun_dark := _mat(Color(0.025, 0.027, 0.03), 0.75, 0.42)
-	var poly := _mat(Color(0.12, 0.105, 0.085), 0.05, 0.68)     # tan polymer furniture
-	var poly_dark := _mat(Color(0.035, 0.035, 0.04), 0.1, 0.62)
-	var lens := _emissive(CYAN, 1.2, 0.28)
-	var reticle := _emissive(AMBER, 6.0)
-
-	# Receivers.
-	_box(rifle, Vector3(0.32, 0.07, 0.055), Vector3(0, 0.02, 0), gun)
-	_box(rifle, Vector3(0.21, 0.05, 0.05), Vector3(-0.02, -0.035, 0), gun_dark)
-	_box(rifle, Vector3(0.07, 0.025, 0.003), Vector3(0.0, 0.025, 0.029), gun_dark)       # ejection port
-	_box(rifle, Vector3(0.03, 0.012, 0.04), Vector3(-0.15, 0.05, 0.0), gun_dark)         # charging handle
-	_box(rifle, Vector3(0.05, 0.004, 0.002), Vector3(-0.06, 0.0, 0.0285), _emissive(CYAN, 2.0))
-	# Top rail with teeth.
-	_box(rifle, Vector3(0.6, 0.012, 0.03), Vector3(0.13, 0.061, 0), gun_dark)
-	for i in 22:
-		_box(rifle, Vector3(0.012, 0.008, 0.032), Vector3(-0.15 + i * 0.026, 0.071, 0), gun_dark)
-	# Handguard with vents.
-	_box(rifle, Vector3(0.32, 0.068, 0.062), Vector3(0.32, 0.018, 0), poly)
-	for v in 5:
-		_box(rifle, Vector3(0.035, 0.018, 0.064), Vector3(0.21 + v * 0.055, 0.02, 0), poly_dark)
-	_box(rifle, Vector3(0.13, 0.004, 0.002), Vector3(0.36, -0.008, 0.0315), _emissive(CYAN, 2.4))
-	# Barrel + muzzle brake.
-	_cyl(rifle, 0.011, 0.2, Vector3(0.57, 0.02, 0), gun)
-	_cyl(rifle, 0.019, 0.07, Vector3(0.7, 0.02, 0), gun_dark, true, 8)
-	_box(rifle, Vector3(0.012, 0.01, 0.042), Vector3(0.69, 0.02, 0), poly_dark)
-	_box(rifle, Vector3(0.012, 0.01, 0.042), Vector3(0.71, 0.02, 0), poly_dark)
-	# Foregrip.
-	_cyl(rifle, 0.016, 0.085, Vector3(0.35, -0.055, 0), poly_dark, false, 10)
-	# Magazine (slight forward curve) + mag well.
-	_box(rifle, Vector3(0.07, 0.04, 0.054), Vector3(0.07, -0.07, 0), gun_dark)
-	_box(rifle, Vector3(0.06, 0.12, 0.034), Vector3(0.075, -0.145, 0), poly, Vector3(0, 0, 0.1))
-	_box(rifle, Vector3(0.06, 0.09, 0.034), Vector3(0.095, -0.245, 0), poly, Vector3(0, 0, 0.24))
-	# Pistol grip + trigger guard + trigger.
-	_box(rifle, Vector3(0.045, 0.13, 0.04), Vector3(-0.1, -0.1, 0), poly_dark, Vector3(0, 0, -0.32))
-	_box(rifle, Vector3(0.075, 0.006, 0.016), Vector3(-0.045, -0.085, 0), gun_dark)
-	_box(rifle, Vector3(0.006, 0.026, 0.006), Vector3(-0.04, -0.07, 0), gun, Vector3(0, 0, -0.2))
-	# Buffer tube + stock + butt pad.
-	_cyl(rifle, 0.016, 0.2, Vector3(-0.25, 0.015, 0), gun_dark)
-	_box(rifle, Vector3(0.17, 0.085, 0.046), Vector3(-0.37, -0.005, 0), poly)
-	_box(rifle, Vector3(0.12, 0.03, 0.048), Vector3(-0.36, -0.06, 0), poly, Vector3(0, 0, 0.12))
-	_box(rifle, Vector3(0.022, 0.125, 0.052), Vector3(-0.462, -0.015, 0), poly_dark)
-	_box(rifle, Vector3(0.03, 0.01, 0.001), Vector3(-0.36, 0.01, 0.0235), _emissive(AMBER, 3.0))  # ammo counter
-	# Holographic optic: mount, open frame, tinted window, reticle.
-	_box(rifle, Vector3(0.09, 0.02, 0.036), Vector3(0.03, 0.08, 0), gun_dark)
-	_box(rifle, Vector3(0.1, 0.01, 0.05), Vector3(0.03, 0.143, 0), gun)
-	_box(rifle, Vector3(0.1, 0.055, 0.008), Vector3(0.03, 0.115, 0.021), gun)
-	_box(rifle, Vector3(0.1, 0.055, 0.008), Vector3(0.03, 0.115, -0.021), gun)
-	_box(rifle, Vector3(0.004, 0.045, 0.034), Vector3(0.07, 0.115, 0), lens)
-	var dot := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = 0.0025
-	sph.height = 0.005
-	dot.mesh = sph
-	dot.material_override = reticle
-	dot.position = Vector3(0.067, 0.115, 0)
-	rifle.add_child(dot)
-	# Rear flip-up sight.
-	_box(rifle, Vector3(0.015, 0.025, 0.02), Vector3(-0.13, 0.083, 0), gun_dark)
-
-	rifle.rotation = Vector3(0.0, 0.0, 0.04)
-	return rifle
