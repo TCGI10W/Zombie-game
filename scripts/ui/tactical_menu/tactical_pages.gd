@@ -24,9 +24,10 @@ const PLAYER_CAPS := [[32, "32P FULL"], [24, "24P"], [16, "16P"], [0, "HUMANS ON
 
 const PAGE_TITLES := {
 	"deploy": ["TACTICAL DEPLOYMENT", "01"],
-	"multiplayer": ["MULTIPLAYER OPS", "02"],
-	"loadout": ["ARMORY // LOADOUTS", "03"],
-	"settings": ["SYSTEM OPTIONS", "04"],
+	"operators": ["OPERATOR CUSTOMIZATION", "02"],
+	"multiplayer": ["MULTIPLAYER OPS", "03"],
+	"loadout": ["ARMORY // LOADOUTS", "04"],
+	"settings": ["SYSTEM OPTIONS", "05"],
 }
 
 var menu: Control
@@ -136,10 +137,12 @@ func refresh() -> void:
 		c.queue_free()
 	var t: Array = PAGE_TITLES.get(page, ["", ""])
 	_title.text = str(t[0])
-	_index.text = "%s / 04" % str(t[1])
+	_index.text = "%s / 05" % str(t[1])
 	match page:
 		"deploy":
 			_build_deploy()
+		"operators":
+			_build_operators()
 		"multiplayer":
 			_build_multiplayer()
 		"loadout":
@@ -150,6 +153,8 @@ func refresh() -> void:
 		var n: Node = _find_named(self, focus_name)
 		if n is Control and (n as Control).focus_mode != Control.FOCUS_NONE:
 			(n as Control).grab_focus.call_deferred()
+	if menu and menu.has_method("refresh_operator_showcase"):
+		menu.call("refresh_operator_showcase")
 
 
 func first_focus() -> Control:
@@ -331,6 +336,9 @@ func _build_deploy() -> void:
 	nh.add_child(_label(String(cur["codename"]), 13, Color(cur["accent"])))
 	dv.add_child(_label(String(cur["summary"]), 14, DIM, true, true))
 	dv.add_child(_label("HEALTH %d HP   //   SPEED %.1f M/S" % [int(cur["max_hp"]), float(cur["move_speed"])], 14, CYAN))
+	var op_cust := _chip("OpenOperators", "CUSTOMIZE APPEARANCE & MASK  >", false, func() -> void: menu.call("open_page", "operators"), CYAN, 13)
+	op_cust.custom_minimum_size = Vector2(0, 32)
+	_row().add_child(op_cust)
 
 	# 02 mode
 	var mode: String = GameState.game_mode if PVE_MODES.has(GameState.game_mode) else "casual"
@@ -733,6 +741,9 @@ func _build_loadout() -> void:
 	var perk_info: Dictionary = GameState.FIELD_PERKS.get(String(lo.get("perk", "")), {})
 	if perk_info.has("desc"):
 		_body.add_child(_label(String(perk_info["desc"]), 13, DIM, true, true))
+	_section("OPERATOR APPEARANCE", String(GameState.OPERATOR_SKINS.get(GameState.selected_skin, {}).get("name", "")))
+	var app_btn := _chip("LoadoutOperators", "CUSTOMIZE OPERATOR & MASK  >", false, func() -> void: menu.call("open_page", "operators"), CYAN, 14)
+	_row().add_child(app_btn)
 
 
 func _cycler(key: String, options: Array[String], current: String, catalog: Dictionary, caption: String = "") -> void:
@@ -786,6 +797,142 @@ func _weapon_stats(w: String, mods: Array) -> void:
 
 func _pick_set(i: int) -> void:
 	GameState.set_active_loadout(i)
+	refresh()
+
+
+# ------------------------------------------------------------------ OPERATORS
+
+func _build_operators() -> void:
+	var zoomed: bool = bool(menu.get("operator_zoom_mask")) if menu else false
+	var cam_row := _row(5)
+	cam_row.add_child(_chip("ViewFull", "FULL RIG", not zoomed, func() -> void:
+		if menu and menu.has_method("set_operator_zoom"):
+			menu.call("set_operator_zoom", false)
+		refresh()
+	, CYAN, 13))
+	cam_row.add_child(_chip("ViewMask", "MASK ZOOM", zoomed, func() -> void:
+		if menu and menu.has_method("set_operator_zoom"):
+			menu.call("set_operator_zoom", true)
+		refresh()
+	, AMBER, 13))
+	cam_row.add_child(_chip("SpinLeft", "< SPIN", false, func() -> void:
+		if menu and menu.has_method("spin_operator"):
+			menu.call("spin_operator", -0.55)
+	, DIM, 13))
+	cam_row.add_child(_chip("SpinFront", "FRONT", false, func() -> void:
+		if menu and menu.has_method("reset_operator_view"):
+			menu.call("reset_operator_view")
+	, CYAN, 13))
+	cam_row.add_child(_chip("SpinRight", "SPIN >", false, func() -> void:
+		if menu and menu.has_method("spin_operator"):
+			menu.call("spin_operator", 0.55)
+	, DIM, 13))
+
+	# 01 Combat Class
+	_section("01 // COMBAT CLASS")
+	var ops := _row(3)
+	for cid in OPERATOR_ORDER:
+		if not GameState.CHARACTERS.has(cid):
+			continue
+		var cd: Dictionary = GameState.CHARACTERS[cid]
+		var full: String = String(cd["name"])
+		var short: String = full.get_slice("'", 1) if full.contains("'") else full
+		ops.add_child(_chip("Class_" + cid, short, GameState.selected_character == cid, _pick_op_class.bind(cid), Color(cd["accent"]), 14))
+	var cur_cd: Dictionary = GameState.CHARACTERS.get(GameState.selected_character, GameState.CHARACTERS["ravager"])
+	_body.add_child(_label("%s  —  %s" % [String(cur_cd["name"]), String(cur_cd["codename"])], 13, Color(cur_cd["accent"]), true, true))
+
+	# 02 Tactical Outfit Rig
+	var cur_skin: Dictionary = GameState.OPERATOR_SKINS.get(GameState.selected_skin, {})
+	_section("02 // TACTICAL OUTFIT RIG", String(cur_skin.get("name", "")))
+	var sg := _row(2)
+	for sid in GameState.OPERATOR_SKIN_ORDER:
+		var sd: Dictionary = GameState.OPERATOR_SKINS[sid]
+		sg.add_child(_chip("Skin_" + sid, String(sd["name"]), GameState.selected_skin == sid, _pick_skin.bind(sid), CYAN, 14))
+	if cur_skin.has("desc"):
+		_body.add_child(_label(String(cur_skin["desc"]), 13, DIM, true, true))
+
+	# 03 Ballistic Mask & LED Emoji Visor
+	var cur_mask: Dictionary = GameState.OPERATOR_MASKS.get(GameState.selected_mask, {})
+	_section("03 // BALLISTIC MASK & LED VISOR", String(cur_mask.get("name", "")))
+	var mg := _row(3)
+	for mid in GameState.OPERATOR_MASK_ORDER:
+		var md: Dictionary = GameState.OPERATOR_MASKS[mid]
+		mg.add_child(_chip("Mask_" + mid, String(md["short"]), GameState.selected_mask == mid, _pick_mask.bind(mid), AMBER, 13))
+
+	# 04 Visor LED & Holo Color
+	var cur_acc: Dictionary = GameState.OPERATOR_ACCENTS.get(GameState.selected_accent, {})
+	_section("04 // VISOR LED & HOLO COLOR", String(cur_acc.get("name", "")), GameState.get_accent_color())
+	var ag := _row(3)
+	for aid in GameState.OPERATOR_ACCENT_ORDER:
+		var ad: Dictionary = GameState.OPERATOR_ACCENTS[aid]
+		var acol: Color = ad.get("color", AMBER) as Color
+		ag.add_child(_chip("Accent_" + aid, String(ad["name"]), GameState.selected_accent == aid, _pick_accent.bind(aid), acol, 13))
+
+	# 05 Uniform & Armor Camo
+	var cur_camo: Dictionary = GameState.OPERATOR_CAMOS.get(GameState.selected_camo, {})
+	_section("05 // UNIFORM & ARMOR CAMO", String(cur_camo.get("name", "")))
+	var cg := _row(3)
+	for cm_id in GameState.OPERATOR_CAMO_ORDER:
+		var cm: Dictionary = GameState.OPERATOR_CAMOS[cm_id]
+		var ccol: Color = (cm.get("uniform_tint", Color.WHITE) as Color).lerp(CYAN, 0.25)
+		cg.add_child(_chip("Camo_" + cm_id, String(cm["name"]), GameState.selected_camo == cm_id, _pick_camo.bind(cm_id), ccol, 13))
+
+	for arr: Array in [
+		["RandApp", "RANDOMIZE", CYAN, _randomize_appearance],
+		["ResetApp", "DEFAULT", DIM, _reset_appearance],
+		["BackApp", "BACK", AMBER, func() -> void: menu.call("close_page")],
+	]:
+		var fb := _chip(String(arr[0]), String(arr[1]), true, arr[3] as Callable, arr[2] as Color, 16)
+		fb.custom_minimum_size = Vector2(0, 44)
+		_footer.add_child(fb)
+
+
+func _pick_op_class(cid: String) -> void:
+	GameState.set_operator_appearance("character", cid)
+	refresh()
+
+
+func _pick_skin(sid: String) -> void:
+	GameState.set_operator_appearance("skin", sid)
+	if menu and menu.has_method("set_operator_zoom"):
+		menu.call("set_operator_zoom", false)
+	refresh()
+
+
+func _pick_mask(mid: String) -> void:
+	GameState.set_operator_appearance("mask", mid)
+	if menu and menu.has_method("set_operator_zoom"):
+		menu.call("set_operator_zoom", mid != "native")
+	refresh()
+
+
+func _pick_accent(aid: String) -> void:
+	GameState.set_operator_appearance("accent", aid)
+	refresh()
+
+
+func _pick_camo(cm_id: String) -> void:
+	GameState.set_operator_appearance("camo", cm_id)
+	refresh()
+
+
+func _randomize_appearance() -> void:
+	GameState.selected_skin = GameState.OPERATOR_SKIN_ORDER[randi() % GameState.OPERATOR_SKIN_ORDER.size()]
+	GameState.selected_mask = GameState.OPERATOR_MASK_ORDER[randi() % GameState.OPERATOR_MASK_ORDER.size()]
+	GameState.selected_camo = GameState.OPERATOR_CAMO_ORDER[randi() % GameState.OPERATOR_CAMO_ORDER.size()]
+	GameState.set_operator_appearance("accent", GameState.OPERATOR_ACCENT_ORDER[randi() % GameState.OPERATOR_ACCENT_ORDER.size()])
+	refresh()
+
+
+func _reset_appearance() -> void:
+	GameState.selected_skin = GameState.OPERATOR_SKIN_ORDER[0]
+	GameState.selected_mask = GameState.OPERATOR_MASK_ORDER[0]
+	GameState.selected_camo = GameState.OPERATOR_CAMO_ORDER[0]
+	GameState.set_operator_appearance("accent", GameState.OPERATOR_ACCENT_ORDER[0])
+	if menu and menu.has_method("reset_operator_view"):
+		menu.call("reset_operator_view")
+	if menu and menu.has_method("set_operator_zoom"):
+		menu.call("set_operator_zoom", false)
 	refresh()
 
 

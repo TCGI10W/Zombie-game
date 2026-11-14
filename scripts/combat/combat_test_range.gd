@@ -189,6 +189,14 @@ func _make_target(pos: Vector3) -> Node3D:
 	_attach_hitbox(sk, "thigh_r", HitboxComponent.HitZone.LIMB, _box(Vector3(0.16, 0.8, 0.18)), skin.darkened(0.3))
 	_attach_hitbox(sk, "arm_l", HitboxComponent.HitZone.LIMB, _box(Vector3(0.12, 0.6, 0.12)), skin.darkened(0.3))
 	_attach_hitbox(sk, "arm_r", HitboxComponent.HitZone.LIMB, _box(Vector3(0.12, 0.6, 0.12)), skin.darkened(0.3))
+	var model_path := "res://godot_characters/tactical_operator_recon.glb"
+	if not ResourceLoader.exists(model_path):
+		model_path = "res://assets/models/zombie_walker_v2.glb"
+	if ResourceLoader.exists(model_path):
+		var op_inst := (load(model_path) as PackedScene).instantiate() as Node3D
+		if op_inst:
+			op_inst.name = "OperatorVisual"
+			root.add_child(op_inst)
 	return root
 
 
@@ -226,6 +234,7 @@ func _attach_hitbox(sk: Skeleton3D, bone: String, zone: int, shape: Shape3D, col
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = col
 	mi.material_override = mat
+	mi.visible = false
 	att.add_child(mi)
 
 

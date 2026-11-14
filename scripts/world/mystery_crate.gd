@@ -196,10 +196,7 @@ func _random_weapon(_unused: String, exclude: Array = []) -> String:
 func _show_weapon(w_id: String) -> void:
 	if is_instance_valid(_display_model):
 		_display_model.queue_free()
-	var path: String = GameState.WEAPONS[w_id]["model"]
-	if not ResourceLoader.exists(path):
-		return
-	_display_model = (load(path) as PackedScene).instantiate()
+	_display_model = WeaponRigBuilder.build_gunsmith_weapon(w_id, [], "factory")
 	_display_model.scale = Vector3.ONE * 1.7
 	_display_model.rotation.y = deg_to_rad(90.0)
 	_display.add_child(_display_model)

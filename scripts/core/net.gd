@@ -263,7 +263,7 @@ func _start_peer(peer: MultiplayerPeer, new_mode: int, kind: String) -> void:
 	players.clear()
 	my_team = clampi(GameState.pvp_selected_team, 0, GameState.pvp_team_count() - 1)
 	if mode == Mode.HOST:
-		players[1] = {"name": my_name, "char": GameState.selected_character, "color": 0, "team": my_team}
+		players[1] = {"name": my_name, "char": GameState.selected_character, "color": 0, "team": my_team, "app": GameState.get_operator_appearance()}
 	lobby_changed.emit()
 
 
@@ -318,6 +318,7 @@ func _on_peer_connected(_id: int) -> void:
 func _on_connected_to_server() -> void:
 	_set_status("CONNECTED — WAITING FOR THE HOST")
 	_s_hello.rpc_id(1, my_name, GameState.selected_character, NET_VERSION)
+	sync_appearance()
 
 
 func _on_peer_disconnected(id: int) -> void:
@@ -390,6 +391,27 @@ func _s_set_char(char_id: String) -> void:
 		id = 1
 	if players.has(id):
 		players[id]["char"] = char_id
+		_c_players.rpc(players)
+		lobby_changed.emit()
+
+
+func sync_appearance() -> void:
+	if not is_online():
+		return
+	var app := GameState.get_operator_appearance()
+	if is_host():
+		_s_set_app(app)
+	else:
+		_s_set_app.rpc_id(1, app)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _s_set_app(app: Dictionary) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if id == 0:
+		id = 1
+	if players.has(id):
+		players[id]["app"] = app
 		_c_players.rpc(players)
 		lobby_changed.emit()
 

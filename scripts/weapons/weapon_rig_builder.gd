@@ -244,7 +244,8 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 		var sc: Vector3 = style.get("scale", Vector3.ONE)
 		(gun_model as Node3D).scale = sc
 
-	# Apply real PBR materials across all weapon GLB parts (never touching Arm* / Hand* sleeves or gloves)
+	# Apply camo overrides only when a non-factory camo is active; factory keeps authentic baked PBR maps
+	var camo_id := String(cfg.get("camo", "factory"))
 	var hide_base := bool(style.get("rpg_tube", false)) or bool(style.get("gl_barrel", false))
 	var hide_irons := (optic_kind != "" and not is_scoped)
 	var idx := 0
@@ -261,6 +262,8 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 			continue
 		else:
 			mi.visible = true
+		if camo_id == "factory" or nm in ["Lens", "Sight", "Glow", "GlowTube", "Coil", "Glass", "Bead"]:
+			continue
 		if is_lmg_glb and nm in ["CarryHandle", "HandlePost", "HandlePost.001"]:
 			# Fold M249 carry handle flush against right side of receiver so sightlines stay clear
 			var fold_b := Basis.from_euler(Vector3(0.0, 0.0, deg_to_rad(-68.0)))
@@ -320,9 +323,9 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 		iron_y = 0.1250
 		iron_z = -0.18
 
-	# Structural chassis enhancements to eliminate floating sights and keep rails clear of sightlines
-	if not hide_base:
-		_add_structural_chassis(decor, w_id, cls, style, muzzle_y, muzzle_z, rail_top_y, atts, mats)
+	# Native PBR gun meshes contain complete rails, handguards, stocks & barrels
+	if not hide_base and "flashlight" in atts:
+		_add_tactical_flashlight(decor, Vector3(0.024, rail_top_y - 0.02, -0.34), 1.0, dark_mat, barrel_mat)
 
 	var has_supp := bool(style.get("suppressor", false)) or ("suppressor" in atts)
 	var has_hvy := bool(style.get("long_barrel", false)) or ("heavy_barrel" in atts)
@@ -375,22 +378,6 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 	var glass_alpha := 0.22 if is_preview else 0.05
 	var opt_z := clampf(muzzle_z * 0.28, -0.24, -0.05)
 	if is_shotgun_glb and optic_kind == "" and not hide_base:
-		# Clean ghost-ring rear ears + glowing green fiber-optic front bead for shotguns without optics
-		for sx in [-1.0, 1.0]:
-			var ear := BoxMesh.new()
-			ear.size = Vector3(0.0032, 0.012, 0.014)
-			_add_mesh(decor, "ShotgunRearEar_%d" % int(sx), ear, Vector3(sx * 0.0085, iron_y - 0.001, -0.14), Vector3.ZERO, dark_mat)
-		var rear_bar := BoxMesh.new()
-		rear_bar.size = Vector3(0.018, 0.003, 0.014)
-		_add_mesh(decor, "ShotgunRearBase", rear_bar, Vector3(0.0, rail_top_y + 0.002, -0.14), Vector3.ZERO, dark_mat)
-		var f_base := BoxMesh.new()
-		f_base.size = Vector3(0.006, 0.007, 0.014)
-		_add_mesh(decor, "ShotgunFrontBase", f_base, Vector3(0.0, iron_y - 0.005, muzzle_z + 0.06), Vector3.ZERO, dark_mat)
-		var bead := SphereMesh.new()
-		bead.radius = 0.0022
-		bead.height = 0.0044
-		var b_mi := _add_mesh(decor, "ShotgunFiberBead", bead, Vector3(0.0, iron_y, muzzle_z + 0.06), Vector3.ZERO, _emissive_mat(Color(0.28, 1.0, 0.42), 2.4, 1.0, true))
-		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		sight_anchor_pos = Vector3(0.0, iron_y, -0.14)
 	elif optic_kind != "" and optic_kind != "sniper_scope" and not hide_base:
 		var ret_y := rail_top_y + 0.018
@@ -937,6 +924,25 @@ static func build_gunsmith_weapon(w_id: String, atts: Array, camo_id: String = "
 	return pivot
 
 
+static var _world_gun_scene_cache: Dictionary = {}
+
+
+static func _world_gun_path(cls: String, w_id: String) -> String:
+	if w_id == "knife" or cls == "melee":
+		return "res://godot_characters/wpn_tactical_knife.glb"
+	match cls:
+		"pistol":
+			return "res://godot_characters/wpn_deagle_pistol.glb"
+		"smg":
+			return "res://godot_characters/wpn_kriss_vector.glb"
+		"shotgun":
+			return "res://godot_characters/wpn_shotgun.glb"
+		"sniper", "br":
+			return "res://godot_characters/wpn_sniper_rifle.glb"
+		_:
+			return "res://godot_characters/wpn_m4_rifle.glb"
+
+
 static func build_world_gun(gun_root: Node3D, w_id: String, camo_id: String = "factory", atts: Array = []) -> Vector3:
 	for c in gun_root.get_children():
 		gun_root.remove_child(c)
@@ -952,6 +958,26 @@ static func build_world_gun(gun_root: Node3D, w_id: String, camo_id: String = "f
 	var dark_mat: Material = mats["dark"]
 	var barrel_mat: Material = mats["barrel"]
 	var acc_mat: Material = mats["accent"]
+
+	var glb_path := _world_gun_path(cls, w_id)
+	if ResourceLoader.exists(glb_path):
+		var ps: PackedScene = _world_gun_scene_cache.get(glb_path) as PackedScene
+		if ps == null:
+			ps = load(glb_path) as PackedScene
+			if ps != null:
+				_world_gun_scene_cache[glb_path] = ps
+		if ps != null:
+			var inst := ps.instantiate() as Node3D
+			if inst != null:
+				if cls == "lmg":
+					inst.scale = Vector3(1.12, 1.08, 1.14)
+				gun_root.add_child(inst)
+				var aabb := _compute_local_aabb(inst)
+				var muzzle_z := minf(-0.18, aabb.position.z - 0.02)
+				var muzzle_y := aabb.position.y + aabb.size.y * 0.62
+				if w_id != "knife" and w_id != "rpg7":
+					_add_tactical_flashlight(gun_root, Vector3(0.026, muzzle_y, muzzle_z * 0.65), 1.35, dark_mat, barrel_mat)
+				return Vector3(0.0, muzzle_y, muzzle_z)
 
 	var body_len := 0.52
 	var body_h := 0.085

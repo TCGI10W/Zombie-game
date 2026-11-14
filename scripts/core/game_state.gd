@@ -4,11 +4,16 @@ signal subtitle(text: String, color: Color)
 signal points_changed(new_points: int, delta: int)
 signal round_changed(new_round: int)
 signal powerups_changed()
+signal appearance_changed()
 
 const SAVE_PATH := "user://dead_protocol_save.cfg"
 const POWERUP_DURATION := 20.0
 
 var selected_character: String = "ravager"
+var selected_skin: String = "ghost_assault"
+var selected_mask: String = "native"
+var selected_camo: String = "factory"
+var selected_accent: String = "amber"
 var points: int = 500
 var current_round: int = 1
 var total_kills: int = 0
@@ -140,6 +145,120 @@ const CHARACTERS := {
 		]
 	}
 }
+
+const OPERATOR_SKIN_ORDER: Array[String] = ["ghost_assault", "ghost_classic", "ghost_nvg", "recon_ghillie"]
+const OPERATOR_SKINS := {
+	"ghost_assault": {
+		"name": "GHOST ASSAULT",
+		"desc": "Ops-Core FAST ballistic helmet, Ghost 3D skull faceplate & plate carrier.",
+		"model": "res://godot_characters/tactical_operator.glb",
+	},
+	"ghost_classic": {
+		"name": "GHOST CLASSIC",
+		"desc": "Iconic stealth balaclava, 3D skull mask & tactical comms headset.",
+		"model": "res://godot_characters/tactical_operator_classic.glb",
+	},
+	"ghost_nvg": {
+		"name": "SHADOW QUAD-NVG",
+		"desc": "Night-ops FAST helmet with panoramic GPNVG-18 quad tubes.",
+		"model": "res://godot_characters/tactical_operator_nvg.glb",
+	},
+	"recon_ghillie": {
+		"name": "KORTAC RECON",
+		"desc": "Armored sniper hood, tactical reconnaissance cape & chest rig.",
+		"model": "res://godot_characters/tactical_operator_recon.glb",
+	},
+}
+
+const OPERATOR_MASK_ORDER: Array[String] = [
+	"native", "visor_smirk", "visor_skull", "visor_xeyes",
+	"visor_angry", "visor_target", "wraith_plate", "oni_fang", "stealth_visor",
+]
+const OPERATOR_MASKS := {
+	"native": {"name": "ISSUE DEFAULT", "short": "DEFAULT", "model": "", "led_tex": ""},
+	"visor_smirk": {"name": "EMOJI VISOR // SMIRK", "short": "EMOJI: SMIRK", "model": "res://assets/models/masks/mask_ballistic_visor.glb", "led_tex": "res://assets/textures/visor_led_smirk.png"},
+	"visor_skull": {"name": "EMOJI VISOR // SKULL", "short": "EMOJI: SKULL", "model": "res://assets/models/masks/mask_ballistic_visor.glb", "led_tex": "res://assets/textures/visor_led_skull.png"},
+	"visor_xeyes": {"name": "EMOJI VISOR // X-EYES", "short": "EMOJI: X-EYES", "model": "res://assets/models/masks/mask_ballistic_visor.glb", "led_tex": "res://assets/textures/visor_led_xeyes.png"},
+	"visor_angry": {"name": "EMOJI VISOR // FANG", "short": "EMOJI: FANG", "model": "res://assets/models/masks/mask_ballistic_visor.glb", "led_tex": "res://assets/textures/visor_led_angry.png"},
+	"visor_target": {"name": "EMOJI VISOR // RETICLE", "short": "EMOJI: HUD", "model": "res://assets/models/masks/mask_ballistic_visor.glb", "led_tex": "res://assets/textures/visor_led_target.png"},
+	"wraith_plate": {"name": "BALLISTIC // WRAITH SKULL", "short": "WRAITH SKULL", "model": "res://assets/models/masks/mask_wraith_skull.glb", "led_tex": ""},
+	"oni_fang": {"name": "BALLISTIC // RONIN FANG", "short": "RONIN FANG", "model": "res://assets/models/masks/mask_oni_fang.glb", "led_tex": ""},
+	"stealth_visor": {"name": "BALLISTIC // BLACKOUT", "short": "BLACKOUT", "model": "res://assets/models/masks/mask_ballistic_visor.glb", "led_tex": ""},
+}
+
+const OPERATOR_CAMO_ORDER: Array[String] = ["factory", "multicam", "desert", "urban", "arctic", "crimson"]
+const OPERATOR_CAMOS := {
+	"factory": {"name": "SHADOW BLACK", "uniform_tint": Color.WHITE, "kit_tint": Color.WHITE},
+	"multicam": {"name": "MULTICAM OLIVE", "uniform_tint": Color(0.76, 0.86, 0.64), "kit_tint": Color(0.84, 0.77, 0.60)},
+	"desert": {"name": "COYOTE TAN", "uniform_tint": Color(0.96, 0.86, 0.68), "kit_tint": Color(0.78, 0.68, 0.52)},
+	"urban": {"name": "URBAN SLATE", "uniform_tint": Color(0.70, 0.78, 0.90), "kit_tint": Color(0.60, 0.65, 0.74)},
+	"arctic": {"name": "ARCTIC WHITE", "uniform_tint": Color(1.22, 1.24, 1.28), "kit_tint": Color(0.86, 0.90, 0.95)},
+	"crimson": {"name": "CRIMSON OPS", "uniform_tint": Color(0.78, 0.44, 0.46), "kit_tint": Color(0.56, 0.46, 0.48)},
+}
+
+const OPERATOR_ACCENT_ORDER: Array[String] = ["amber", "cyan", "crimson", "nvg_green", "violet", "white"]
+const OPERATOR_ACCENTS := {
+	"amber": {"name": "AMBER LED", "color": Color(1.0, 0.56, 0.08)},
+	"cyan": {"name": "CYAN HUD", "color": Color(0.12, 0.88, 1.0)},
+	"crimson": {"name": "CRIMSON", "color": Color(1.0, 0.18, 0.22)},
+	"nvg_green": {"name": "NVG GREEN", "color": Color(0.22, 1.0, 0.42)},
+	"violet": {"name": "ULTRAVIOLET", "color": Color(0.72, 0.28, 1.0)},
+	"white": {"name": "TACTICAL WHITE", "color": Color(0.92, 0.96, 1.0)},
+}
+
+
+func get_operator_appearance() -> Dictionary:
+	return {
+		"skin": selected_skin if OPERATOR_SKINS.has(selected_skin) else "ghost_assault",
+		"mask": selected_mask if OPERATOR_MASKS.has(selected_mask) else "native",
+		"camo": selected_camo if OPERATOR_CAMOS.has(selected_camo) else "factory",
+		"accent": selected_accent if OPERATOR_ACCENTS.has(selected_accent) else "amber",
+	}
+
+
+func resolve_skin_model_path(skin_id: String = "") -> String:
+	var sid := skin_id if skin_id != "" else selected_skin
+	if OPERATOR_SKINS.has(sid):
+		var mp := String(OPERATOR_SKINS[sid].get("model", ""))
+		if mp != "" and ResourceLoader.exists(mp):
+			return mp
+	if ResourceLoader.exists("res://godot_characters/tactical_operator.glb"):
+		return "res://godot_characters/tactical_operator.glb"
+	return "res://assets/models/player_survivor.glb"
+
+
+func get_accent_color(accent_id: String = "") -> Color:
+	var aid := accent_id if accent_id != "" else selected_accent
+	if OPERATOR_ACCENTS.has(aid):
+		return OPERATOR_ACCENTS[aid].get("color", Color(1.0, 0.56, 0.08)) as Color
+	return Color(1.0, 0.56, 0.08)
+
+
+func set_operator_appearance(field: String, value: String) -> void:
+	match field:
+		"character":
+			if CHARACTERS.has(value):
+				selected_character = value
+				if Net and Net.has_method("set_character"):
+					Net.set_character(value)
+		"skin":
+			if OPERATOR_SKINS.has(value):
+				selected_skin = value
+		"mask":
+			if OPERATOR_MASKS.has(value):
+				selected_mask = value
+		"camo":
+			if OPERATOR_CAMOS.has(value):
+				selected_camo = value
+		"accent":
+			if OPERATOR_ACCENTS.has(value):
+				selected_accent = value
+		_:
+			return
+	write_save()
+	if Net and Net.has_method("sync_appearance"):
+		Net.sync_appearance()
+	appearance_changed.emit()
 
 # Weapon stats. ads_pos = viewmodel position while aiming (y puts the sights on
 # the crosshair), muzzle = (up, forward) offset of the barrel tip.
@@ -409,6 +528,21 @@ func load_save() -> void:
 		life_commanders = int(cfg.get_value("records", "life_commanders", 0))
 		life_runs = int(cfg.get_value("records", "life_runs", 0))
 		life_nemesis_slain = int(cfg.get_value("records", "life_nemesis_slain", 0))
+		selected_character = String(cfg.get_value("settings", "selected_character", selected_character))
+		if not CHARACTERS.has(selected_character):
+			selected_character = "ravager"
+		selected_skin = String(cfg.get_value("settings", "selected_skin", selected_skin))
+		if not OPERATOR_SKINS.has(selected_skin):
+			selected_skin = "ghost_assault"
+		selected_mask = String(cfg.get_value("settings", "selected_mask", selected_mask))
+		if not OPERATOR_MASKS.has(selected_mask):
+			selected_mask = "native"
+		selected_camo = String(cfg.get_value("settings", "selected_camo", selected_camo))
+		if not OPERATOR_CAMOS.has(selected_camo):
+			selected_camo = "factory"
+		selected_accent = String(cfg.get_value("settings", "selected_accent", selected_accent))
+		if not OPERATOR_ACCENTS.has(selected_accent):
+			selected_accent = "amber"
 	_ensure_loadouts()
 	pvp_loadout_weapon = String(get_active_loadout().get("primary", "m4_carbine"))
 	apply_volume()
@@ -467,6 +601,11 @@ func write_save() -> void:
 	cfg.set_value("settings", "render_scale_setting", render_scale_setting)
 	cfg.set_value("settings", "difficulty", difficulty)
 	cfg.set_value("settings", "overdrive_difficulty", overdrive_difficulty)
+	cfg.set_value("settings", "selected_character", selected_character)
+	cfg.set_value("settings", "selected_skin", selected_skin)
+	cfg.set_value("settings", "selected_mask", selected_mask)
+	cfg.set_value("settings", "selected_camo", selected_camo)
+	cfg.set_value("settings", "selected_accent", selected_accent)
 	cfg.set_value("records", "career_xp", career_xp)
 	cfg.set_value("records", "nemesis", nemesis)
 	cfg.set_value("records", "life_kills", life_kills)

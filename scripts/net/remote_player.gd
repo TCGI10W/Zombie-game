@@ -7,7 +7,8 @@ extends CharacterBody3D
 # teammate is down it is the "station" you hold [E] on to revive them.
 
 const ZombieRigScript := preload("res://scripts/enemies/zombie_rig.gd")
-const MODEL := "res://assets/models/player_survivor.glb"
+const MODEL := "res://godot_characters/tactical_operator.glb"
+const FALLBACK_MODEL := "res://assets/models/player_survivor.glb"
 const REVIVE_TIME := 3.0
 const GUN_LENGTH := {"pistol": 0.24, "revolver": 0.3, "smg": 0.5, "rifle": 0.86, "shotgun": 0.9, "lmg": 1.0, "sniper": 1.1, "volt": 0.62, "knife": 0.16}
 
@@ -42,6 +43,7 @@ var _gift_hold_t: float = 0.0
 var _last_gift_tap: float = -10.0
 
 var rig = null
+var _skin_adapter: SkinRigAdapter = null
 var _hurtboxes: Array[Area3D] = []
 var _hb_enabled: bool = true
 var model: Node3D
@@ -73,6 +75,8 @@ func set_team_id(tid: int) -> void:
 		nameplate.modulate = color
 	if _team_badge:
 		_team_badge.material_override = MaterialLib.get_emissive(color, 1.8)
+	if model:
+		SkinRigAdapter.tint_operator_holo(model, color)
 
 
 func head_y() -> float:
@@ -102,13 +106,25 @@ func _ready() -> void:
 
 	model = Node3D.new()
 	add_child(model)
-	if ResourceLoader.exists(MODEL):
-		var inst: Node3D = (load(MODEL) as PackedScene).instantiate()
+	var pinfo: Dictionary = Net.players.get(peer_id, {})
+	var app: Dictionary = pinfo.get("app", GameState.get_operator_appearance())
+	var mpath := GameState.resolve_skin_model_path(String(app.get("skin", "ghost_assault")))
+	if not ResourceLoader.exists(mpath):
+		mpath = MODEL if ResourceLoader.exists(MODEL) else FALLBACK_MODEL
+	if ResourceLoader.exists(mpath):
+		var inst: Node3D = (load(mpath) as PackedScene).instantiate() as Node3D
+		inst.rotation.y = PI
 		model.add_child(inst)
-		TacticalSkin.apply(inst)
-		TacticalSkin.add_face_gear(inst, "mask")
 		rig = ZombieRigScript.new()
 		var proxies := SkinRigAdapter.attach(inst)
+		_skin_adapter = inst.get_node_or_null("SkinRigAdapter") as SkinRigAdapter
+		if proxies == null:
+			TacticalSkin.apply(inst)
+			TacticalSkin.add_face_gear(inst, "mask")
+		else:
+			TacticalSkin.apply_operator_appearance(inst, app, color if GameState.is_pvp() else null)
+		if GameState.is_pvp():
+			SkinRigAdapter.tint_operator_holo(inst, color)
 		if rig.bind(proxies if proxies else inst):
 			rig.limp = 0.0
 			rig.hunch = 0.0
@@ -117,6 +133,9 @@ func _ready() -> void:
 			rig.head_tilt = 0.0
 			rig.stride_mult = 1.0
 			rig.gait_mult = 1.0
+			SkinRigAdapter.pose_tactical_arms(rig.nodes, 0.0)
+			if _skin_adapter:
+				_skin_adapter.sync_now()
 			_hurtboxes = HitboxRig.attach_humanoid(self, rig.nodes, false)
 		else:
 			rig = null
@@ -151,10 +170,10 @@ func _ready() -> void:
 	else:
 		_team_badge = MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(0.32, 0.06, 0.24)
+		bm.size = Vector3(0.068, 0.022, 0.008)
 		_team_badge.mesh = bm
-		_team_badge.position = Vector3(0.0, 1.44, 0.0)
-		_team_badge.material_override = MaterialLib.get_emissive(color, 1.8)
+		_team_badge.position = Vector3(0.0, 1.37, -0.165)
+		_team_badge.material_override = MaterialLib.get_emissive(color, 1.15)
 		model.add_child(_team_badge)
 
 
@@ -171,7 +190,7 @@ func _build_gun() -> void:
 	muzzle.add_child(flash_light)
 	# On the body root (the rig's joints carry import rotations); aimed in _process
 	add_child(gun)
-	gun.position = Vector3(0.06, 1.24, -0.24)
+	gun.position = Vector3(0.08, 1.30, -0.25)
 	_set_gun_shape("pistol")
 
 
@@ -438,7 +457,7 @@ func _process(delta: float) -> void:
 		_pose_aim()
 
 
-# Lock arm sleeves to zero to avoid pulling skin through ShirtMesh, while aiming chest/head.
+# Pose operator arms around the held weapon while aiming chest/head.
 func _pose_aim() -> void:
 	var n: Dictionary = rig.nodes
 	var p := clampf(pitch, -1.2, 1.2)
@@ -446,9 +465,7 @@ func _pose_aim() -> void:
 		n["Chest"].rotation.x = p * 0.45
 	if n.has("Head"):
 		n["Head"].rotation.x = p * 0.45
-	for arm_name in ["UpperArmR", "ForearmR", "HandR", "UpperArmL", "ForearmL", "HandL"]:
-		if n.has(arm_name):
-			n[arm_name].rotation = Vector3.ZERO
+	SkinRigAdapter.pose_tactical_arms(n, p)
 
 
 # A teammate's flashlight: a beam from their head, where they look

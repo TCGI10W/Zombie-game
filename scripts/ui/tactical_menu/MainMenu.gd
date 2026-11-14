@@ -10,7 +10,7 @@ signal state_changed(new_state: int)
 signal campaign_requested
 signal quit_requested
 
-enum MenuState { HOME, MULTIPLAYER, LOADOUT, SETTINGS }
+enum MenuState { HOME, OPERATORS, MULTIPLAYER, LOADOUT, SETTINGS }
 
 const AMBER := Color("#FF8A00")
 const CYAN := Color("#00E5FF")
@@ -64,6 +64,13 @@ const BAR_W_HOVER := 6.0
 @onready var _ticker_label: Label = $HUD_Overlay/BottomBar/TickerClip/TickerLabel
 @onready var _sfx: AudioStreamPlayer = $HoverSfx
 
+const SkinRigAdapterScript := preload("res://scripts/enemies/skin_rig_adapter.gd")
+const ZombieRigScript := preload("res://scripts/enemies/zombie_rig.gd")
+const WeaponRigBuilderScript := preload("res://scripts/weapons/weapon_rig_builder.gd")
+const OPERATOR_MODEL := "res://godot_characters/tactical_operator.glb"
+const OPERATOR_RECON_MODEL := "res://godot_characters/tactical_operator_recon.glb"
+const OPERATOR_FALLBACK_MODEL := "res://assets/models/player_survivor.glb"
+
 var state: MenuState = MenuState.HOME
 
 var _rig_tween: Tween
@@ -75,6 +82,21 @@ var _ticker_half := 1000.0
 var _font_ui: FontVariation
 var _font_mono: FontVariation
 var _rifle: Node3D
+var _operator_root: Node3D
+var _operator_inst: Node3D
+var _operator_rig: RefCounted
+var _operator_adapter: Node
+var _operator_gun: Node3D
+var _operator_light: OmniLight3D
+var _operator_fill_light: OmniLight3D
+var _operator_rim_light: OmniLight3D
+var _page_tween: Tween
+var _operator_model_path: String = ""
+var _operator_weapon_id: String = ""
+var _operator_appearance_key: String = ""
+var operator_zoom_mask: bool = false
+var _operator_spin_yaw: float = -0.08
+var _operator_dragging: bool = false
 var _buttons: Array[Button] = []
 var _hover_tweens: Dictionary = {}
 var _leaving := false
@@ -87,19 +109,22 @@ var _muted := true   # no hover sound for the initial auto-focus
 const NAV_ITEMS: Array[Dictionary] = [
 	{"id": "campaign", "label": "CAMPAIGN", "tag": "01",
 		"desc": "Deploy to the outbreak zone. Hold the line, recover the protocol."},
-	{"id": "multiplayer", "label": "MULTIPLAYER", "tag": "02",
+	{"id": "operators", "label": "OPERATORS", "tag": "02",
+		"desc": "Customize operator rig, ballistic mask, LED emoji visor and uniform camo."},
+	{"id": "multiplayer", "label": "MULTIPLAYER", "tag": "03",
 		"desc": "Squad up over secure relay. Co-op survival and team operations."},
-	{"id": "loadouts", "label": "LOADOUTS", "tag": "03",
+	{"id": "loadouts", "label": "LOADOUTS", "tag": "04",
 		"desc": "Configure primaries, optics and attachments on the armory bench."},
-	{"id": "settings", "label": "SETTINGS", "tag": "04",
+	{"id": "settings", "label": "SETTINGS", "tag": "05",
 		"desc": "Video, audio, controls and network diagnostics."},
-	{"id": "quit", "label": "QUIT", "tag": "05",
+	{"id": "quit", "label": "QUIT", "tag": "06",
 		"desc": "Terminate session and power down the terminal."},
 ]
 
 # Nav id -> camera state previewed on hover/press.
 const NAV_STATES: Dictionary = {
 	"campaign": MenuState.HOME,
+	"operators": MenuState.OPERATORS,
 	"multiplayer": MenuState.MULTIPLAYER,
 	"loadouts": MenuState.LOADOUT,
 	"settings": MenuState.SETTINGS,
@@ -108,6 +133,7 @@ const NAV_STATES: Dictionary = {
 # Nav id -> content page (scripts/ui/tactical_menu/tactical_pages.gd).
 const NAV_PAGES: Dictionary = {
 	"campaign": "deploy",
+	"operators": "operators",
 	"multiplayer": "multiplayer",
 	"loadouts": "loadout",
 	"settings": "settings",
@@ -115,6 +141,7 @@ const NAV_PAGES: Dictionary = {
 
 const PAGE_STATES: Dictionary = {
 	"deploy": MenuState.HOME,
+	"operators": MenuState.OPERATORS,
 	"multiplayer": MenuState.MULTIPLAYER,
 	"loadout": MenuState.LOADOUT,
 	"settings": MenuState.SETTINGS,
@@ -124,6 +151,7 @@ const PagesScript := preload("res://scripts/ui/tactical_menu/tactical_pages.gd")
 
 const STATE_INFO: Dictionary = {
 	MenuState.HOME: ["SECTOR // ARMORY", "Bench online. Primary weapon staged for inspection."],
+	MenuState.OPERATORS: ["SECTOR // OPERATOR RIG", "Subject in frame. Customize armor rig, mask, LED visor and camo. Drag left pane to rotate."],
 	MenuState.MULTIPLAYER: ["SECTOR // OPS TABLE", "Relay uplink stable. 3 squads staging, 1 contact marked."],
 	MenuState.LOADOUT: ["SECTOR // BENCH MACRO", "Receiver and optic in focus. Attachments ready to fit."],
 	MenuState.SETTINGS: ["SECTOR // SERVER RACK", "Node diagnostics nominal. Configuration channel open."],
@@ -144,6 +172,8 @@ func _ready() -> void:
 	_ticker_label.text = TICKER_TEXT + TICKER_TEXT
 	_ticker_half = _font_mono.get_string_size(TICKER_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, TAG_SIZE).x
 	_lat_bars.draw.connect(_draw_latency_bars)
+	if not GameState.appearance_changed.is_connected(refresh_operator_showcase):
+		GameState.appearance_changed.connect(refresh_operator_showcase)
 	set_state(MenuState.HOME, true)
 	_rank_label.text = "RANK // LVL %d" % GameState.career_level()
 	_buttons[0].grab_focus.call_deferred()
@@ -151,6 +181,11 @@ func _ready() -> void:
 	if Net.is_online() or Net.status_text != "":
 		open_page.call_deferred("multiplayer", "pvp" if GameState.is_pvp() else "coop")
 	_unmute.call_deferred()
+
+
+func _exit_tree() -> void:
+	if GameState.appearance_changed.is_connected(refresh_operator_showcase):
+		GameState.appearance_changed.disconnect(refresh_operator_showcase)
 
 
 func _unmute() -> void:
@@ -162,11 +197,41 @@ func _process(delta: float) -> void:
 	_pedestal.rotate_y(PEDESTAL_SPEED * delta)
 	if _rifle:
 		_rifle.position.y = sin(_time * 0.9) * 0.012
+	if is_instance_valid(_operator_root):
+		var target_yaw: float = (PI + _operator_spin_yaw) if state == MenuState.OPERATORS else (PI + 0.36)
+		_operator_root.rotation.y = lerp_angle(_operator_root.rotation.y, target_yaw, minf(1.0, delta * 9.0))
+	if _operator_rig:
+		var look_local := Vector3(0.0, 1.58, -2.8) if state == MenuState.OPERATORS else Vector3(0.12 - _parallax.x * 0.45, 1.58 - _parallax.y * 0.16, -2.8)
+		_operator_rig.update(delta, "idle", 0.0, {"look_local": look_local})
+		SkinRigAdapterScript.pose_tactical_arms(_operator_rig.nodes, -0.05, false, false, _time, true)
+		if _operator_gun:
+			_operator_gun.visible = not (state == MenuState.OPERATORS and operator_zoom_mask)
+			_operator_gun.position.y = 1.15 + sin(_time * 1.3) * 0.008
+		if _operator_adapter:
+			_operator_adapter.call("sync_now")
 	_update_parallax(delta)
 	_update_telemetry(delta)
 	_ticker_label.position.x -= 58.0 * delta
 	if _ticker_label.position.x <= -_ticker_half:
 		_ticker_label.position.x += _ticker_half
+
+
+func _input(event: InputEvent) -> void:
+	if _leaving or state != MenuState.OPERATORS:
+		_operator_dragging = false
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed and mb.position.x < size.x * 0.55 and _page_id == "operators":
+				var nav_root := _nav_list.get_parent() as Control
+				var on_nav: bool = is_instance_valid(nav_root) and nav_root.get_global_rect().has_point(mb.position)
+				_operator_dragging = not on_nav
+			elif not mb.pressed:
+				_operator_dragging = false
+	elif event is InputEventMouseMotion and _operator_dragging:
+		var mm := event as InputEventMouseMotion
+		_operator_spin_yaw = wrapf(_operator_spin_yaw + mm.relative.x * 0.011, -PI, PI)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -184,6 +249,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func set_state(new_state: MenuState, instant: bool = false) -> void:
 	state = new_state
+	if new_state != MenuState.OPERATORS:
+		operator_zoom_mask = false
+		_operator_dragging = false
 	var marker: Marker3D = _marker_for(new_state)
 	if _rig_tween and _rig_tween.is_valid():
 		_rig_tween.kill()
@@ -199,8 +267,7 @@ func set_state(new_state: MenuState, instant: bool = false) -> void:
 	if new_state == MenuState.HOME:
 		var op: Dictionary = GameState.CHARACTERS.get(GameState.selected_character, {})
 		var mode_name: String = "PVP" if GameState.is_pvp() else GameState.game_mode.to_upper()
-		_state_body.text = "%s
-%s  //  %s" % [String(op.get("name", "")), mode_name, GameState.active_diff_name()]
+		_state_body.text = "%s\n%s  //  %s" % [String(op.get("name", "")), mode_name, GameState.active_diff_name()]
 	_state_body.visible_ratio = 0.0
 	var t := create_tween()
 	t.tween_property(_state_body, "visible_ratio", 1.0, 0.35)
@@ -211,6 +278,8 @@ func set_state(new_state: MenuState, instant: bool = false) -> void:
 func _marker_for(s: MenuState) -> Marker3D:
 	var marker_name: String = "Target_Home"
 	match s:
+		MenuState.OPERATORS:
+			marker_name = "Target_Operators_Mask" if operator_zoom_mask else "Target_Operators"
 		MenuState.MULTIPLAYER:
 			marker_name = "Target_Multiplayer"
 		MenuState.LOADOUT:
@@ -218,6 +287,22 @@ func _marker_for(s: MenuState) -> Marker3D:
 		MenuState.SETTINGS:
 			marker_name = "Target_Settings"
 	return _targets.get_node(marker_name) as Marker3D
+
+
+func set_operator_zoom(mask_zoom: bool) -> void:
+	if operator_zoom_mask == mask_zoom and state == MenuState.OPERATORS:
+		return
+	operator_zoom_mask = mask_zoom
+	if state == MenuState.OPERATORS:
+		set_state(MenuState.OPERATORS, false)
+
+
+func spin_operator(delta_yaw: float) -> void:
+	_operator_spin_yaw = wrapf(_operator_spin_yaw + delta_yaw, -PI, PI)
+
+
+func reset_operator_view() -> void:
+	_operator_spin_yaw = -0.08
 
 
 ## The rig owns the tweened world transform; parallax only touches the
@@ -394,11 +479,14 @@ func open_page(page_id: String, mp_tab: String = "") -> void:
 	_state_panel.visible = false
 	_pages.visible = true
 	_pages.call("show_page", page_id, mp_tab)
+	var target_left: float = 64.0 if page_id == "operators" else 10.0
+	if _page_tween and _page_tween.is_valid():
+		_page_tween.kill()
 	_pages.modulate.a = 0.0
-	_pages.position.x += 40.0
-	var t := create_tween().set_parallel(true).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-	t.tween_property(_pages, "modulate:a", 1.0, 0.3)
-	t.tween_property(_pages, "position:x", _pages.position.x - 40.0, 0.35)
+	_pages.offset_left = target_left + 40.0
+	_page_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	_page_tween.tween_property(_pages, "modulate:a", 1.0, 0.3)
+	_page_tween.tween_property(_pages, "offset_left", target_left, 0.35)
 	_link_focus.call_deferred()
 
 
@@ -828,6 +916,129 @@ func _build_armory_set() -> void:
 
 	_rifle = _build_rifle()
 	_pedestal.add_child(_rifle)
+	_build_operator_showcase(set_root)
+
+
+func _resolve_operator_model_path() -> String:
+	var p := GameState.resolve_skin_model_path(GameState.selected_skin)
+	if ResourceLoader.exists(p):
+		return p
+	return OPERATOR_FALLBACK_MODEL
+
+
+func _spawn_operator_mesh(op_path: String) -> void:
+	if is_instance_valid(_operator_inst):
+		if _operator_inst.get_parent():
+			_operator_inst.get_parent().remove_child(_operator_inst)
+		_operator_inst.queue_free()
+	_operator_inst = null
+	_operator_rig = null
+	_operator_adapter = null
+	if not is_instance_valid(_operator_root) or not ResourceLoader.exists(op_path):
+		return
+	var ps: PackedScene = load(op_path) as PackedScene
+	if ps == null:
+		return
+	_operator_inst = ps.instantiate() as Node3D
+	if _operator_inst == null:
+		return
+	_operator_inst.rotation.y = PI
+	_operator_root.add_child(_operator_inst)
+	_operator_model_path = op_path
+	_operator_appearance_key = ""
+
+	var proxies := SkinRigAdapterScript.attach(_operator_inst)
+	_operator_adapter = _operator_inst.get_node_or_null("SkinRigAdapter")
+	_operator_rig = ZombieRigScript.new()
+	if _operator_rig.bind(proxies if proxies else _operator_inst):
+		_operator_rig.limp = 0.0
+		_operator_rig.hunch = 0.0
+		_operator_rig.arm_style = 2
+		_operator_rig.sway = 0.18
+		_operator_rig.head_tilt = 0.0
+		_operator_rig.stride_mult = 1.0
+		_operator_rig.gait_mult = 1.0
+		SkinRigAdapterScript.pose_tactical_arms(_operator_rig.nodes, -0.05, false, false, 0.0, true)
+		if _operator_adapter:
+			_operator_adapter.call("sync_now")
+	else:
+		_operator_rig = null
+
+
+func _build_operator_showcase(set_root: Node3D) -> void:
+	var op_path := _resolve_operator_model_path()
+	if not ResourceLoader.exists(op_path):
+		return
+	_operator_root = Node3D.new()
+	_operator_root.name = "OperatorShowcase"
+	_operator_root.position = Vector3(-1.05, 0.0, -0.98)
+	_operator_root.rotation.y = PI + 0.36
+	set_root.add_child(_operator_root)
+
+	_spawn_operator_mesh(op_path)
+	if _operator_inst == null:
+		return
+
+	_operator_gun = Node3D.new()
+	_operator_gun.name = "OperatorWeapon"
+	_operator_gun.position = Vector3(0.06, 1.16, -0.23)
+	_operator_gun.rotation = Vector3(-0.34, 0.62, -0.18)
+	_operator_root.add_child(_operator_gun)
+
+	_operator_light = OmniLight3D.new()
+	_operator_light.name = "OperatorKeyLight"
+	_operator_light.shadow_enabled = false
+	_operator_light.light_energy = 1.85
+	_operator_light.omni_range = 3.8
+	_operator_light.position = Vector3(-0.65, 1.55, 0.35)
+	set_root.add_child(_operator_light)
+
+	_operator_fill_light = OmniLight3D.new()
+	_operator_fill_light.name = "OperatorFillLight"
+	_operator_fill_light.shadow_enabled = false
+	_operator_fill_light.light_energy = 1.15
+	_operator_fill_light.omni_range = 3.4
+	_operator_fill_light.light_color = Color(0.86, 0.92, 1.0)
+	_operator_fill_light.position = Vector3(-1.45, 0.85, 0.45)
+	set_root.add_child(_operator_fill_light)
+
+	_operator_rim_light = OmniLight3D.new()
+	_operator_rim_light.name = "OperatorRimLight"
+	_operator_rim_light.shadow_enabled = false
+	_operator_rim_light.light_energy = 1.35
+	_operator_rim_light.omni_range = 3.2
+	_operator_rim_light.light_color = Color(0.75, 0.92, 1.0)
+	_operator_rim_light.position = Vector3(-1.35, 2.15, -1.85)
+	set_root.add_child(_operator_rim_light)
+
+	refresh_operator_showcase()
+
+
+func refresh_operator_showcase() -> void:
+	var target_path := _resolve_operator_model_path()
+	if is_instance_valid(_operator_root) and target_path != _operator_model_path:
+		_spawn_operator_mesh(target_path)
+	var op: Dictionary = GameState.CHARACTERS.get(GameState.selected_character, GameState.CHARACTERS["ravager"])
+	var app: Dictionary = GameState.get_operator_appearance()
+	var accent: Color = GameState.get_accent_color(String(app.get("accent", "amber")))
+	var app_key := "%s|%s|%s|%s|%s" % [target_path, String(app.get("skin", "")), String(app.get("mask", "")), String(app.get("camo", "")), String(app.get("accent", ""))]
+	if is_instance_valid(_operator_inst) and app_key != _operator_appearance_key:
+		_operator_appearance_key = app_key
+		TacticalSkin.apply_operator_appearance(_operator_inst, app)
+	if is_instance_valid(_operator_light):
+		_operator_light.light_color = accent.lerp(Color.WHITE, 0.55)
+	if is_instance_valid(_operator_gun):
+		var lo: Dictionary = GameState.get_active_loadout()
+		var pri := String(lo.get("primary", "m4_carbine"))
+		var camo := String(lo.get("pri_camo", "factory"))
+		var atts: Array = lo.get("attachments", []) as Array
+		var key := "%s|%s|%s" % [pri, camo, str(atts)]
+		if key != _operator_weapon_id:
+			_operator_weapon_id = key
+			WeaponRigBuilderScript.build_world_gun(_operator_gun, pri, camo, atts)
+	if state == MenuState.HOME and is_instance_valid(_state_body):
+		var mode_name: String = "PVP" if GameState.is_pvp() else GameState.game_mode.to_upper()
+		_state_body.text = "%s\n%s  //  %s" % [String(op.get("name", "")), mode_name, GameState.active_diff_name()]
 
 
 func _place_prop(parent: Node3D, path: String, pos: Vector3, yaw: float) -> void:
@@ -849,6 +1060,16 @@ func _place_prop(parent: Node3D, path: String, pos: Vector3, yaw: float) -> void
 func _build_rifle() -> Node3D:
 	var rifle := Node3D.new()
 	rifle.name = "Rifle"
+	if ResourceLoader.exists("res://godot_characters/wpn_m4_rifle.glb"):
+		var ps: PackedScene = load("res://godot_characters/wpn_m4_rifle.glb") as PackedScene
+		if ps:
+			var inst := ps.instantiate() as Node3D
+			if inst:
+				inst.rotation.y = -PI * 0.5
+				inst.position = Vector3(-0.05, 0.02, 0.0)
+				rifle.add_child(inst)
+				rifle.rotation = Vector3(0.0, 0.0, 0.04)
+				return rifle
 	var gun := _mat(Color(0.06, 0.065, 0.07), 0.9, 0.3)
 	var gun_dark := _mat(Color(0.025, 0.027, 0.03), 0.75, 0.42)
 	var poly := _mat(Color(0.12, 0.105, 0.085), 0.05, 0.68)     # tan polymer furniture

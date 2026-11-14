@@ -65,14 +65,11 @@ func _build_plaque() -> void:
 	add_child(light)
 
 	if station_type == "weapon" and GameState.WEAPONS.has(weapon_id):
-		var model_path: String = GameState.WEAPONS[weapon_id]["model"]
-		if ResourceLoader.exists(model_path):
-			var packed: PackedScene = load(model_path)
-			var inst := packed.instantiate()
-			inst.position = Vector3(0, -0.04, 0.14)
-			inst.rotation = Vector3(0, deg_to_rad(90.0), 0)
-			inst.scale = Vector3.ONE * 1.22
-			add_child(inst)
+		var inst := WeaponRigBuilder.build_gunsmith_weapon(weapon_id, [], "factory")
+		inst.position = Vector3(0, -0.04, 0.14)
+		inst.rotation = Vector3(0, deg_to_rad(90.0), 0)
+		inst.scale = Vector3.ONE * 1.22
+		add_child(inst)
 	else:
 		# Gritty olive-drab military munitions crate + brass shells (replaces neon cylinder)
 		var crate_mat: Material = MaterialLib.get_pbr("rusted_metal", 0.65, Color(0.24, 0.27, 0.18), 0.25, 1.0)

@@ -362,6 +362,17 @@ func _ready() -> void:
 		_equip_weapon_model(get_current_weapon_id())
 		hp_changed.emit(hp, max_hp, overshield)
 		_emit_ammo()
+	if not GameState.appearance_changed.is_connected(_on_appearance_changed):
+		GameState.appearance_changed.connect(_on_appearance_changed)
+
+
+func _on_appearance_changed() -> void:
+	if is_instance_valid(gun_model):
+		TacticalSkin.apply_viewmodel_sleeves(gun_model, GameState.selected_camo)
+	if is_instance_valid(knife_rig):
+		TacticalSkin.apply_viewmodel_sleeves(knife_rig, GameState.selected_camo)
+	if is_instance_valid(grenade_rig):
+		TacticalSkin.apply_viewmodel_sleeves(grenade_rig, GameState.selected_camo)
 
 
 func _build_camera_and_viewmodels() -> void:
@@ -489,14 +500,14 @@ func _build_camera_and_viewmodels() -> void:
 	camera.add_child(grenade_rig)
 	if ResourceLoader.exists("res://assets/models/vm_grenade_hand.glb"):
 		grenade_rig.add_child((load("res://assets/models/vm_grenade_hand.glb") as PackedScene).instantiate())
-		TacticalSkin.apply(grenade_rig)
+		TacticalSkin.apply_viewmodel_sleeves(grenade_rig, GameState.selected_camo)
 
 	knife_rig = Node3D.new()
 	knife_rig.visible = false
 	camera.add_child(knife_rig)
 	if ResourceLoader.exists("res://assets/models/vm_knife.glb"):
 		knife_rig.add_child((load("res://assets/models/vm_knife.glb") as PackedScene).instantiate())
-		TacticalSkin.apply(knife_rig)
+		TacticalSkin.apply_viewmodel_sleeves(knife_rig, GameState.selected_camo)
 
 	monster_claw_rig = Node3D.new()
 	monster_claw_rig.position = Vector3(0.0, -0.18, -0.36)
@@ -2871,6 +2882,7 @@ func _equip_weapon_model(w_id: String) -> void:
 			if arm_p and mag_p and arm_p != mag_p:
 				_mag_to_arm_parent = arm_p.global_transform.affine_inverse() * mag_p.global_transform
 		WeaponRigBuilder.decorate_viewmodel(gun_model, w_id, cfg)
+		TacticalSkin.apply_viewmodel_sleeves(gun_model, GameState.selected_camo)
 		_mark_viewmodel(gun_model)
 		var base_ads: Vector3 = cfg.get("ads_pos", Vector3(0.0, -0.075, -0.32))
 		var sight_anchor := gun_model.find_child("SightAnchor", true, false) as Node3D

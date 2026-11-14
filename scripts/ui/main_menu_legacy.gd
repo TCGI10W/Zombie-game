@@ -460,10 +460,7 @@ func _physics_process(delta: float) -> void:
 func _pose_operator_arms() -> void:
 	if operator_rig == null:
 		return
-	var n: Dictionary = operator_rig.nodes
-	for j in ["UpperArmR", "ForearmR", "HandR", "UpperArmL", "ForearmL", "HandL"]:
-		if n.has(j):
-			(n[j] as Node3D).rotation = Vector3.ZERO
+	SkinRigAdapter.pose_tactical_arms(operator_rig.nodes, 0.0)
 
 
 func _flash_lightning() -> void:
@@ -771,17 +768,30 @@ func _build_diorama() -> void:
 		add_child(wall)
 
 	# Operator Hero Showcase
-	operator = (load("res://assets/models/player_survivor.glb") as PackedScene).instantiate() as Node3D
+	var op_path := "res://godot_characters/tactical_operator.glb" if ResourceLoader.exists("res://godot_characters/tactical_operator.glb") else "res://assets/models/player_survivor.glb"
+	operator = Node3D.new()
+	operator.name = "OperatorShowcaseRoot"
 	operator.position = Vector3(-0.32, 0.18, 0.30)
 	operator.rotation.y = PI - 0.14
 	add_child(operator)
+	var op_inst := (load(op_path) as PackedScene).instantiate() as Node3D
+	var is_new_op := true
+	if is_new_op:
+		op_inst.rotation.y = PI
+	operator.add_child(op_inst)
+	if is_new_op:
+		SkinRigAdapter.tint_operator_holo(op_inst, ACCENT)
 	operator_rig = ZombieRigScript.new()
-	var proxies := SkinRigAdapter.attach(operator)
-	if operator_rig.bind(proxies if proxies else operator):
+	var proxies := SkinRigAdapter.attach(op_inst)
+	if operator_rig.bind(proxies if proxies else op_inst):
 		operator_rig.limp = 0.0
 		operator_rig.hunch = 0.0
 		operator_rig.arm_style = 2
 		operator_rig.sway = 0.25
+		SkinRigAdapter.pose_tactical_arms(operator_rig.nodes, 0.0)
+		var adp := op_inst.get_node_or_null("SkinRigAdapter") as SkinRigAdapter
+		if adp:
+			adp.sync_now()
 	accent_light = OmniLight3D.new()
 	accent_light.light_color = ACCENT
 	accent_light.light_energy = 0.55
@@ -794,7 +804,7 @@ func _build_diorama() -> void:
 		["zombie_soldier_v2", Vector3(-2.7, 0.0, -3.5), 2.85, 0.15, 0.25, 0, 0.7, 1.0],
 		["zombie_bloater", Vector3(1.5, 0.0, -4.6), 3.35, 0.25, 0.30, 1, 0.8, 1.0],
 		["zombie_runner_v2", Vector3(-0.7, 0.0, -5.8), 3.05, 0.0, 0.15, 0, 0.55, 1.0],
-		["boss_gorilla", Vector3(-3.6, 0.0, -8.2), 2.95, 0.1, 0.2, 2, 0.45, 1.15],
+		["zombie_walker_v2", Vector3(-3.6, 0.0, -8.2), 2.95, 0.1, 0.2, 2, 0.45, 1.15],
 	]
 	for zd in zdata:
 		var mpath := "res://assets/models/%s.glb" % String(zd[0])
@@ -2756,6 +2766,8 @@ func _select_character(cid: String) -> void:
 		_op_plate_weapon_lbl.text = "SIGNATURE ARMAMENT: %s" % String(winfo.get("label", "RIFLE"))
 
 	_attach_showcase_weapon(cid)
+	if is_instance_valid(operator):
+		SkinRigAdapter.tint_operator_holo(operator, accent)
 	if is_instance_valid(accent_light):
 		accent_light.light_color = accent
 	if podium_ring_mat:

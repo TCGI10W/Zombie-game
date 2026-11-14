@@ -6,7 +6,12 @@ extends CharacterBody3D
 
 const ZombieRigScript := preload("res://scripts/enemies/zombie_rig.gd")
 const SkinRigAdapterScript := preload("res://scripts/enemies/skin_rig_adapter.gd")
-const SURVIVOR_MODEL := "res://assets/models/player_survivor.glb"
+const SURVIVOR_MODEL := "res://godot_characters/tactical_operator.glb"
+const RECON_MODEL := "res://godot_characters/tactical_operator_recon.glb"
+const FALLBACK_SURVIVOR_MODEL := "res://assets/models/player_survivor.glb"
+const BOT_SKINS: Array[String] = ["ghost_assault", "recon_ghillie", "ghost_classic", "ghost_nvg"]
+const BOT_CAMOS: Array[String] = ["factory", "multicam", "desert", "urban"]
+const BOT_MASKS: Array[String] = ["native", "visor_smirk", "visor_skull", "wraith_plate", "oni_fang", "visor_target", "stealth_visor"]
 const GUN_LENGTH := {"pistol": 0.24, "revolver": 0.30, "smg": 0.50, "rifle": 0.86, "shotgun": 0.90, "lmg": 1.00, "sniper": 1.10, "volt": 0.62, "knife": 0.18}
 const BOT_MOVE_SPEED := 5.6
 const BOT_SPRINT_SPEED := 7.2
@@ -36,7 +41,7 @@ var _hurtboxes: Array[Area3D] = []
 var model: Node3D
 var gun: Node3D
 var _gun_vis: Node3D
-var _knife_blade: MeshInstance3D
+var _knife_blade: Node3D
 var _team_chevron: MeshInstance3D
 var _head_chevron: MeshInstance3D
 var _muzzle: Node3D
@@ -120,13 +125,25 @@ func _ready() -> void:
 
 	model = Node3D.new()
 	add_child(model)
-	if ResourceLoader.exists(SURVIVOR_MODEL):
-		var inst: Node3D = (load(SURVIVOR_MODEL) as PackedScene).instantiate()
+	var b_skin := BOT_SKINS[bot_index % BOT_SKINS.size()]
+	var b_camo := BOT_CAMOS[(bot_index / 2) % BOT_CAMOS.size()]
+	var b_mask := BOT_MASKS[bot_index % BOT_MASKS.size()]
+	var use_recon := (b_skin == "recon_ghillie")
+	var mpath := GameState.resolve_skin_model_path(b_skin)
+	if not ResourceLoader.exists(mpath):
+		mpath = RECON_MODEL if use_recon else (SURVIVOR_MODEL if ResourceLoader.exists(SURVIVOR_MODEL) else FALLBACK_SURVIVOR_MODEL)
+	if ResourceLoader.exists(mpath):
+		var inst: Node3D = (load(mpath) as PackedScene).instantiate() as Node3D
+		inst.rotation.y = PI
 		model.add_child(inst)
-		TacticalSkin.apply(inst)
-		TacticalSkin.add_face_gear(inst, "visor")
 		rig = ZombieRigScript.new()
 		var proxies := SkinRigAdapterScript.attach(inst)
+		if proxies == null:
+			TacticalSkin.apply(inst)
+			TacticalSkin.add_face_gear(inst, "visor")
+		else:
+			TacticalSkin.apply_operator_appearance(inst, {"skin": b_skin, "camo": b_camo, "mask": b_mask}, color)
+		SkinRigAdapterScript.tint_operator_holo(inst, color)
 		if rig.bind(proxies if proxies else inst):
 			rig.limp = 0.0
 			rig.hunch = 0.0
@@ -135,25 +152,29 @@ func _ready() -> void:
 			rig.head_tilt = 0.0
 			rig.stride_mult = 1.0
 			rig.gait_mult = 1.0
+			SkinRigAdapterScript.pose_tactical_arms(rig.nodes, 0.0)
+			var adp := inst.get_node_or_null("SkinRigAdapter") as SkinRigAdapter
+			if adp:
+				adp.sync_now()
 			_hurtboxes = HitboxRig.attach_humanoid(self, rig.nodes, false)
 		else:
 			rig = null
 
-	# Emissive shoulder + helmet chevron (zero shadow-casting lights across 32 players)
-	var badge_mat := MaterialLib.get_emissive(color, 1.8)
+	# Subtle chest Velcro IFF strip + helmet-mounted IR strobe (no oversized floating blocks)
+	var badge_mat := MaterialLib.get_emissive(color, 1.15)
 	_team_chevron = MeshInstance3D.new()
 	var sbm := BoxMesh.new()
-	sbm.size = Vector3(0.36, 0.06, 0.26)
+	sbm.size = Vector3(0.068, 0.022, 0.008)
 	_team_chevron.mesh = sbm
-	_team_chevron.position = Vector3(0.0, 1.44, 0.0)
+	_team_chevron.position = Vector3(0.0, 1.37, -0.135 if use_recon else -0.165)
 	_team_chevron.material_override = badge_mat
 	model.add_child(_team_chevron)
 
 	_head_chevron = MeshInstance3D.new()
 	var hbm := BoxMesh.new()
-	hbm.size = Vector3(0.18, 0.04, 0.18)
+	hbm.size = Vector3(0.024, 0.014, 0.028)
 	_head_chevron.mesh = hbm
-	_head_chevron.position = Vector3(0.0, 1.79, 0.0)
+	_head_chevron.position = Vector3(0.0, 1.76, 0.03)
 	_head_chevron.material_override = badge_mat
 	model.add_child(_head_chevron)
 
@@ -196,12 +217,23 @@ func _build_weapon_visuals() -> void:
 	_gun_vis = Node3D.new()
 	gun.add_child(_gun_vis)
 
-	_knife_blade = MeshInstance3D.new()
-	var km := BoxMesh.new()
-	km.size = Vector3(0.02, 0.04, 0.24)
-	_knife_blade.mesh = km
-	_knife_blade.material_override = MaterialLib.get_pbr("gunmetal", 2.0, Color(0.75, 0.80, 0.86), 0.25, 0.9, false)
-	_knife_blade.position = Vector3(0.08, 0.0, -0.14)
+	var knife_path := "res://godot_characters/wpn_tactical_knife.glb"
+	if ResourceLoader.exists(knife_path):
+		_knife_blade = Node3D.new()
+		var k_inst := (load(knife_path) as PackedScene).instantiate() as Node3D
+		if k_inst:
+			_knife_blade.add_child(k_inst)
+		_knife_blade.position = Vector3(0.06, 0.02, -0.05)
+		_knife_blade.rotation = Vector3(0.45, -0.55, -0.35)
+		_knife_blade.scale = Vector3.ONE * 1.18
+	else:
+		var km_inst := MeshInstance3D.new()
+		var km := BoxMesh.new()
+		km.size = Vector3(0.02, 0.04, 0.24)
+		km_inst.mesh = km
+		km_inst.material_override = MaterialLib.get_pbr("gunmetal", 2.0, Color(0.75, 0.80, 0.86), 0.25, 0.9, false)
+		km_inst.position = Vector3(0.08, 0.0, -0.14)
+		_knife_blade = km_inst
 	_knife_blade.visible = false
 	gun.add_child(_knife_blade)
 
@@ -215,7 +247,7 @@ func _build_weapon_visuals() -> void:
 	_muzzle.add_child(_flash_light)
 
 	add_child(gun)
-	gun.position = Vector3(0.14, 1.24, -0.24)
+	gun.position = Vector3(0.08, 1.30, -0.25)
 
 
 func set_loadout_kit(pri: String, sec: String, let_id: String, tac_id: String, perk_id: String) -> void:
@@ -971,7 +1003,5 @@ func _update_presentation(delta: float, vel: Vector3) -> void:
 		if n.has("ShinR"):
 			n["ShinR"].rotation.x += 0.42
 
-	# Lock arm sleeves to zero so ShirtMesh skin never clips through sleeves
-	for arm_name in ["UpperArmR", "ForearmR", "HandR", "UpperArmL", "ForearmL", "HandL"]:
-		if n.has(arm_name):
-			n[arm_name].rotation = Vector3.ZERO
+	# Pose arms cleanly onto held weapon (or zero legacy arms).
+	SkinRigAdapterScript.pose_tactical_arms(n, p, sprinting_no_tgt, _reloading_t > 0.0)
