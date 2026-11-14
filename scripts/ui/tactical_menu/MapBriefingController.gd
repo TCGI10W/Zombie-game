@@ -139,11 +139,21 @@ func _on_state_changed(s: int) -> void:
 	set_active(s == menu.MenuState.MULTIPLAYER)
 
 
+## The custom-games lobby draws its own panels; it hides the dossier column.
+var dossier_suppressed := false
+
+
+func set_dossier_suppressed(on: bool) -> void:
+	dossier_suppressed = on
+	if _dossier:
+		_dossier.visible = _active and not on
+
+
 func set_active(on: bool) -> void:
 	if on == _active:
 		return
 	_active = on
-	_dossier.visible = on
+	_dossier.visible = on and not dossier_suppressed
 	if on:
 		select_map(_default_map_id())
 	else:

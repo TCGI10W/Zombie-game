@@ -111,6 +111,11 @@ var _nav_compact := false
 var _nav_tween: Tween
 var _last_vp_size := Vector2.ZERO
 var _muted := true   # no hover sound for the initial auto-focus
+var router: Node            # MenuRouter.gd
+var lobby: Control          # MultiplayerLobby.gd
+var _root_hidden := false   # true while the router shows a screen above MAIN_MENU
+var _ops_gap_override := Rect2()
+var _gap_kind: String = ""
 
 # id, label, description, action
 const NAV_ITEMS: Array[Dictionary] = [
@@ -129,7 +134,6 @@ const NAV_ITEMS: Array[Dictionary] = [
 # Nav id -> camera state previewed on hover/press.
 const NAV_STATES: Dictionary = {
 	"campaign": MenuState.HOME,
-	"multiplayer": MenuState.MULTIPLAYER,
 	"loadouts": MenuState.LOADOUT,
 	"settings": MenuState.SETTINGS,
 }
@@ -152,6 +156,14 @@ const PAGE_STATES: Dictionary = {
 const PagesScript := preload("res://scripts/ui/tactical_menu/tactical_pages.gd")
 const BriefingScript := preload("res://scripts/ui/tactical_menu/MapBriefingController.gd")
 const StagingScript := preload("res://scripts/ui/tactical_menu/MatchStaging.gd")
+## Screen 0 shows only the ARMORY rail, the rank badge and the workbench.
+const SHOW_STATE_PANEL := false
+const RouterScript := preload("res://scripts/ui/tactical_menu/MenuRouter.gd")
+const LobbyScene := preload("res://scenes/tactical_menu/MultiplayerLobby.tscn")
+# Custom-games lobby column widths (mirrors MultiplayerLobby.gd) for camera framing.
+const LOBBY_LEFT := 64.0 + 340.0
+const LOBBY_RIGHT := 64.0 + 410.0
+const LOBBY_CARD_H := 270.0 + 40.0
 
 const STATE_INFO: Dictionary = {
 	MenuState.HOME: ["SECTOR // ARMORY", "Bench online. Primary weapon staged for inspection."],
@@ -175,6 +187,8 @@ func _ready() -> void:
 	_build_gunsmith()
 	_build_loadout_menu()
 	_build_briefing()
+	_build_lobby()
+	_state_panel.visible = false
 	_ticker_label.text = TICKER_TEXT + TICKER_TEXT
 	_ticker_half = _font_mono.get_string_size(TICKER_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, TAG_SIZE).x
 	_lat_bars.draw.connect(_draw_latency_bars)
@@ -184,7 +198,7 @@ func _ready() -> void:
 	# Lobby / network flows return to the main menu scene: reopen the lobby.
 	if GameState.return_to_mp_page or Net.is_online() or Net.status_text != "":
 		GameState.return_to_mp_page = false
-		open_page.call_deferred("multiplayer", "pvp" if GameState.is_pvp() else "coop")
+		_reopen_lobby.call_deferred()
 	_unmute.call_deferred()
 
 
@@ -207,8 +221,21 @@ func _process(delta: float) -> void:
 		_ticker_label.position.x += _ticker_half
 
 
+func _input(event: InputEvent) -> void:
+	# Right-click goes back one screen (Escape is handled in _unhandled_input
+	# so text fields and sub-panels get first say).
+	if _leaving or router == null or not (event is InputEventMouseButton):
+		return
+	if router.call("handle_back_input", event):
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel") or _leaving:
+		return
+	if router and int(router.call("depth")) > 1:
+		router.call("back")
+		get_viewport().set_input_as_handled()
 		return
 	if _page_id != "":
 		close_page()
@@ -276,12 +303,22 @@ func _ops_framing(fallback: Transform3D) -> Transform3D:
 	var focus: Vector3 = proj.global_position + Vector3(0.0, OPS_FOCUS_Y, 0.0)
 	var gap_l := NAV_COMPACT_LEFT + NAV_COMPACT_W + 20.0
 	var gap_r := vp.x - (HUD_MARGIN + DOSSIER_W + STACK_GAP + OPS_PANEL_W) - 20.0
+	var cy := (PAGE_TOP + vp.y + PAGE_BOTTOM) * 0.5
+	var gap_h := 0.0
+	if _ops_gap_override.has_area():
+		gap_l = _ops_gap_override.position.x
+		gap_r = _ops_gap_override.end.x
+		cy = _ops_gap_override.get_center().y
+		gap_h = _ops_gap_override.size.y
 	var gap_w := maxf(220.0, gap_r - gap_l)
 	var cx := (gap_l + gap_r) * 0.5
-	var cy := (PAGE_TOP + vp.y + PAGE_BOTTOM) * 0.5
 	var tan_v := tan(deg_to_rad(_camera.fov) * 0.5)
 	var tan_h := tan_v * (vp.x / vp.y)
-	var dist := clampf(OPS_TABLE_W / (2.0 * (gap_w / vp.x) * tan_h), 2.2, 8.0)
+	var dist := OPS_TABLE_W / (2.0 * (gap_w / vp.x) * tan_h)
+	if gap_h > 0.0:
+		# The lobby gap is short (the showcase card sits under it): fit height too.
+		dist = maxf(dist, OPS_TABLE_W * 0.62 / (2.0 * (gap_h / vp.y) * tan_v))
+	dist = clampf(dist, 2.2, 9.0)
 	var xf := Transform3D(Basis.IDENTITY, focus + OPS_VIEW_DIR.normalized() * dist).looking_at(focus, Vector3.UP)
 	var ndc_x := (cx / vp.x) * 2.0 - 1.0
 	var ndc_y := 1.0 - (cy / vp.y) * 2.0
@@ -301,6 +338,8 @@ func _notification(what: int) -> void:
 		return
 	_last_vp_size = vp
 	if state == MenuState.MULTIPLAYER and not _leaving:
+		if _ops_gap_override.has_area():
+			_set_gap(_gap_kind)
 		_reframe_ops.call_deferred()
 
 
@@ -516,6 +555,9 @@ func _on_nav_pressed(id: String) -> void:
 		if campaign_scene_path != "":
 			fade_to(campaign_scene_path, "")
 			return
+	if id == "multiplayer":
+		router.call("push", RouterScript.Screen.LOBBY)
+		return
 	if NAV_PAGES.has(id):
 		open_page(str(NAV_PAGES[id]))
 
@@ -583,7 +625,7 @@ func close_page() -> void:
 	_gunsmith.exit()
 	_loadout.exit()
 	_pages.visible = false
-	_state_panel.visible = true
+	_state_panel.visible = SHOW_STATE_PANEL and (true)
 	set_state(MenuState.HOME)
 	_buttons[0].grab_focus()
 
@@ -649,9 +691,9 @@ func _build_loadout_menu() -> void:
 
 ## Hide the menu chrome that would overlap the loadout overview / drawer.
 func set_loadout_chrome(on: bool) -> void:
-	_state_panel.visible = on
-	_badge.visible = on
-	_hud.get_node("BottomBar").visible = on
+	_state_panel.visible = SHOW_STATE_PANEL and (on and not _root_hidden)
+	_badge.visible = on and not _root_hidden
+	_hud.get_node("BottomBar").visible = on and not _root_hidden
 	if on:
 		_pages.visible = false
 
@@ -671,7 +713,7 @@ func cancel_camera_tween() -> void:
 
 
 func set_nav_visible(on: bool) -> void:
-	_nav_root.visible = on
+	_nav_root.visible = on and not _root_hidden
 
 
 # ---------------------------------------------------------------- briefing
@@ -688,6 +730,156 @@ func _build_briefing() -> void:
 	_hud.move_child(staging, _hud.get_node("HUD_PostFX").get_index())
 	staging.setup(self, briefing, _font_ui, _font_mono)
 	staging.cancelled.connect(exit_staging)
+
+
+# ---------------------------------------------------------------- router / lobby
+
+func _build_lobby() -> void:
+	lobby = LobbyScene.instantiate() as Control
+	_hud.add_child(lobby)
+	_hud.move_child(lobby, _hud.get_node("HUD_PostFX").get_index())
+	lobby.call("setup", self, _font_ui, _font_mono)
+	router = RouterScript.new()
+	router.name = "MenuRouter"
+	add_child(router)
+	router.call("setup", self, lobby)
+
+
+## Coming back from a PvP match / lobby flow: reopen the lobby directly.
+func _reopen_lobby() -> void:
+	router.call("push", RouterScript.Screen.LOBBY, true)
+	if Net.is_online() and not GameState.is_pvp():
+		router.call("push", RouterScript.Screen.NETWORK)
+
+
+func router_push(kind: String) -> void:
+	var screens := {"map": RouterScript.Screen.MAP_SELECT, "mode": RouterScript.Screen.MODE_SELECT,
+		"loadout": RouterScript.Screen.LOADOUT, "network": RouterScript.Screen.NETWORK}
+	if screens.has(kind):
+		router.call("push", int(screens[kind]))
+
+
+func router_back() -> void:
+	router.call("back")
+
+
+## Slide/fade the root ARMORY menu out (or back in). Never visible beside the lobby.
+func set_root_menu_visible(on: bool, instant: bool = false) -> void:
+	_root_hidden = not on
+	var chrome: Array[Control] = [_nav_root, _state_panel, _badge, _hud.get_node("BottomBar") as Control]
+	if not on:
+		_pages.visible = false
+		_page_id = ""
+		_refresh_active_marks()
+	for c in chrome:
+		if instant:
+			c.visible = on
+			c.modulate.a = 1.0
+			continue
+		var t := create_tween().set_parallel(true).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		if on:
+			c.visible = true
+			c.modulate.a = 0.0
+			t.tween_property(c, "modulate:a", 1.0, 0.22)
+		else:
+			t.tween_property(c, "modulate:a", 0.0, 0.22)
+			t.chain().tween_callback(_finish_hide.bind(c))
+	if not instant:
+		var goal_x: float = _nav_root.position.x
+		var nt := create_tween().set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		if on:
+			_nav_root.position.x = goal_x - 40.0
+			nt.tween_property(_nav_root, "position:x", goal_x, 0.22)
+		else:
+			nt.tween_property(_nav_root, "position:x", goal_x - 40.0, 0.22)
+			nt.tween_callback(func() -> void: _nav_root.position.x = goal_x)
+	if on:
+		_state_panel.visible = SHOW_STATE_PANEL and (_page_id == "")
+		_buttons[1].grab_focus.call_deferred()
+
+
+func _finish_hide(c: Control) -> void:
+	if _root_hidden:
+		c.visible = false
+	c.modulate.a = 1.0
+
+
+func enter_lobby_view(instant: bool = false) -> void:
+	exit_staging()
+	_pages.visible = false
+	_page_id = ""
+	if briefing:
+		briefing.set_dossier_suppressed(true)
+	_set_gap("lobby")
+	if state != MenuState.MULTIPLAYER:
+		set_state(MenuState.MULTIPLAYER, instant)
+	else:
+		_reframe_ops()
+	if lobby:
+		briefing_select(String(lobby.call("resolved_preview_map")))
+
+
+func exit_lobby_view() -> void:
+	_set_gap("")
+	set_state(MenuState.HOME)
+	if briefing:
+		briefing.set_dossier_suppressed(false)
+
+
+func set_ops_gap_screen(kind: String) -> void:
+	_set_gap(kind)
+	if state == MenuState.MULTIPLAYER:
+		_reframe_ops()
+
+
+func _set_gap(kind: String) -> void:
+	_gap_kind = kind
+	var vp := get_viewport_rect().size
+	match kind:
+		"lobby":
+			_ops_gap_override = Rect2(LOBBY_LEFT + 16.0, 96.0, vp.x - LOBBY_RIGHT - LOBBY_LEFT - 32.0, vp.y - LOBBY_CARD_H - 96.0 - 16.0)
+		"map":
+			_ops_gap_override = Rect2(64.0 + 680.0 + 16.0, 96.0, vp.x - 64.0 - 410.0 - 760.0 - 32.0, vp.y - 136.0)
+		"mode":
+			_ops_gap_override = Rect2(64.0 + 470.0 + 16.0, 96.0, vp.x - 64.0 - 430.0 - 550.0 - 32.0, vp.y - 136.0)
+		_:
+			_ops_gap_override = Rect2()
+
+
+func lobby_open_loadout() -> void:
+	_set_gap("")
+	open_page("loadout")
+
+
+func lobby_open_network() -> void:
+	_set_gap("")
+	if briefing:
+		briefing.set_dossier_suppressed(false)
+	open_page("multiplayer", "pvp" if GameState.is_pvp() else "coop")
+
+
+## Leave a lobby sub-screen (loadout bench / network page) without showing
+## the root menu again.
+func lobby_close_subscreen() -> void:
+	exit_staging()
+	_gunsmith.exit()
+	_loadout.exit()
+	_pages.visible = false
+	_page_id = ""
+	_nav_root.visible = false
+	_state_panel.visible = false
+	_badge.visible = false
+	_hud.get_node("BottomBar").visible = false
+	if lobby:
+		lobby.call("refresh_all")
+
+
+func map_data_for(id: String) -> MapData:
+	return briefing.map_for(id) if briefing else null
+
+
+func lobby_launch(map_id: String) -> void:
+	briefing_launch(map_id)
 
 
 # ---------------------------------------------------------------- staging
@@ -722,7 +914,7 @@ func staging_active() -> bool:
 
 ## The dossier docks right of the ops panel; the state panel yields to it.
 func _on_briefing_active(on: bool) -> void:
-	_state_panel.visible = not on and _page_id == ""
+	_state_panel.visible = SHOW_STATE_PANEL and (not on and _page_id == "" and not _root_hidden)
 	_apply_page_layout()
 
 

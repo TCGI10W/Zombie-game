@@ -711,11 +711,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if k.keycode == KEY_ESCAPE:
+			# Only swallow Escape when it closes something here; on the plain
+			# overview it falls through so the menu / router can go back.
 			if inspecting:
 				_stop_inspect()
+				get_viewport().set_input_as_handled()
 			elif _state == "drawer":
 				_close_drawer()
-			get_viewport().set_input_as_handled()
+				get_viewport().set_input_as_handled()
 			return
 		if _state == "drawer":
 			if k.keycode == KEY_LEFT or k.keycode == KEY_A:
