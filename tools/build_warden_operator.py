@@ -1,0 +1,1805 @@
+"""Build the WARDEN operator: an original, fully procedural modern
+special-forces character for Dead Protocol (Godot 4.7).
+
+Everything is generated here (no imported assets):
+  * 1.80 m body (combat shirt, pants, gloved hands) from a skin-modifier
+    skeleton graph, with modelled cloth folds, cuffs and seams;
+  * layered gear: plate carrier with MOLLE rows, triple mag shingle, admin
+    pouch, radio + antenna, belt rig with drop holster, knee pads, boots with
+    lugged tread, helmet with rails, NVG shroud and headset, balaclava and
+    ballistic glasses;
+  * two shared 2048 texture atlases ("Cloth", "Armor"), baked in Cycles from
+    procedural PBR shaders (weave, cordura, rubber, metal, dirt, edge wear,
+    AO);
+  * the 53-bone Godot SkeletonProfileHumanoid ``Op_Armature`` (same names and
+    hierarchy as tools/build_mw_operators.py), A-pose, -Y forward;
+  * head pieces kept as separate meshes whose names contain "head"/"helmet"/
+    "face" so the bodycam layer can hide them in first person.
+
+Usage (from the project folder):
+    "D:\\blender.exe" -b --factory-startup -P tools/build_warden_operator.py
+    options after "--":  --tex 2048  --samples 16  --no-bake  --previews
+"""
+import math
+import os
+import sys
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+OUT_GLB = os.path.join(REPO, "godot_characters", "operator_warden.glb")
+TEX_DIR = os.path.join(os.environ.get("TEMP", "/tmp"), "warden_bake")
+PREVIEW_DIR = os.path.join(REPO, "docs", "warden_previews")
+
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+
+
+def _arg(name, default):
+    if name in ARGS:
+        i = ARGS.index(name)
+        return type(default)(ARGS[i + 1])
+    return default
+
+
+TEX = _arg("--tex", 2048)
+SAMPLES = _arg("--samples", 16)
+DO_BAKE = "--no-bake" not in ARGS
+DO_PREVIEWS = "--previews" in ARGS
+ONLY_PREVIEW = "--preview-only" in ARGS
+
+# ----------------------------------------------------------------------------
+# Skeleton (Blender world: -Y forward, +Z up, +X anatomical left)
+# ----------------------------------------------------------------------------
+HUMANOID_BONES = [
+    "Root", "Hips", "Spine", "Chest", "UpperChest", "Neck", "Head",
+    "LeftShoulder", "LeftUpperArm", "LeftLowerArm", "LeftHand",
+    "LeftThumbMetacarpal", "LeftThumbProximal", "LeftThumbDistal",
+    "LeftIndexProximal", "LeftIndexIntermediate", "LeftIndexDistal",
+    "LeftMiddleProximal", "LeftMiddleIntermediate", "LeftMiddleDistal",
+    "LeftRingProximal", "LeftRingIntermediate", "LeftRingDistal",
+    "LeftLittleProximal", "LeftLittleIntermediate", "LeftLittleDistal",
+    "RightShoulder", "RightUpperArm", "RightLowerArm", "RightHand",
+    "RightThumbMetacarpal", "RightThumbProximal", "RightThumbDistal",
+    "RightIndexProximal", "RightIndexIntermediate", "RightIndexDistal",
+    "RightMiddleProximal", "RightMiddleIntermediate", "RightMiddleDistal",
+    "RightRingProximal", "RightRingIntermediate", "RightRingDistal",
+    "RightLittleProximal", "RightLittleIntermediate", "RightLittleDistal",
+    "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "LeftToes",
+    "RightUpperLeg", "RightLowerLeg", "RightFoot", "RightToes",
+]
+
+BONE_PARENTS = {"Root": None, "Hips": "Root", "Spine": "Hips", "Chest": "Spine",
+                "UpperChest": "Chest", "Neck": "UpperChest", "Head": "Neck"}
+for _s in ("Left", "Right"):
+    BONE_PARENTS.update({
+        f"{_s}Shoulder": "UpperChest", f"{_s}UpperArm": f"{_s}Shoulder",
+        f"{_s}LowerArm": f"{_s}UpperArm", f"{_s}Hand": f"{_s}LowerArm",
+        f"{_s}ThumbMetacarpal": f"{_s}Hand", f"{_s}ThumbProximal": f"{_s}ThumbMetacarpal",
+        f"{_s}ThumbDistal": f"{_s}ThumbProximal",
+        f"{_s}UpperLeg": "Hips", f"{_s}LowerLeg": f"{_s}UpperLeg",
+        f"{_s}Foot": f"{_s}LowerLeg", f"{_s}Toes": f"{_s}Foot",
+    })
+    for _f in ("Index", "Middle", "Ring", "Little"):
+        BONE_PARENTS.update({
+            f"{_s}{_f}Proximal": f"{_s}Hand",
+            f"{_s}{_f}Intermediate": f"{_s}{_f}Proximal",
+            f"{_s}{_f}Distal": f"{_s}{_f}Intermediate",
+        })
+
+A_POSE_DEG = 39.0
+_ca, _sa = math.cos(math.radians(A_POSE_DEG)), math.sin(math.radians(A_POSE_DEG))
+
+
+def V(x, y, z):
+    return Vector((x, y, z))
+
+
+def joints():
+    """Anatomical joint positions for the left side (+X); right is mirrored."""
+    j = {
+        "Root": V(0, 0.0, 0.0),
+        "Hips": V(0, 0.01, 0.975),
+        "Spine": V(0, 0.015, 1.075),
+        "Chest": V(0, 0.01, 1.19),
+        "UpperChest": V(0, 0.0, 1.31),
+        "Neck": V(0, 0.005, 1.505),
+        "Head": V(0, -0.005, 1.585),
+        "HeadTop": V(0, -0.01, 1.795),
+    }
+    arm = V(_ca, 0.06, -_sa).normalized()      # slightly forward A-pose arm
+    fore = V(_ca, -0.10, -_sa).normalized()    # elbows relaxed, hands forward
+    sh = V(0.035, 0.01, 1.462)
+    ua = V(0.188, 0.02, 1.452)
+    el = ua + arm * 0.290
+    wr = el + fore * 0.255
+    j.update({
+        "LeftShoulder": sh, "LeftUpperArm": ua, "LeftLowerArm": el,
+        "LeftHand": wr,
+        "LeftUpperLeg": V(0.095, 0.015, 0.925),
+        "LeftLowerLeg": V(0.105, 0.005, 0.505),
+        "LeftFoot": V(0.112, 0.035, 0.085),
+        "LeftToes": V(0.118, -0.105, 0.025),
+        "LeftToeTip": V(0.120, -0.185, 0.025),
+    })
+    # Hand frame: x along the hand, z = palm normal (palm faces the thigh/down)
+    hx = fore
+    hz = V(-0.35, 0.0, -0.94)
+    hz = (hz - hx * hz.dot(hx)).normalized()
+    hy = hz.cross(hx).normalized()             # points forward (-Y-ish)
+    if hy.y > 0:
+        hy = -hy
+    j["_hand_frame"] = (hx, hy, hz)
+    knuckle = wr + hx * 0.095
+    fingers = {
+        "Index": (0.026, 0.044, 0.026, 0.020),
+        "Middle": (0.008, 0.048, 0.030, 0.022),
+        "Ring": (-0.010, 0.045, 0.028, 0.020),
+        "Little": (-0.027, 0.035, 0.021, 0.018),
+    }
+    for f, (off, l1, l2, l3) in fingers.items():
+        base = knuckle + hy * off - hx * (0.006 if f in ("Ring", "Little") else 0.0)
+        d = (hx + hz * 0.18).normalized()
+        p1 = base
+        p2 = p1 + d * l1
+        d2 = (hx + hz * 0.45).normalized()
+        p3 = p2 + d2 * l2
+        d3 = (hx + hz * 0.75).normalized()
+        p4 = p3 + d3 * l3
+        j[f"Left{f}Proximal"] = p1
+        j[f"Left{f}Intermediate"] = p2
+        j[f"Left{f}Distal"] = p3
+        j[f"Left{f}Tip"] = p4
+    tb = wr + hx * 0.025 + hy * 0.022 + hz * 0.012
+    td = (hx * 0.55 + hy * 0.70 + hz * 0.25).normalized()
+    j["LeftThumbMetacarpal"] = tb
+    j["LeftThumbProximal"] = tb + td * 0.042
+    td2 = (hx * 0.85 + hy * 0.40 + hz * 0.35).normalized()
+    j["LeftThumbDistal"] = j["LeftThumbProximal"] + td2 * 0.032
+    j["LeftThumbTip"] = j["LeftThumbDistal"] + td2 * 0.027
+    # mirror
+    for k in list(j.keys()):
+        if k.startswith("Left"):
+            p = j[k]
+            j["Right" + k[4:]] = V(-p.x, p.y, p.z)
+    hx, hy, hz = j["_hand_frame"]
+    m = lambda v: V(-v.x, v.y, v.z)
+    j["_hand_frame_R"] = (m(hx), m(hy), m(hz))
+    return j
+
+
+J = joints()
+
+BONE_TAILS = {
+    "Root": lambda: J["Root"] + V(0, 0, 0.12),
+    "Hips": lambda: J["Spine"], "Spine": lambda: J["Chest"],
+    "Chest": lambda: J["UpperChest"], "UpperChest": lambda: J["Neck"],
+    "Neck": lambda: J["Head"], "Head": lambda: J["HeadTop"],
+}
+
+
+def bone_tail(bn):
+    if bn in BONE_TAILS:
+        return BONE_TAILS[bn]()
+    side = "Left" if bn.startswith("Left") else "Right"
+    rest = bn[len(side):]
+    chain = {
+        "Shoulder": "UpperArm", "UpperArm": "LowerArm", "LowerArm": "Hand",
+        "UpperLeg": "LowerLeg", "LowerLeg": "Foot", "Foot": "Toes", "Toes": "ToeTip",
+        "ThumbMetacarpal": "ThumbProximal", "ThumbProximal": "ThumbDistal",
+        "ThumbDistal": "ThumbTip",
+    }
+    for f in ("Index", "Middle", "Ring", "Little"):
+        chain[f + "Proximal"] = f + "Intermediate"
+        chain[f + "Intermediate"] = f + "Distal"
+        chain[f + "Distal"] = f + "Tip"
+    if rest == "Hand":
+        return (J[side + "MiddleProximal"])
+    return J[side + chain[rest]]
+
+
+# ----------------------------------------------------------------------------
+# Scene helpers
+# ----------------------------------------------------------------------------
+def clear_scene():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    sc.unit_settings.system = "METRIC"
+    return sc
+
+
+def link(obj):
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def activate(obj, select_only=True):
+    if select_only:
+        for o in bpy.context.view_layer.objects:
+            o.select_set(False)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def apply_modifiers(obj):
+    activate(obj)
+    for m in list(obj.modifiers):
+        bpy.ops.object.modifier_apply(modifier=m.name)
+
+
+def mesh_from_bm(name, bm, smooth=True):
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    if smooth:
+        me.shade_smooth()
+    return link(bpy.data.objects.new(name, me))
+
+
+def skin_object(name, nodes, edges, subdiv=1, smooth_angle=None):
+    """nodes: list of (Vector, (rx, ry)); edges: list of index pairs."""
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(p) for p, _ in nodes], edges, [])
+    obj = link(bpy.data.objects.new(name, me))
+    mod = obj.modifiers.new("Skin", "SKIN")
+    mod.use_smooth_shade = True
+    mod.branch_smoothing = 0.6
+    sv = me.skin_vertices[0].data
+    for i, (_, r) in enumerate(nodes):
+        sv[i].radius = r
+    roots = set()
+    # one root per loose part
+    parent = list(range(len(nodes)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for a, b in edges:
+        parent[find(a)] = find(b)
+    for i in range(len(nodes)):
+        r = find(i)
+        if r not in roots:
+            roots.add(r)
+            sv[i].use_root = True
+    if subdiv:
+        s = obj.modifiers.new("Sub", "SUBSURF")
+        s.levels = subdiv
+        s.render_levels = subdiv
+    apply_modifiers(obj)
+    obj.data.shade_smooth()
+    return obj
+
+
+def chain(nodes, edges, pts):
+    """Append a polyline of (pos, radius) and return its node indices."""
+    idx = []
+    for p, r in pts:
+        nodes.append((p, r))
+        idx.append(len(nodes) - 1)
+    for a, b in zip(idx[:-1], idx[1:]):
+        edges.append((a, b))
+    return idx
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+# ----------------------------------------------------------------------------
+# Body: shirt + pants (one mesh, "Cloth" atlas)
+# ----------------------------------------------------------------------------
+def build_body():
+    nodes, edges = [], []
+    torso = chain(nodes, edges, [
+        (V(0, 0.012, 0.905), (0.150, 0.110)),
+        (V(0, 0.012, 0.955), (0.172, 0.122)),
+        (V(0, 0.016, 1.010), (0.168, 0.118)),
+        (V(0, 0.018, 1.075), (0.158, 0.114)),
+        (V(0, 0.016, 1.150), (0.178, 0.120)),
+        (V(0, 0.010, 1.240), (0.200, 0.126)),
+        (V(0, 0.006, 1.330), (0.208, 0.124)),
+        (V(0, 0.010, 1.420), (0.212, 0.114)),
+        (V(0, 0.014, 1.472), (0.120, 0.082)),
+        (V(0, 0.010, 1.515), (0.074, 0.074)),
+        (V(0, 0.008, 1.555), (0.070, 0.072)),
+    ])
+    pelvis, shoulder_line = torso[1], torso[7]
+    for sx in (1, -1):
+        s = "Left" if sx > 0 else "Right"
+        ua, el, wr = J[s + "UpperArm"], J[s + "LowerArm"], J[s + "Hand"]
+        arm = chain(nodes, edges, [
+            (V(sx * 0.150, 0.012, 1.448), (0.078, 0.074)),
+            (lerp(ua, el, 0.06) + V(sx * 0.012, 0, 0.004), (0.086, 0.080)),
+            (lerp(ua, el, 0.38), (0.076, 0.073)),
+            (lerp(ua, el, 0.78), (0.066, 0.063)),
+            (el, (0.061, 0.059)),
+            (lerp(el, wr, 0.30), (0.062, 0.056)),
+            (lerp(el, wr, 0.70), (0.050, 0.043)),
+            (lerp(el, wr, 0.93), (0.045, 0.037)),
+        ])
+        edges.append((shoulder_line, arm[0]))
+        hip, kn, an = J[s + "UpperLeg"], J[s + "LowerLeg"], J[s + "Foot"]
+        leg = chain(nodes, edges, [
+            (hip + V(sx * 0.005, 0, -0.03), (0.098, 0.100)),
+            (lerp(hip, kn, 0.30), (0.088, 0.092)),
+            (lerp(hip, kn, 0.65), (0.074, 0.078)),
+            (lerp(hip, kn, 0.95), (0.064, 0.066)),
+            (lerp(kn, an, 0.15), (0.060, 0.064)),
+            (lerp(kn, an, 0.40) + V(0, 0.008, 0), (0.062, 0.068)),
+            (lerp(kn, an, 0.62), (0.055, 0.058)),
+            (lerp(kn, an, 0.72), (0.058, 0.060)),     # blousing over the boot
+        ])
+        edges.append((pelvis, leg[0]))
+    body = skin_object("Operator_Body", nodes, edges, subdiv=2)
+    return body
+
+
+# ----------------------------------------------------------------------------
+# Generic gear geometry
+# ----------------------------------------------------------------------------
+from mathutils.bvhtree import BVHTree  # noqa: E402
+
+PARTS = {}          # group name -> list of objects (joined at the end)
+
+
+def put(group, obj, mat):
+    obj.data.materials.clear()
+    obj.data.materials.append(get_mat(mat))
+    PARTS.setdefault(group, []).append(obj)
+    return obj
+
+
+def get_mat(name):
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m = bpy.data.materials.new(name)
+    return m
+
+
+def rbox(name, center, size, rot=(0, 0, 0), bevel=0.004, segs=2, basis=None, subdiv=0):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        v.co = V(v.co.x * size[0], v.co.y * size[1], v.co.z * size[2])
+    obj = mesh_from_bm(name, bm, smooth=False)
+    if bevel > 0:
+        b = obj.modifiers.new("Bev", "BEVEL")
+        b.width = min(bevel, min(size) * 0.45)
+        b.segments = segs
+        b.limit_method = "NONE"
+        b.harden_normals = False
+    if subdiv:
+        s = obj.modifiers.new("Sub", "SUBSURF")
+        s.levels = subdiv
+    apply_modifiers(obj)
+    obj.data.shade_smooth()
+    m = basis if basis is not None else Matrix.Identity(3)
+    if basis is None:
+        from mathutils import Euler
+        m = Euler(rot, "XYZ").to_matrix()
+    obj.data.transform(Matrix.Translation(center) @ m.to_4x4())
+    return obj
+
+
+def cyl(name, p0, p1, r, segs=12, r1=None, cap=True, bevel=0.0):
+    d = p1 - p0
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=cap, cap_tris=False, segments=segs,
+                          radius1=r, radius2=r if r1 is None else r1, depth=d.length)
+    obj = mesh_from_bm(name, bm, smooth=True)
+    if bevel > 0:
+        b = obj.modifiers.new("Bev", "BEVEL")
+        b.width = bevel
+        b.segments = 2
+        b.limit_method = "ANGLE"
+        apply_modifiers(obj)
+    q = d.normalized().to_track_quat("Z", "Y")
+    obj.data.transform(Matrix.Translation((p0 + p1) * 0.5) @ q.to_matrix().to_4x4())
+    obj.data.shade_smooth()
+    return obj
+
+
+def grid_obj(name, pts, thick=0.0, closed_u=False, offset=1.0, smooth=True, bevel=0.0):
+    """pts: 2D list [v][u] of Vectors -> quad surface, optional solidify."""
+    nv, nu = len(pts), len(pts[0])
+    bm = bmesh.new()
+    vs = [[bm.verts.new(p) for p in row] for row in pts]
+    ucount = nu if closed_u else nu - 1
+    for j in range(nv - 1):
+        for i in range(ucount):
+            i2 = (i + 1) % nu
+            bm.faces.new((vs[j][i], vs[j][i2], vs[j + 1][i2], vs[j + 1][i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    obj = mesh_from_bm(name, bm, smooth=smooth)
+    if thick > 0:
+        so = obj.modifiers.new("Sol", "SOLIDIFY")
+        so.thickness = thick
+        so.offset = offset
+        so.use_rim = True
+        so.use_even_offset = True
+    if bevel > 0:
+        b = obj.modifiers.new("Bev", "BEVEL")
+        b.width = bevel
+        b.segments = 2
+        b.limit_method = "ANGLE"
+        b.angle_limit = math.radians(50)
+    apply_modifiers(obj)
+    obj.data.shade_smooth()
+    return obj
+
+
+class Wrap:
+    """Ray-cast wrapper around a body mesh: point on the surface at (theta, z)
+    measured around a vertical axis. theta=0 is the front (-Y), +pi/2 is the
+    character's left (+X)."""
+
+    def __init__(self, obj, cy=0.012):
+        dg = bpy.context.evaluated_depsgraph_get()
+        self.bvh = BVHTree.FromObject(obj, dg)
+        self.cy = cy
+
+    def dir(self, th):
+        return V(math.sin(th), -math.cos(th), 0.0)
+
+    def surf(self, th, z, off=0.0, cx=0.0, cy=None):
+        o = V(cx, self.cy if cy is None else cy, z)
+        d = self.dir(th)
+        hit = self.bvh.ray_cast(o, d, 0.6)
+        if hit[0] is None:
+            return o + d * (0.12 + off)
+        return hit[0] + d * off
+
+    def radius(self, th, z, cx=0.0, cy=None):
+        o = V(cx, self.cy if cy is None else cy, z)
+        return (self.surf(th, z, 0.0, cx, cy) - o).length
+
+
+def smooth_ring(vals, passes=2):
+    v = list(vals)
+    n = len(v)
+    for _ in range(passes):
+        v = [(v[(i - 1) % n] + 2 * v[i] + v[(i + 1) % n]) / 4 for i in range(n)]
+    return v
+
+
+def band(name, w, z0, z1, off, thick, th0=-math.pi, th1=math.pi, nu=48, nv=3,
+         closed=True, cx=0.0, cy=None, smooth_passes=3, min_r=None, max_r=None):
+    """A strap / band hugging the body between heights z0..z1."""
+    rows = []
+    for j in range(nv):
+        z = lerp(z0, z1, j / (nv - 1))
+        ths = [lerp(th0, th1, i / (nu if closed else nu - 1)) for i in range(nu)]
+        rs = [w.radius(t, z, cx, cy) for t in ths]
+        rs = smooth_ring(rs, smooth_passes) if closed else rs
+        if min_r:
+            rs = [max(r, min_r) for r in rs]
+        if max_r:
+            rs = [min(r, max_r) for r in rs]
+        o = V(cx, w.cy if cy is None else cy, z)
+        rows.append([o + w.dir(t) * (r + off) for t, r in zip(ths, rs)])
+    return grid_obj(name, rows, thick=thick, closed_u=closed)
+
+
+# ----------------------------------------------------------------------------
+# Head: balaclava, ballistic glasses
+# ----------------------------------------------------------------------------
+HEAD_C = V(0.0, 0.004, 1.680)
+HEAD_R = V(0.079, 0.100, 0.112)
+
+
+def _g(x, s):
+    return math.exp(-(x * x) / (2 * s * s))
+
+
+def build_balaclava():
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=20, radius=1.0)
+    for v in bm.verts:
+        x, y, z = v.co
+        f = -y                                   # +f = face side
+        sx = 1.0 - 0.18 * max(0.0, -z) ** 1.4    # jaw tapers
+        sx *= 1.0 - 0.06 * max(0.0, f) * max(0.0, -z)
+        px, py, pz = x * HEAD_R.x * sx, y * HEAD_R.y, z * HEAD_R.z
+        if f > 0:                                # flatten the face plane a bit
+            py = -min(-py, HEAD_R.y * (0.86 + 0.14 * (1 - abs(x))))
+        if z < -0.3:                             # chin forward
+            py -= 0.012 * f * min(1.0, (-z - 0.3) * 2)
+        if f < 0 and z > -0.4:                   # fuller back of skull
+            py += 0.008 * (-f)
+        face = max(0.0, f) ** 3
+        nose = 0.024 * _g(x, 0.13) * _g(z + 0.10, 0.17) * face
+        brow = 0.010 * _g(z - 0.18, 0.08) * _g(x, 0.45) * face
+        cheek = 0.008 * _g(abs(x) - 0.45, 0.15) * _g(z + 0.15, 0.12) * face
+        eye = -0.009 * _g(abs(x) - 0.36, 0.13) * _g(z - 0.07, 0.08) * face
+        mouth = -0.004 * _g(x, 0.25) * _g(z + 0.42, 0.06) * face
+        py -= nose + brow + cheek + eye + mouth
+        if z < -0.80:                            # below the jaw: neck tube
+            t = min(1.0, (-z - 0.80) / 0.2)
+            ang = math.atan2(y, x)
+            px = lerp(px, 0.066 * math.cos(ang), t)
+            py = lerp(py, 0.070 * math.sin(ang) + 0.012, t)
+            pz = lerp(pz, -0.215, t)
+        v.co = V(px, py, pz) + HEAD_C
+    for v in bm.verts:                           # bunching rolls at the neck
+        if v.co.z < HEAD_C.z - 0.13:
+            d = V(v.co.x, v.co.y - 0.012, 0)
+            if d.length > 1e-4:
+                k = 0.003 * math.sin((v.co.z - 1.45) * 260) * (1 + 0.5 * math.sin(math.atan2(d.y, d.x) * 3))
+                v.co += d.normalized() * k
+    return mesh_from_bm("Head_Balaclava", bm)
+
+
+def build_glasses():
+    rows = []
+    for j in range(4):
+        z = HEAD_C.z + lerp(-0.004, 0.034, j / 3)
+        row = []
+        for i in range(21):
+            u = lerp(-1.05, 1.05, i / 20)
+            x = math.sin(u) * (HEAD_R.x + 0.011) * 1.05
+            y = HEAD_C.y - math.cos(u) * (HEAD_R.y * 0.93 + 0.012) - 0.006
+            y -= 0.004 * _g(u, 0.5)
+            z2 = z - 0.010 * _g(u, 0.18) * (1 - j / 3)      # nose notch
+            row.append(V(x, y, z2))
+        rows.append(row)
+    parts = [grid_obj("Face_Glasses", rows, thick=0.0025, offset=0.0)]
+    for sx in (1, -1):
+        parts.append(cyl("Face_Glasses_arm", V(sx * 0.083, HEAD_C.y - 0.045, HEAD_C.z + 0.018),
+                         V(sx * 0.084, HEAD_C.y + 0.045, HEAD_C.z + 0.010), 0.0032, segs=6))
+    return parts
+
+
+# ----------------------------------------------------------------------------
+# Helmet (high-cut shell, side rails, NVG shroud, counterweight) + headset
+# ----------------------------------------------------------------------------
+HELM_C = V(0.0, 0.010, 1.698)
+HELM_R = V(0.112, 0.130, 0.126)
+
+
+def helm_point(th, el, off=0.0):
+    """th around (0 = front), el = elevation (0..pi/2) on the shell ellipsoid."""
+    c = math.cos(el)
+    return HELM_C + V(math.sin(th) * c * (HELM_R.x + off),
+                      -math.cos(th) * c * (HELM_R.y + off),
+                      math.sin(el) * (HELM_R.z + off))
+
+
+def helm_cut(th):
+    a = abs(math.atan2(math.sin(th), math.cos(th)))     # 0 front .. pi back
+    zc = 0.050 - 0.028 * (a / math.pi) - 0.010 * _g(a - math.pi / 2, 0.42)
+    zc += 0.022 * _g(a - 1.62, 0.30)                       # high cut over the ears
+    return zc
+
+
+def helm_el(th, extra=0.0):
+    return math.asin(max(-0.9, min(0.99, helm_cut(th) / HELM_R.z))) + extra
+
+
+def build_helmet():
+    nu, nv = 56, 12
+    rows = []
+    for j in range(nv):
+        row = []
+        for i in range(nu):
+            th = -math.pi + 2 * math.pi * i / nu
+            el = lerp(helm_el(th), math.pi / 2 * 0.985, (j / (nv - 1)) ** 0.85)
+            row.append(helm_point(th, el))
+        rows.append(row)
+    parts = [grid_obj("Helmet_Shell", rows, thick=0.011, closed_u=True, offset=1.0, bevel=0.003)]
+    parts.append(rbox("Helmet_Top", HELM_C + V(0, 0, HELM_R.z + 0.006), (0.04, 0.04, 0.006), bevel=0.002))
+    for sx in (1, -1):                            # side rails
+        rows = []
+        for j in range(2):
+            row = []
+            for i in range(12):
+                th = sx * lerp(0.62, 2.35, i / 11)
+                row.append(helm_point(th, helm_el(th, lerp(0.10, 0.36, j)), 0.0185))
+            rows.append(row)
+        parts.append(grid_obj("Helmet_Rail", rows, thick=0.009, offset=0.0, bevel=0.002))
+        for k in range(5):
+            th = sx * lerp(0.75, 2.2, k / 4)
+            p = helm_point(th, helm_el(th, 0.23), 0.024)
+            q = (p - HELM_C).normalized().to_track_quat("Z", "Y").to_matrix()
+            parts.append(rbox("Helmet_RailBolt", p, (0.008, 0.008, 0.006), basis=q, bevel=0.002))
+    p = helm_point(0.0, helm_el(0.0, 0.16), 0.012)          # NVG shroud + mount
+    tilt = (math.radians(-20), 0, 0)
+    parts.append(rbox("Helmet_Shroud", p, (0.060, 0.018, 0.045), rot=tilt, bevel=0.004))
+    parts.append(rbox("Helmet_NVGMount", p + V(0, -0.022, 0.006), (0.032, 0.026, 0.030), rot=tilt, bevel=0.004))
+    parts.append(cyl("Helmet_NVGKnob", p + V(-0.022, -0.024, 0.006), p + V(0.022, -0.024, 0.006), 0.007, segs=10))
+    for th, el, sz in ((0.0, 1.38, (0.075, 0.10)), (0.0, 0.95, (0.07, 0.06)), (math.pi, 0.85, (0.08, 0.06))):
+        pc = helm_point(th, el, 0.012)
+        q = (pc - HELM_C).normalized().to_track_quat("Z", "Y").to_matrix()
+        parts.append(rbox("Helmet_Velcro", pc, (sz[0], sz[1], 0.004), basis=q, bevel=0.002))
+    pc = helm_point(math.pi, 0.38, 0.030)
+    parts.append(rbox("Helmet_Counterweight", pc, (0.085, 0.034, 0.060),
+                      rot=(math.radians(-18), 0, 0), bevel=0.008, subdiv=1))
+    hs = []
+    ear_z = HEAD_C.z - 0.010
+    for sx in (1, -1):
+        c = V(sx * (HEAD_R.x + 0.020), HEAD_C.y + 0.012, ear_z)
+        hs.append(cyl("Headset_Cup", c - V(sx * 0.016, 0, 0), c + V(sx * 0.020, 0, 0), 0.043, segs=20, r1=0.038, bevel=0.004))
+        hs.append(cyl("Headset_Cushion", c - V(sx * 0.024, 0, 0), c - V(sx * 0.012, 0, 0), 0.040, segs=20, bevel=0.003))
+        hs.append(rbox("Headset_Arm", c + V(sx * 0.010, 0, 0.055), (0.012, 0.022, 0.060),
+                       rot=(0, sx * math.radians(-12), 0), bevel=0.003))
+        hs.append(rbox("Headset_Grille", c + V(sx * 0.021, 0, 0), (0.004, 0.040, 0.032), bevel=0.0015))
+    c = V(HEAD_R.x + 0.03, HEAD_C.y - 0.02, ear_z - 0.01)
+    pts = [c, c + V(-0.004, -0.045, -0.018), c + V(-0.025, -0.085, -0.035),
+           V(0.025, HEAD_C.y - 0.112, HEAD_C.z - 0.058)]
+    for a, b in zip(pts[:-1], pts[1:]):
+        hs.append(cyl("Headset_Boom", a, b, 0.004, segs=8))
+    hs.append(cyl("Headset_Mic", pts[-1] + V(0.010, 0, 0), pts[-1] - V(0.018, 0, 0), 0.010, segs=12, bevel=0.003))
+    return parts, hs
+
+
+# ----------------------------------------------------------------------------
+# Gloves and boots
+# ----------------------------------------------------------------------------
+def build_gloves():
+    out = []
+    for s, frame_key in (("Left", "_hand_frame"), ("Right", "_hand_frame_R")):
+        hx, hy, hz = J[frame_key]
+        wr = J[s + "Hand"]
+        basis = Matrix((hx, hy, hz)).transposed()
+        palm = rbox("Glove_Palm", wr + hx * 0.050 - hz * 0.002, (0.098, 0.084, 0.030),
+                    basis=basis, bevel=0.012, segs=2, subdiv=1)
+        nodes, edges = [], []
+        radii = {"Index": 0.0105, "Middle": 0.0108, "Ring": 0.0102, "Little": 0.0090}
+        for f, r in radii.items():
+            chain(nodes, edges, [(J[f"{s}{f}Proximal"] - hx * 0.012, (r, r)),
+                                 (J[f"{s}{f}Intermediate"], (r * 0.97, r * 0.95)),
+                                 (J[f"{s}{f}Distal"], (r * 0.92, r * 0.90)),
+                                 (J[f"{s}{f}Tip"] - (J[f"{s}{f}Tip"] - J[f"{s}{f}Distal"]).normalized() * 0.006,
+                                  (r * 0.82, r * 0.80))])
+        chain(nodes, edges, [(J[s + "ThumbMetacarpal"], (0.016, 0.014)),
+                             (J[s + "ThumbProximal"], (0.0125, 0.012)),
+                             (J[s + "ThumbDistal"], (0.0115, 0.011)),
+                             (J[s + "ThumbTip"] - (J[s + "ThumbTip"] - J[s + "ThumbDistal"]).normalized() * 0.007,
+                              (0.0098, 0.0095))])
+        fingers = skin_object("Glove_Fingers", nodes, edges, subdiv=1)
+        cuff = cyl("Glove_Cuff", wr - hx * 0.055, wr + hx * 0.020, 0.043, segs=16, r1=0.040, bevel=0.003)
+        knuckle = rbox("Glove_Knuckle", wr + hx * 0.088 - hz * 0.019, (0.026, 0.074, 0.010),
+                       basis=basis, bevel=0.004, subdiv=1)
+        strap = rbox("Glove_Strap", wr + hx * 0.004 - hz * 0.026, (0.024, 0.060, 0.006),
+                     basis=basis, bevel=0.002)
+        out.append((s, [palm, fingers, cuff, knuckle, strap]))
+    return out
+
+
+def build_boots():
+    out = []
+    for sx in (1, -1):
+        x0 = 0.112 * sx
+        parts = [cyl("Boot_Shaft", V(x0, 0.028, 0.07), V(x0, 0.030, 0.240), 0.056, r1=0.052, segs=20),
+                 rbox("Boot_Foot", V(x0 + 0.006 * sx, -0.050, 0.066), (0.100, 0.255, 0.078), bevel=0.034, subdiv=2),
+                 rbox("Boot_Heel", V(x0, 0.050, 0.070), (0.086, 0.075, 0.100), bevel=0.034, subdiv=2)]
+        join(parts)
+        up = parts[0]
+        r = up.modifiers.new("Rem", "REMESH")
+        r.mode = "VOXEL"
+        r.voxel_size = 0.0055
+        apply_modifiers(up)
+        for v in up.data.vertices:              # taper the toe box, sit on the sole
+            if v.co.y < -0.06:
+                k = min(1.0, (-0.06 - v.co.y) / 0.14)
+                v.co.z = 0.032 + (v.co.z - 0.032) * (1 - 0.42 * k)
+                v.co.x = x0 + sx * 0.008 * k + (v.co.x - x0 - sx * 0.008 * k) * (1 - 0.18 * k * k)
+            v.co.z = max(v.co.z, 0.032 + max(0.0, -0.13 - v.co.y) * 0.18)
+            f = max(0.0, 1.0 - (v.co.z - 0.032) / 0.035)
+            v.co.x = x0 + (v.co.x - x0) * (1 + 0.16 * f)
+            v.co.y = -0.05 + (v.co.y + 0.05) * (1 + 0.06 * f)
+        d = up.modifiers.new("Dec", "DECIMATE")
+        d.ratio = 0.9
+        apply_modifiers(up)
+        target = 1300
+        tri = sum(len(p.vertices) - 2 for p in up.data.polygons)
+        d = up.modifiers.new("Dec", "DECIMATE")
+        d.ratio = min(1.0, target / max(tri, 1))
+        sm = up.modifiers.new("Smo", "SMOOTH")
+        sm.factor = 0.5
+        sm.iterations = 3
+        apply_modifiers(up)
+        up.data.shade_smooth()
+        up.name = "Boot_Upper"
+        # sole: outline grid, solidified
+        rows = []
+        for j in range(16):
+            t = j / 15
+            y = lerp(0.080, -0.186, t)
+            hw = 0.034 + 0.009 * _g(t - 0.66, 0.18) - 0.004 * _g(t - 0.38, 0.1)
+            hw *= 1.0 - 0.55 * max(0.0, t - 0.88) / 0.12 * max(0.0, t - 0.88) / 0.12
+            hw *= 1.0 - 0.25 * max(0.0, 0.08 - t) / 0.08
+            cx = x0 + sx * 0.010 * t
+            rows.append([V(cx + hw * lerp(-1, 1, i / 6), y, 0.008 + max(0.0, t - 0.82) * 0.12) for i in range(7)])
+        sole = grid_obj("Boot_Sole", rows, thick=0.026, offset=1.0, bevel=0.004)
+        lugs = []
+        for j in range(10):
+            for i in (-1, 1):
+                t = (j + 0.5) / 10
+                y = lerp(0.085, -0.17, t)
+                if 0.33 < t < 0.45:
+                    continue
+                hw = 0.020 + 0.006 * _g(t - 0.68, 0.18)
+                lugs.append(rbox("Boot_Lug", V(x0 + sx * 0.010 * t + i * hw, y, 0.004 + max(0.0, t - 0.82) * 0.12),
+                                 (0.030, 0.014, 0.009), rot=(0, 0, i * math.radians(28)), bevel=0.0))
+        join(lugs)
+        # speed-lace hooks
+        hooks = []
+        for k in range(4):
+            z = 0.13 + k * 0.03
+            for i in (-1, 1):
+                hooks.append(rbox("Boot_Hook", V(x0 + i * 0.022, -0.026, z), (0.008, 0.010, 0.008), bevel=0.002))
+        join(hooks)
+        out.append((sx, [up, sole, lugs[0], hooks[0]]))
+    return out
+
+
+def join(objs):
+    if len(objs) < 2:
+        return objs[0]
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.join()
+    return objs[0]
+
+
+# ----------------------------------------------------------------------------
+# Plate carrier, belt rig, holster, knee pads, uniform details
+# ----------------------------------------------------------------------------
+CARRIER_OFF = 0.014
+PLATE_T = 0.024
+
+
+def tangent_basis(w, th, z, cx=0.0, cy=None):
+    """Local frame on the body surface: x = around (tangent), y = outward, z = up."""
+    n = w.dir(th)
+    t = V(math.cos(th), math.sin(th), 0.0)
+    return Matrix((t, n, V(0, 0, 1))).transposed()
+
+
+def on_body(name, w, th, z, off, size, cx=0.0, cy=None, bevel=0.004, subdiv=0, tilt=0.0):
+    p = w.surf(th, z, off + size[1] * 0.5, cx, cy)
+    b = tangent_basis(w, th, z)
+    if tilt:
+        from mathutils import Euler
+        b = b @ Euler((tilt, 0, 0), "XYZ").to_matrix()
+    return rbox(name, p, size, basis=b, bevel=bevel, subdiv=subdiv)
+
+
+def build_carrier(w):
+    G = []
+    A = []                                    # webbing/cordura (Armor)
+    # plates (front sits lower on the belly, back higher)
+    front = band("Carrier_Front", w, 1.095, 1.430, CARRIER_OFF, PLATE_T, -0.66, 0.66, nu=18, nv=7,
+                 closed=False)
+    back = band("Carrier_Back", w, 1.110, 1.450, CARRIER_OFF, PLATE_T, math.pi - 0.66, math.pi + 0.66,
+                nu=18, nv=7, closed=False)
+    flatten(front, -1)
+    flatten(back, 1)
+    A += [front, back]
+    # cummerbunds
+    for sx in (1, -1):
+        A.append(band("Carrier_Cummerbund", w, 1.075, 1.245, 0.008, 0.012,
+                      sx * 0.58, sx * (math.pi - 0.58), nu=16, nv=4, closed=False))
+        for r in range(3):                     # MOLLE rows on the cummerbund
+            z0 = 1.090 + r * 0.050
+            A.append(band("Carrier_Molle", w, z0, z0 + 0.025, 0.020, 0.003,
+                          sx * 0.75, sx * (math.pi - 0.75), nu=12, nv=2, closed=False))
+    # MOLLE on the back plate
+    for r in range(5):
+        z0 = 1.140 + r * 0.050
+        A.append(band("Carrier_Molle", w, z0, z0 + 0.025, CARRIER_OFF + PLATE_T + 0.0005, 0.003,
+                      math.pi - 0.55, math.pi + 0.55, nu=12, nv=2, closed=False))
+    # shoulder straps
+    for sx in (1, -1):
+        rows = []
+        for xo in (-0.034, 0.034):
+            row = []
+            for k in range(11):
+                a = lerp(0.0, math.pi, k / 10)
+                d = V(0, -math.cos(a), math.sin(a))
+                o = V(sx * 0.105 + xo, 0.010, 1.34)
+                hit = w.bvh.ray_cast(o, d, 0.5)
+                p = hit[0] if hit[0] is not None else o + d * 0.15
+                p = p + d * (0.010 + 0.006 * math.sin(a))
+                row.append(p)
+            rows.append(row)
+        A.append(grid_obj("Carrier_Strap", rows, thick=0.010, offset=1.0, bevel=0.002))
+    # triple mag shingle on the front
+    for i, x in enumerate((-0.082, 0.0, 0.082)):
+        th = x / 0.175
+        A.append(on_body("Pouch_Mag", w, th, 1.165, CARRIER_OFF + PLATE_T, (0.072, 0.034, 0.120),
+                         bevel=0.006, subdiv=1))
+        G.append(on_body("Mag_Body", w, th, 1.248, CARRIER_OFF + PLATE_T + 0.004, (0.062, 0.022, 0.050),
+                         bevel=0.003, tilt=math.radians(-6)))
+        A.append(on_body("Pouch_Bungee", w, th, 1.262, CARRIER_OFF + PLATE_T + 0.018, (0.012, 0.006, 0.030),
+                         bevel=0.002))
+    # admin pouch with a blank velcro ID panel
+    A.append(on_body("Pouch_Admin", w, 0.0, 1.320, CARRIER_OFF + PLATE_T, (0.185, 0.024, 0.090),
+                     bevel=0.008, subdiv=1))
+    A.append(on_body("Carrier_Velcro", w, 0.0, 1.330, CARRIER_OFF + PLATE_T + 0.022, (0.110, 0.004, 0.055),
+                     bevel=0.002))
+    # radio on the left cummerbund + antenna, PTT on the chest
+    G.append(on_body("Radio_Body", w, 1.42, 1.170, 0.024, (0.060, 0.038, 0.125), bevel=0.006))
+    A.append(on_body("Pouch_Radio", w, 1.42, 1.150, 0.020, (0.068, 0.034, 0.105), bevel=0.006, subdiv=1))
+    rtop = w.surf(1.42, 1.235, 0.045)
+    G.append(cyl("Radio_Antenna", rtop + V(0.006, 0.0, 0.0), rtop + V(0.025, 0.06, 0.22), 0.0045, r1=0.003, segs=8))
+    G.append(cyl("Radio_Knob", rtop + V(-0.012, 0, 0), rtop + V(-0.012, 0, 0.018), 0.0085, segs=10, bevel=0.002))
+    G.append(on_body("Radio_PTT", w, -0.38, 1.375, CARRIER_OFF + PLATE_T, (0.040, 0.020, 0.050), bevel=0.006))
+    # tourniquet on the right strap, drag handle, back zip panel
+    A.append(on_body("Pouch_TQ", w, -0.48, 1.330, CARRIER_OFF + PLATE_T, (0.045, 0.040, 0.095), bevel=0.012, subdiv=1))
+    A.append(on_body("Carrier_ZipPanel", w, math.pi, 1.250, CARRIER_OFF + PLATE_T + 0.004, (0.240, 0.030, 0.240),
+                     bevel=0.012, subdiv=1))
+    A.append(on_body("Carrier_Handle", w, math.pi, 1.410, CARRIER_OFF + PLATE_T, (0.090, 0.022, 0.025), bevel=0.008))
+    return A, G
+
+
+def flatten(obj, side, k=0.75):
+    """Pull a plate toward a gentle single-curve arc (rigid plate look)."""
+    ys = [v.co.y for v in obj.data.vertices]
+    ref = min(ys) if side < 0 else max(ys)
+    for v in obj.data.vertices:
+        arc = ref - side * 2.2 * v.co.x * v.co.x
+        if side < 0:
+            target = arc + (v.co.y - ref) * 0.25
+        else:
+            target = arc + (v.co.y - ref) * 0.25
+        if abs(v.co.x) < 0.17:
+            v.co.y = lerp(v.co.y, target, k * (1 - (abs(v.co.x) / 0.17) ** 4))
+
+
+def build_belt_rig(w):
+    A, G = [], []
+    A.append(band("Belt", w, 0.935, 0.992, 0.012, 0.014, nu=48, nv=3))
+    for r in range(1):
+        A.append(band("Belt_Molle", w, 0.950, 0.975, 0.0265, 0.003, 0.45, math.pi - 0.3, nu=14, nv=2, closed=False))
+        A.append(band("Belt_Molle", w, 0.950, 0.975, 0.0265, 0.003, -math.pi + 0.3, -0.45, nu=14, nv=2, closed=False))
+    G.append(on_body("Belt_Buckle", w, 0.0, 0.963, 0.026, (0.070, 0.012, 0.046), bevel=0.004))
+    A.append(on_body("Pouch_Pistol", w, 0.62, 0.930, 0.030, (0.050, 0.030, 0.095), bevel=0.006, subdiv=1))
+    A.append(on_body("Pouch_Pistol", w, 0.86, 0.930, 0.030, (0.050, 0.030, 0.095), bevel=0.006, subdiv=1))
+    A.append(on_body("Pouch_Dump", w, 2.25, 0.925, 0.030, (0.120, 0.060, 0.150), bevel=0.020, subdiv=2))
+    A.append(on_body("Pouch_IFAK", w, math.pi, 0.950, 0.030, (0.150, 0.065, 0.100), bevel=0.016, subdiv=1))
+    # drop-leg holster on the right thigh
+    lx, ly = -0.112, 0.010
+    A.append(rbox("Holster_Hanger", w.surf(-math.pi / 2, 0.90, 0.016), (0.010, 0.040, 0.090), bevel=0.003))
+    A.append(band("Holster_Platform", w, 0.660, 0.840, 0.006, 0.008, -1.95, -1.15, nu=8, nv=4, closed=False,
+                  cx=lx, cy=ly))
+    for z in (0.700, 0.790):
+        A.append(band("Holster_ThighStrap", w, z, z + 0.028, 0.003, 0.004, nu=24, nv=2, cx=lx, cy=ly))
+    hp = w.surf(-math.pi / 2, 0.735, 0.044, lx, ly)
+    G.append(rbox("Holster_Shell", hp + V(0, -0.006, 0), (0.042, 0.072, 0.175),
+                  rot=(math.radians(-8), 0, 0), bevel=0.010, subdiv=1))
+    G.append(rbox("Pistol_Grip", hp + V(0, 0.010, 0.120), (0.030, 0.048, 0.080),
+                  rot=(math.radians(14), 0, 0), bevel=0.006, subdiv=1))
+    G.append(rbox("Pistol_Slide", hp + V(0, -0.014, 0.090), (0.026, 0.060, 0.022),
+                  rot=(math.radians(-8), 0, 0), bevel=0.003))
+    # knee pads
+    for sx in (1, -1):
+        kx, ky = 0.106 * sx, 0.006
+        A.append(band("KneePad_Shell", w, 0.455, 0.575, 0.010, 0.020, -0.95, 0.95, nu=12, nv=6, closed=False,
+                      cx=kx, cy=ky))
+        for z in (0.475, 0.545):
+            A.append(band("KneePad_Strap", w, z, z + 0.022, 0.002, 0.004, nu=24, nv=2, cx=kx, cy=ky))
+    return A, G
+
+
+def build_uniform_details(w):
+    C = []
+    C.append(band("Shirt_Collar", w, 1.470, 1.540, 0.005, 0.009, nu=28, nv=3, max_r=0.085))
+    for sx in (1, -1):
+        s = "Left" if sx > 0 else "Right"
+        ua, el = J[s + "UpperArm"], J[s + "LowerArm"]
+        ax = (el - ua).normalized()
+        outv = V(sx, 0, 0)
+        outv = (outv - ax * outv.dot(ax)).normalized()
+        b = Matrix((ax.cross(outv), outv, ax)).transposed()
+        # sleeve pocket with a blank velcro field (no faction patch)
+        c = ua + ax * 0.10 + outv * 0.064
+        C.append(rbox("Sleeve_Pocket", c, (0.085, 0.016, 0.110), basis=b, bevel=0.008, subdiv=1))
+        C.append(rbox("Sleeve_Flap", c + ax * 0.045 + outv * 0.010, (0.088, 0.010, 0.032), basis=b, bevel=0.004))
+        # elbow pad (integrated combat-shirt style)
+        bk = V(0, 1, 0)
+        bk = (bk - ax * bk.dot(ax)).normalized()
+        b2 = Matrix((ax.cross(bk), bk, ax)).transposed()
+        C.append(rbox("Sleeve_ElbowPad", el + bk * 0.044, (0.070, 0.016, 0.085), basis=b2, bevel=0.010, subdiv=1))
+    # cargo pocket on the left thigh, pants side pocket on the right
+    C.append(rbox("Pants_Cargo", w.surf(math.pi / 2, 0.705, 0.018, 0.106, 0.008), (0.024, 0.140, 0.165),
+                  bevel=0.010, subdiv=1))
+    C.append(rbox("Pants_CargoFlap", w.surf(math.pi / 2, 0.785, 0.030, 0.106, 0.008), (0.012, 0.148, 0.045),
+                  bevel=0.005))
+    return C
+
+
+# ----------------------------------------------------------------------------
+# Cloth folds on the body (geometry) + limb coordinates for the shaders
+# ----------------------------------------------------------------------------
+LIMBS = []
+for _s in ("Left", "Right"):
+    LIMBS += [(_s + "UpperArm", _s + "LowerArm"), (_s + "LowerArm", _s + "Hand"),
+              (_s + "UpperLeg", _s + "LowerLeg"), (_s + "LowerLeg", _s + "Foot")]
+
+
+def seg_closest(p, a, b):
+    ab = b - a
+    t = max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared))
+    return t, (a + ab * t - p).length
+
+
+def add_folds(body):
+    me = body.data
+    me.update()
+    lt = me.attributes.new("limb_t", "FLOAT", "POINT")
+    la = me.attributes.new("limb_k", "FLOAT", "POINT")
+    for v in me.vertices:
+        p = v.co.copy()
+        best = None
+        for a, b in LIMBS:
+            pa, pb = J[a], J[b]
+            t, d = seg_closest(p, pa, pb)
+            if best is None or d < best[1]:
+                best = (t, d, a, pa, pb)
+        t, d, a, pa, pb = best
+        if d > 0.12 or (p.z > 1.0 and abs(p.x) < 0.17) or (p.z > 0.86 and p.z < 1.0 and abs(p.x) < 0.07):
+            lt.data[v.index].value = 0.0
+            la.data[v.index].value = 0.0
+            continue
+        ax = (pb - pa)
+        along = (p - pa).dot(ax.normalized())          # metres along the bone
+        perp = p - (pa + ax * t)
+        side = ax.normalized().cross(V(0, 0, 1))
+        ang = math.atan2(perp.dot(side), perp.dot(V(0, 0, 1)) if "Arm" in a else perp.dot(V(0, -1, 0)))
+        is_lower = "Lower" in a
+        # fold strength: near elbows/knees and at the boot blousing
+        if "Arm" in a:
+            joint = _g(t - (0.0 if is_lower else 1.0), 0.28)
+            wrist = _g(t - 1.0, 0.12) if is_lower else 0.0
+            amp = 0.0038 * joint + 0.0025 * wrist
+        else:
+            joint = _g(t - (0.0 if is_lower else 1.0), 0.25)
+            boot = _g(t - 0.72, 0.09) if is_lower else 0.0
+            crotch = _g(t, 0.12) * 0.6 if not is_lower else 0.0
+            amp = 0.0035 * joint + 0.0050 * boot + 0.0025 * crotch
+        phase = ang * 1.3 + math.sin(ang * 2.0 + t * 7) * 0.8
+        disp = amp * math.sin(along * 95.0 + phase) * (0.65 + 0.35 * math.sin(ang * 3 + along * 20))
+        v.co = p + v.normal * disp
+        lt.data[v.index].value = along
+        la.data[v.index].value = min(1.0, amp / 0.004)
+
+
+# ----------------------------------------------------------------------------
+# Assembly
+# ----------------------------------------------------------------------------
+def build_geometry():
+    body = build_body()
+    w = Wrap(body)
+    add_folds(body)
+    put("Operator_Body", body, "Shirt")
+    # mark which surfaces are pants vs shirt by height for the material split
+    split_material(body, "Pants", lambda p: p.z < 0.965 and not (abs(p.x) > 0.24))
+    for o in build_uniform_details(w):
+        put("Operator_Body", o, "Pants" if o.name.startswith("Pants") else "Shirt")
+    for s, parts in build_gloves():
+        for o in parts:
+            put("Operator_Body", o, "Glove")
+    for sx, parts in build_boots():
+        put("Operator_Body", parts[0], "Boot")
+        put("Operator_Body", parts[1], "Rubber")
+        put("Operator_Body", parts[2], "Rubber")
+        put("Operator_Body", parts[3], "Metal")
+    A, G = build_carrier(w)
+    A2, G2 = build_belt_rig(w)
+    for o in A + A2:
+        mat = "Webbing" if ("Molle" in o.name or "Strap" in o.name or "Belt" == o.name) else "Cordura"
+        if o.name.startswith("KneePad_Shell"):
+            mat = "Rubber"
+        if "Velcro" in o.name:
+            mat = "Velcro"
+        put("Operator_Gear", o, mat)
+    for o in G + G2:
+        mat = "Polymer"
+        if o.name.startswith(("Belt_Buckle", "Pistol_Slide", "Radio_Antenna")):
+            mat = "Metal"
+        put("Operator_Gear", o, mat)
+    put("Head_Balaclava", build_balaclava(), "Balaclava")
+    for o in build_glasses():
+        put("Face_Glasses", o, "Lens" if o.name == "Face_Glasses" else "Polymer")
+    helm, hs = build_helmet()
+    for o in helm:
+        mat = "HelmetPaint"
+        if "Velcro" in o.name:
+            mat = "Velcro"
+        elif "Rail" in o.name or "NVG" in o.name or "Shroud" in o.name:
+            mat = "Polymer" if "Rail" == o.name.split("_")[-1] or "Bolt" in o.name else "Metal"
+        elif "Counterweight" in o.name:
+            mat = "Cordura"
+        put("Helmet", o, mat)
+    for o in hs:
+        put("Helmet_Headset", o, "Cushion" if "Cushion" in o.name else "Polymer")
+    return body
+
+
+def split_material(obj, mat_name, pred):
+    obj.data.materials.append(get_mat(mat_name))
+    idx = len(obj.data.materials) - 1
+    for poly in obj.data.polygons:
+        if pred(poly.center):
+            poly.material_index = idx
+
+
+# ----------------------------------------------------------------------------
+# Procedural PBR shaders (Cycles, baked into the two atlases)
+# ----------------------------------------------------------------------------
+def lin(c):
+    return tuple(((x / 255.0 + 0.055) / 1.055) ** 2.4 if x / 255.0 > 0.04045 else x / 255.0 / 12.92
+                 for x in c) + (1.0,)
+
+
+class NB:
+    """Tiny node-builder for procedural materials. All texture lookups use
+    Object coordinates; every mesh sits at the origin, so that's metres."""
+
+    def __init__(self, mat):
+        mat.use_nodes = True
+        self.t = mat.node_tree
+        self.t.nodes.clear()
+        self.out = self.n("ShaderNodeOutputMaterial")
+        self.bsdf = self.n("ShaderNodeBsdfPrincipled")
+        self.link(self.bsdf.outputs["BSDF"], self.out.inputs["Surface"])
+        self.co = self.n("ShaderNodeTexCoord").outputs["Object"]
+        self.geo = self.n("ShaderNodeNewGeometry")
+        self.normal = None
+
+    def n(self, kind, **props):
+        node = self.t.nodes.new(kind)
+        for k, v in props.items():
+            setattr(node, k, v)
+        return node
+
+    def link(self, a, b):
+        self.t.links.new(a, b)
+
+    def sock(self, node, ident, out=False):
+        for s in (node.outputs if out else node.inputs):
+            if s.identifier == ident:
+                return s
+        raise KeyError(ident)
+
+    def _in(self, sock, val):
+        if hasattr(val, "is_output") or hasattr(val, "links"):
+            self.link(val, sock)
+        else:
+            sock.default_value = val
+
+    def vec(self, scale=(1, 1, 1), offset=(0, 0, 0)):
+        m = self.n("ShaderNodeMapping")
+        self.link(self.co, m.inputs["Vector"])
+        m.inputs["Scale"].default_value = scale
+        m.inputs["Location"].default_value = offset
+        return m.outputs["Vector"]
+
+    def noise(self, scale, detail=4.0, rough=0.55, dist=0.0, vec=None, color=False):
+        t = self.n("ShaderNodeTexNoise")
+        self.link(vec if vec is not None else self.co, t.inputs["Vector"])
+        t.inputs["Scale"].default_value = scale
+        t.inputs["Detail"].default_value = detail
+        t.inputs["Roughness"].default_value = rough
+        t.inputs["Distortion"].default_value = dist
+        return t.outputs["Color" if color else "Fac"]
+
+    def voronoi(self, scale, vec=None, feature="F1", out="Distance"):
+        t = self.n("ShaderNodeTexVoronoi", feature=feature)
+        self.link(vec if vec is not None else self.co, t.inputs["Vector"])
+        t.inputs["Scale"].default_value = scale
+        return t.outputs[out]
+
+    def wave(self, scale, axis="X", dist=0.0, detail=0.0, kind="BANDS", profile="SIN", vec=None):
+        t = self.n("ShaderNodeTexWave", wave_type=kind, bands_direction=axis, wave_profile=profile)
+        self.link(vec if vec is not None else self.co, t.inputs["Vector"])
+        t.inputs["Scale"].default_value = scale
+        t.inputs["Distortion"].default_value = dist
+        t.inputs["Detail"].default_value = detail
+        return t.outputs["Fac"]
+
+    def math(self, op, a, b=0.0, clamp=False):
+        m = self.n("ShaderNodeMath", operation=op, use_clamp=clamp)
+        self._in(m.inputs[0], a)
+        self._in(m.inputs[1], b)
+        return m.outputs[0]
+
+    def ramp(self, val, lo, hi, out_lo=0.0, out_hi=1.0, smooth=True):
+        m = self.n("ShaderNodeMapRange", interpolation_type="SMOOTHSTEP" if smooth else "LINEAR", clamp=True)
+        self._in(m.inputs["Value"], val)
+        m.inputs["From Min"].default_value = lo
+        m.inputs["From Max"].default_value = hi
+        m.inputs["To Min"].default_value = out_lo
+        m.inputs["To Max"].default_value = out_hi
+        return m.outputs["Result"]
+
+    def mixc(self, fac, a, b):
+        m = self.n("ShaderNodeMix", data_type="RGBA", blend_type="MIX", clamp_factor=True)
+        self._in(self.sock(m, "Factor_Float"), fac)
+        self._in(self.sock(m, "A_Color"), a)
+        self._in(self.sock(m, "B_Color"), b)
+        return self.sock(m, "Result_Color", out=True)
+
+    def multc(self, fac, a, b):
+        m = self.n("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY", clamp_factor=True)
+        self._in(self.sock(m, "Factor_Float"), fac)
+        self._in(self.sock(m, "A_Color"), a)
+        self._in(self.sock(m, "B_Color"), b)
+        return self.sock(m, "Result_Color", out=True)
+
+    def mixf(self, fac, a, b):
+        m = self.n("ShaderNodeMix", data_type="FLOAT", clamp_factor=True)
+        self._in(self.sock(m, "Factor_Float"), fac)
+        self._in(self.sock(m, "A_Float"), a)
+        self._in(self.sock(m, "B_Float"), b)
+        return self.sock(m, "Result_Float", out=True)
+
+    def attr(self, name):
+        a = self.n("ShaderNodeAttribute", attribute_name=name)
+        return a.outputs["Fac"]
+
+    def edge(self, radius):
+        """0 on flat areas -> 1 right on a convex/concave edge (Bevel node)."""
+        b = self.n("ShaderNodeBevel", samples=8)
+        b.inputs["Radius"].default_value = radius
+        d = self.n("ShaderNodeVectorMath", operation="DOT_PRODUCT")
+        self.link(b.outputs["Normal"], d.inputs[0])
+        self.link(self.geo.outputs["Normal"], d.inputs[1])
+        return self.ramp(d.outputs["Value"], 0.995, 0.80)
+
+    def ao(self, dist=0.05):
+        a = self.n("ShaderNodeAmbientOcclusion", samples=8)
+        a.inputs["Distance"].default_value = dist
+        return a.outputs["AO"]
+
+    def bump(self, height, strength, distance=0.001):
+        b = self.n("ShaderNodeBump")
+        b.inputs["Strength"].default_value = strength
+        b.inputs["Distance"].default_value = distance
+        self._in(b.inputs["Height"], height)
+        if self.normal is not None:
+            self.link(self.normal, b.inputs["Normal"])
+        self.normal = b.outputs["Normal"]
+
+    def finish(self, color, rough, metal=0.0):
+        self._in(self.bsdf.inputs["Base Color"], color)
+        self._in(self.bsdf.inputs["Roughness"], rough)
+        self._in(self.bsdf.inputs["Metallic"], metal)
+        if self.normal is not None:
+            self.link(self.normal, self.bsdf.inputs["Normal"])
+        # metallic is also routed to emission (strength 0) so it can be baked
+        self._in(self.bsdf.inputs["Emission Color"], self._gray(metal))
+        self.bsdf.inputs["Emission Strength"].default_value = 0.0
+
+    def _gray(self, v):
+        if hasattr(v, "is_output"):
+            c = self.n("ShaderNodeCombineColor")
+            for i in range(3):
+                self.link(v, c.inputs[i])
+            return c.outputs[0]
+        return (v, v, v, 1.0)
+
+    # --- shared layers -------------------------------------------------------
+    def grime(self, color, amount=0.45, dirt=lin((58, 47, 34))):
+        """Cavity grime (AO), dust on up-facing areas, mud toward the boots."""
+        cav = self.math("SUBTRACT", 1.0, self.ao(0.035), clamp=True)
+        cav = self.math("MULTIPLY", cav, amount * 1.6, clamp=True)
+        color = self.mixc(cav, color, dirt)
+        nz = self.n("ShaderNodeSeparateXYZ")
+        self.link(self.geo.outputs["Normal"], nz.inputs[0])
+        up = self.ramp(nz.outputs["Z"], 0.35, 0.95)
+        dn = self.noise(9.0, 6.0, 0.6)
+        dust = self.math("MULTIPLY", up, self.ramp(dn, 0.42, 0.72), clamp=True)
+        color = self.mixc(self.math("MULTIPLY", dust, 0.35), color, lin((122, 108, 86)))
+        zz = self.n("ShaderNodeSeparateXYZ")
+        self.link(self.co, zz.inputs[0])
+        mud = self.math("MULTIPLY", self.ramp(zz.outputs["Z"], 0.55, 0.04),
+                        self.ramp(self.noise(6.0, 8.0, 0.65, 0.4), 0.30, 0.65), clamp=True)
+        color = self.mixc(self.math("MULTIPLY", mud, 0.75), color, lin((64, 50, 36)))
+        return color, self.math("ADD", self.math("MULTIPLY", dust, 0.08), self.math("MULTIPLY", mud, 0.12))
+
+
+def camo(nb):
+    """Original 4-tone organic camo (no real-world pattern)."""
+    v = nb.vec((1, 1, 0.75))
+    base = lin((112, 104, 80))
+    c1 = lin((92, 90, 64))
+    c2 = lin((66, 56, 42))
+    c3 = lin((132, 124, 98))
+    n1 = nb.noise(5.5, 3.0, 0.55, 1.2, vec=v)
+    n2 = nb.noise(9.0, 2.0, 0.6, 0.9, vec=nb.vec((1.1, 1.1, 0.8), (3.1, 1.7, 0.4)))
+    n3 = nb.noise(14.0, 2.0, 0.5, 0.6, vec=nb.vec((1, 1, 1), (7.2, 3.3, 9.1)))
+    col = nb.mixc(nb.ramp(n1, 0.50, 0.53), base, c1)
+    col = nb.mixc(nb.ramp(n2, 0.58, 0.61), col, c2)
+    col = nb.mixc(nb.ramp(n3, 0.62, 0.64), col, c3)
+    return col
+
+
+def fabric_bump(nb, ripstop=0.006, fold_gain=1.0):
+    # ripstop grid
+    gx = nb.wave(1.0 / ripstop / 6.0, "X", profile="SAW")
+    gz = nb.wave(1.0 / ripstop / 6.0, "Z", profile="SAW")
+    grid = nb.math("MAXIMUM", nb.ramp(gx, 0.92, 1.0), nb.ramp(gz, 0.92, 1.0))
+    nb.bump(grid, 0.12, 0.0006)
+    # random creases + compression folds from the limb attribute
+    cre = nb.noise(22.0, 3.0, 0.55, 2.5, vec=nb.vec((1, 1, 0.32)))
+    nb.bump(cre, 0.35 * fold_gain, 0.004)
+    lt = nb.attr("limb_t")
+    lk = nb.attr("limb_k")
+    ph = nb.math("ADD", nb.math("MULTIPLY", lt, 160.0), nb.math("MULTIPLY", nb.noise(30.0, 2.0), 6.0))
+    folds = nb.math("MULTIPLY", nb.math("SINE", ph), lk)
+    nb.bump(folds, 0.5 * fold_gain, 0.004)
+    nb.bump(nb.noise(150.0, 2.0, 0.5), 0.10, 0.0003)        # yarn fuzz
+
+
+def stitch_edges(nb, color, inset=0.0045, strength=0.35, dark=0.6):
+    """Seam/stitch line a few mm inside every panel edge + edge wear."""
+    e1 = nb.edge(inset)
+    e2 = nb.edge(inset * 1.5)
+    seam = nb.math("SUBTRACT", e2, e1, clamp=True)
+    dots = nb.ramp(nb.voronoi(520.0), 0.22, 0.12)
+    stitch = nb.math("MULTIPLY", nb.ramp(seam, 0.15, 0.5), dots, clamp=True)
+    nb.bump(nb.math("MULTIPLY", stitch, -1.0), strength, 0.0008)
+    color = nb.mixc(nb.math("MULTIPLY", stitch, 0.35), color, nb._gray(dark * 0.12))
+    wear = nb.math("MULTIPLY", nb.edge(0.0025), nb.ramp(nb.noise(60.0, 4.0, 0.7), 0.35, 0.65), clamp=True)
+    color = nb.mixc(nb.math("MULTIPLY", wear, 0.45), color, lin((150, 140, 118)))
+    return color, wear
+
+
+def build_materials():
+    M = {}
+
+    def mk(name):
+        m = get_mat(name)
+        return m, NB(m)
+
+    # Combat shirt / pants (camo) ---------------------------------------
+    for name, tint in (("Shirt", 1.0), ("Pants", 0.93)):
+        m, nb = mk(name)
+        col = camo(nb)
+        col = nb.multc(1.0, col, (tint, tint, tint, 1))
+        col = nb.mixc(nb.math("MULTIPLY", nb.noise(55.0, 3.0), 0.25), col, lin((96, 88, 70)))
+        fabric_bump(nb, fold_gain=1.0)
+        e = nb.edge(0.004)
+        nb.bump(nb.math("MULTIPLY", e, -0.4), 0.3, 0.001)
+        col, extra = nb.grime(col, 0.55)
+        nb.finish(col, nb.math("ADD", nb.ramp(nb.noise(40.0), 0.3, 0.7, 0.82, 0.94), extra))
+    # Gloves -----------------------------------------------------------
+    m, nb = mk("Glove")
+    col = nb.mixc(nb.ramp(nb.noise(30.0, 4.0), 0.4, 0.7), lin((52, 48, 40)), lin((74, 66, 52)))
+    nb.bump(nb.voronoi(260.0), 0.25, 0.0005)
+    nb.bump(nb.noise(60.0, 3.0, 0.6, 3.0), 0.35, 0.002)
+    col, w = stitch_edges(nb, col, 0.003)
+    col, extra = nb.grime(col, 0.6)
+    nb.finish(col, nb.math("ADD", 0.68, extra))
+    # Boots: suede upper, rubber toe rand, laces ----------------------------
+    m, nb = mk("Boot")
+    col = nb.mixc(nb.ramp(nb.noise(18.0, 6.0, 0.6), 0.35, 0.7), lin((104, 84, 60)), lin((132, 108, 78)))
+    xyz = nb.n("ShaderNodeSeparateXYZ")
+    nb.link(nb.co, xyz.inputs[0])
+    rand = nb.ramp(xyz.outputs["Z"], 0.062, 0.056)
+    col = nb.mixc(rand, col, lin((46, 38, 30)))
+    lace_zone = nb.math("MULTIPLY", nb.ramp(xyz.outputs["Y"], 0.0, -0.035),
+                        nb.ramp(xyz.outputs["Z"], 0.085, 0.105), clamp=True)
+    laces = nb.wave(26.0, "Z", profile="SIN")
+    col = nb.mixc(nb.math("MULTIPLY", lace_zone, 0.85), col, lin((36, 32, 28)))
+    nb.bump(nb.math("MULTIPLY", lace_zone, laces), 0.6, 0.002)
+    nb.bump(nb.noise(140.0, 4.0, 0.7), 0.25, 0.0006)
+    col, extra = nb.grime(col, 0.7)
+    nb.finish(col, nb.math("ADD", nb.mixf(rand, 0.9, 0.7), extra))
+    # Rubber ------------------------------------------------------------
+    m, nb = mk("Rubber")
+    col = nb.mixc(nb.ramp(nb.noise(40.0), 0.3, 0.7), lin((26, 26, 25)), lin((40, 39, 36)))
+    nb.bump(nb.noise(300.0, 2.0), 0.15, 0.0004)
+    col, w = stitch_edges(nb, col, 0.004, 0.1)
+    col, extra = nb.grime(col, 0.8)
+    nb.finish(col, nb.math("ADD", 0.72, extra))
+    # Metal (parkerized steel / alu) ------------------------------------
+    m, nb = mk("Metal")
+    e = nb.math("MULTIPLY", nb.edge(0.0018), nb.ramp(nb.noise(80.0, 4.0, 0.7), 0.3, 0.6), clamp=True)
+    col = nb.mixc(e, lin((52, 52, 50)), lin((150, 150, 146)))
+    col = nb.mixc(nb.math("MULTIPLY", nb.ramp(nb.noise(25.0), 0.5, 0.8), 0.3), col, lin((70, 58, 44)))
+    nb.bump(nb.noise(200.0, 3.0), 0.12, 0.0004)
+    nb.finish(col, nb.mixf(e, 0.48, 0.30), nb.mixf(e, 0.75, 1.0))
+    # Cordura gear (ranger green) ---------------------------------------
+    for name, base, alt in (("Cordura", (78, 82, 62), (94, 96, 74)), ("Webbing", (70, 74, 56), (86, 88, 68))):
+        m, nb = mk(name)
+        col = nb.mixc(nb.ramp(nb.noise(16.0, 5.0, 0.6), 0.35, 0.70), lin(base), lin(alt))
+        nb.bump(nb.noise(35.0, 3.0, 0.55, 2.0), 0.25, 0.002)
+        if name == "Webbing":
+            rib = nb.wave(200.0, "Z", profile="SIN")
+            nb.bump(rib, 0.2, 0.0003)
+            tack = nb.ramp(nb.wave(8.3, "X", profile="SAW"), 0.93, 0.98)
+            nb.bump(tack, 0.3, 0.0005)
+        col, wear = stitch_edges(nb, col, 0.005)
+        col, extra = nb.grime(col, 0.6)
+        nb.finish(col, nb.math("ADD", nb.mixf(wear, 0.86, 0.95), extra))
+    # Velcro loop field --------------------------------------------------
+    m, nb = mk("Velcro")
+    col = nb.mixc(nb.noise(200.0), lin((66, 70, 52)), lin((80, 84, 64)))
+    nb.bump(nb.noise(700.0, 2.0), 0.5, 0.0006)
+    col, extra = nb.grime(col, 0.5)
+    nb.finish(col, 0.98)
+    # Polymer (mags, radio, holster, rails) ------------------------------
+    m, nb = mk("Polymer")
+    col = nb.mixc(nb.ramp(nb.noise(20.0), 0.3, 0.7), lin((30, 30, 29)), lin((40, 40, 38)))
+    nb.bump(nb.noise(500.0, 2.0), 0.18, 0.0003)
+    scr = nb.ramp(nb.noise(30.0, 8.0, 0.75, 0.0, vec=nb.vec((1, 1, 14))), 0.66, 0.70)
+    col = nb.mixc(nb.math("MULTIPLY", scr, 0.5), col, lin((80, 80, 76)))
+    col, wear = stitch_edges(nb, col, 0.003, 0.0, 0.0)
+    col, extra = nb.grime(col, 0.5)
+    nb.finish(col, nb.math("ADD", nb.mixf(scr, 0.55, 0.40), extra))
+    # Helmet paint (textured matte + chips) ------------------------------
+    m, nb = mk("HelmetPaint")
+    col = nb.mixc(nb.ramp(nb.noise(12.0, 5.0, 0.6), 0.3, 0.7), lin((100, 98, 76)), lin((118, 114, 90)))
+    nb.bump(nb.noise(380.0, 2.0, 0.5), 0.22, 0.0004)
+    chips = nb.math("MULTIPLY", nb.edge(0.004), nb.ramp(nb.noise(45.0, 6.0, 0.7), 0.52, 0.6), clamp=True)
+    col = nb.mixc(chips, col, lin((38, 38, 36)))
+    nb.bump(nb.math("MULTIPLY", chips, -1.0), 0.4, 0.0006)
+    col, extra = nb.grime(col, 0.5)
+    nb.finish(col, nb.math("ADD", nb.mixf(chips, 0.62, 0.45), extra))
+    # Lens / cushion / balaclava ------------------------------------------
+    m, nb = mk("Lens")
+    nb.finish(lin((10, 12, 14)), 0.06)
+    m, nb = mk("Cushion")
+    nb.bump(nb.noise(90.0, 3.0, 0.6, 3.0), 0.4, 0.001)
+    col, extra = nb.grime(lin((18, 18, 18)), 0.3)
+    nb.finish(col, 0.45)
+    m, nb = mk("Balaclava")
+    rib = nb.wave(100.0, "X", profile="SIN", vec=nb.vec((1, 0.6, 1)))
+    nb.bump(rib, 0.3, 0.0005)
+    nb.bump(nb.noise(600.0, 2.0), 0.15, 0.0003)
+    nb.bump(nb.noise(30.0, 3.0, 0.5, 3.0), 0.25, 0.002)
+    col = nb.mixc(nb.noise(80.0), lin((22, 22, 21)), lin((32, 31, 29)))
+    col, extra = nb.grime(col, 0.3)
+    nb.finish(col, 0.95)
+    return M
+
+
+# ----------------------------------------------------------------------------
+# Armature + skin weights
+# ----------------------------------------------------------------------------
+def create_armature():
+    data = bpy.data.armatures.new("Op_Armature")
+    arm = link(bpy.data.objects.new("Op_Armature", data))
+    activate(arm)
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = data.edit_bones
+    for bn in HUMANOID_BONES:
+        b = eb.new(bn)
+        b.head = J[bn]
+        t = bone_tail(bn)
+        b.tail = t if (t - b.head).length > 1e-3 else b.head + V(0, 0, 0.05)
+        b.roll = 0.0
+        b.use_connect = False
+    for bn in HUMANOID_BONES:
+        if BONE_PARENTS[bn]:
+            eb[bn].parent = eb[BONE_PARENTS[bn]]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    data.display_type = "STICK"
+    return arm
+
+
+def bone_seg(bn):
+    return J[bn], bone_tail(bn)
+
+
+def set_weights(obj, weights):
+    """weights: list (per vertex) of dict bone->w."""
+    obj.vertex_groups.clear()
+    groups = {}
+    for vi, wd in enumerate(weights):
+        tot = sum(wd.values()) or 1.0
+        for bn, wv in wd.items():
+            if wv / tot < 0.01:
+                continue
+            g = groups.get(bn)
+            if g is None:
+                g = groups[bn] = obj.vertex_groups.new(name=bn)
+            g.add([vi], wv / tot, "REPLACE")
+
+
+def segment_weights(obj, bones, sigma=0.02, top=3):
+    segs = [(bn,) + bone_seg(bn) for bn in bones]
+    out = []
+    for v in obj.data.vertices:
+        p = v.co
+        ds = sorted(((seg_closest(p, a, b)[1], bn) for bn, a, b in segs))
+        d0 = ds[0][0]
+        wd = {}
+        for d, bn in ds[:top]:
+            wd[bn] = math.exp(-((d - d0) / sigma) ** 2)
+        out.append(wd)
+    set_weights(obj, out)
+
+
+def read_weights(obj):
+    names = {g.index: g.name for g in obj.vertex_groups}
+    return [{names[g.group]: g.weight for g in v.groups if g.weight > 0} for v in obj.data.vertices]
+
+
+def transfer_weights(src, dst, allow=None):
+    dst.vertex_groups.clear()
+    mod = dst.modifiers.new("DT", "DATA_TRANSFER")
+    mod.object = src
+    mod.use_vert_data = True
+    mod.data_types_verts = {"VGROUP_WEIGHTS"}
+    mod.vert_mapping = "POLYINTERP_NEAREST"
+    mod.layers_vgroup_select_src = "ALL"
+    mod.layers_vgroup_select_dst = "NAME"
+    activate(dst)
+    bpy.ops.object.datalayout_transfer(modifier="DT")
+    bpy.ops.object.modifier_apply(modifier="DT")
+    if allow is not None:
+        ws = read_weights(dst)
+        fixed = []
+        for v, wd in zip(dst.data.vertices, ws):
+            ok = allow(v.co)
+            nd = {b: w for b, w in wd.items() if b in ok} or {ok[0]: 1.0}
+            fixed.append(nd)
+        set_weights(dst, fixed)
+
+
+TORSO = ["Hips", "Spine", "Chest", "UpperChest"]
+
+
+def rig_parts(arm, body):
+    # body: bone-heat weights over the main deform bones
+    deform = [b for b in HUMANOID_BONES if not any(k in b for k in ("Thumb", "Index", "Middle", "Ring", "Little",
+                                                                      "Toes", "Root", "Head"))]
+    for b in arm.data.bones:
+        b.use_deform = b.name in deform
+    activate(body)
+    arm.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    body.parent = None
+    for m in list(body.modifiers):
+        body.modifiers.remove(m)
+    # vertices that heat weighting missed: nearest segment
+    ws = read_weights(body)
+    if any(not wd for wd in ws):
+        segs = [(bn,) + bone_seg(bn) for bn in deform if bn not in ("LeftShoulder", "RightShoulder")]
+        for v, wd in zip(body.data.vertices, ws):
+            if not wd:
+                wd[min(segs, key=lambda s: seg_closest(v.co, s[1], s[2])[1])[0]] = 1.0
+        set_weights(body, ws)
+    for b in arm.data.bones:
+        b.use_deform = True
+    ws = read_weights(body)
+    for v, wd in zip(body.data.vertices, ws):
+        p = v.co
+        if 1.0 < p.z < 1.47 and abs(p.x) < 0.15:
+            keep = {b: w for b, w in wd.items() if b in TORSO + ["Neck"]}
+            if keep:
+                wd.clear()
+                wd.update(keep)
+    set_weights(body, ws)
+
+    def torso_only(p):
+        if p.z > 0.90:
+            return TORSO + (["Neck"] if p.z > 1.40 else [])
+        return HUMANOID_BONES[1:]
+
+    for o in PARTS["Operator_Body"]:
+        if o is body:
+            continue
+        if o.name.startswith("Glove"):
+            s = "Left" if sum(v.co.x for v in o.data.vertices) > 0 else "Right"
+            bones = [s + "Hand", s + "LowerArm"] + [b for b in HUMANOID_BONES if b.startswith(s) and any(
+                k in b for k in ("Thumb", "Index", "Middle", "Ring", "Little"))]
+            segment_weights(o, bones, sigma=0.006)
+        elif o.name.startswith("Boot"):
+            s = "Left" if sum(v.co.x for v in o.data.vertices) > 0 else "Right"
+            segment_weights(o, [s + "Foot", s + "Toes", s + "LowerLeg"], sigma=0.03)
+        else:
+            transfer_weights(body, o)
+    for o in PARTS["Operator_Gear"]:
+        transfer_weights(body, o, torso_only)
+    for g in ("Helmet", "Helmet_Headset", "Face_Glasses"):
+        for o in PARTS[g]:
+            set_weights(o, [{"Head": 1.0} for _ in o.data.vertices])
+    for o in PARTS["Head_Balaclava"]:
+        ws = []
+        for v in o.data.vertices:
+            z = v.co.z
+            h = min(1.0, max(0.0, (z - 1.545) / 0.05))
+            n = 1.0 - h
+            u = min(1.0, max(0.0, (1.515 - z) / 0.04))
+            ws.append({"Head": h, "Neck": n * (1 - u), "UpperChest": n * u})
+        set_weights(o, ws)
+
+
+def join_groups(arm):
+    objs = {}
+    for g, lst in PARTS.items():
+        o = join(lst)
+        o.name = g
+        o.data.name = g
+        o.parent = arm
+        m = o.modifiers.new("Armature", "ARMATURE")
+        m.object = arm
+        objs[g] = o
+    return objs
+
+
+# ----------------------------------------------------------------------------
+# UV atlases + Cycles bake
+# ----------------------------------------------------------------------------
+ATLASES = {
+    "Cloth": ["Operator_Body", "Head_Balaclava"],
+    "Armor": ["Operator_Gear", "Helmet", "Helmet_Headset", "Face_Glasses"],
+}
+
+
+def unwrap(objs):
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+        if not o.data.uv_layers:
+            o.data.uv_layers.new(name="UVMap")
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(58), island_margin=0.0015, area_weight=0.0,
+                             correct_aspect=True, scale_to_bounds=False)
+    bpy.ops.uv.pack_islands(rotate=True, margin=0.0025)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def new_img(name, size, color=True):
+    img = bpy.data.images.get(name)
+    if img:
+        bpy.data.images.remove(img)
+    img = bpy.data.images.new(name, size, size, alpha=False, float_buffer=False)
+    img.colorspace_settings.name = "sRGB" if color else "Non-Color"
+    return img
+
+
+def bake_atlas(atlas, objs, size, samples):
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.render.bake.margin = 8
+    sc.render.bake.use_clear = True
+    if sc.world is None:
+        sc.world = bpy.data.worlds.new("World")
+    sc.world.light_settings.distance = 0.12
+    # per-atlas copies of the bake materials with a target image node
+    targets = []
+    for o in objs:
+        for slot in o.material_slots:
+            base = slot.material
+            name = f"{base.name}@{atlas}"
+            m = bpy.data.materials.get(name)
+            if m is None:
+                m = base.copy()
+                m.name = name
+                node = m.node_tree.nodes.new("ShaderNodeTexImage")
+                node.name = "BakeTarget"
+                targets.append(m)
+            slot.material = m
+    imgs = {}
+
+    def run(kind, img_name, color, smp, **kw):
+        img = new_img(f"{atlas}_{img_name}", size, color)
+        for m in targets:
+            n = m.node_tree.nodes["BakeTarget"]
+            n.image = img
+            m.node_tree.nodes.active = n
+        sc.cycles.samples = smp
+        for o in bpy.context.view_layer.objects:
+            o.select_set(o in objs)
+        bpy.context.view_layer.objects.active = objs[0]
+        bpy.ops.object.bake(type=kind, **kw)
+        imgs[img_name] = img
+        print(f"  baked {atlas} {img_name}")
+
+    run("DIFFUSE", "albedo", True, 1, pass_filter={"COLOR"})
+    run("ROUGHNESS", "rough", False, 1)
+    run("NORMAL", "normal", False, 1, normal_space="TANGENT")
+    run("AO", "ao", False, samples)
+    for m in targets:                                       # metallic via emission
+        m.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 1.0
+    run("EMIT", "metal", False, 1)
+
+    def arr(img):
+        return np.array(img.pixels[:], dtype=np.float32).reshape(size, size, 4)
+    alb, ao, rough, metal = arr(imgs["albedo"]), arr(imgs["ao"]), arr(imgs["rough"]), arr(imgs["metal"])
+    aof = 0.30 + 0.70 * ao[..., :1]
+    alb[..., :3] *= (0.35 + 0.65 * aof)                    # AO multiplied into albedo (linear-ish)
+    orm = np.ones_like(alb)
+    orm[..., 0] = ao[..., 0]
+    orm[..., 1] = rough[..., 0]
+    orm[..., 2] = metal[..., 0]
+    os.makedirs(TEX_DIR, exist_ok=True)
+    out = {}
+    for key, data, color in (("albedo", alb, True), ("orm", orm, False)):
+        img = new_img(f"{atlas}_{key}_final", size, color)
+        img.pixels = data.ravel()
+        out[key] = img
+    out["normal"] = imgs["normal"]
+    for key, img in out.items():
+        img.name = f"warden_{atlas.lower()}_{key}"
+        img.filepath_raw = os.path.join(TEX_DIR, img.name + ".png")
+        img.file_format = "PNG"
+        img.save()
+    return out
+
+
+def final_material(atlas, imgs):
+    m = get_mat(atlas)
+    nb = NB(m)
+    t = nb.t
+
+    def tex(img):
+        n = t.nodes.new("ShaderNodeTexImage")
+        n.image = img
+        return n
+    a = tex(imgs["albedo"])
+    nb.link(a.outputs["Color"], nb.bsdf.inputs["Base Color"])
+    o = tex(imgs["orm"])
+    sep = t.nodes.new("ShaderNodeSeparateColor")
+    nb.link(o.outputs["Color"], sep.inputs["Color"])
+    nb.link(sep.outputs["Green"], nb.bsdf.inputs["Roughness"])
+    nb.link(sep.outputs["Blue"], nb.bsdf.inputs["Metallic"])
+    nm = tex(imgs["normal"])
+    nmap = t.nodes.new("ShaderNodeNormalMap")
+    nb.link(nm.outputs["Color"], nmap.inputs["Color"])
+    nb.link(nmap.outputs["Normal"], nb.bsdf.inputs["Normal"])
+    if atlas == "Armor":
+        nb.bsdf.inputs["Specular IOR Level"].default_value = 0.5
+    return m
+
+
+def assign_final(objs, mat):
+    for o in objs:
+        for p in o.data.polygons:
+            p.material_index = 0
+        o.data.materials.clear()
+        o.data.materials.append(mat)
+
+
+# ----------------------------------------------------------------------------
+# Export + previews
+# ----------------------------------------------------------------------------
+def export_glb(arm, objs):
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    arm.select_set(True)
+    for o in objs.values():
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    kw = dict(filepath=OUT_GLB, export_format="GLB", use_selection=True, export_yup=True,
+              export_apply=True, export_skins=True, export_materials="EXPORT", export_tangents=True,
+              export_animations=False, export_morph=False, export_image_format="JPEG")
+    try:
+        bpy.ops.export_scene.gltf(export_image_quality=90, **kw)
+    except TypeError:
+        bpy.ops.export_scene.gltf(**kw)
+    print(f"Exported {OUT_GLB} ({os.path.getsize(OUT_GLB) / 1e6:.1f} MB)")
+
+
+def pose_for_preview(arm):
+    """Relaxed ready stance (only for the preview renders)."""
+    activate(arm)
+    bpy.ops.object.mode_set(mode="POSE")
+    from mathutils import Euler
+
+    def rot(bn, world_axis, deg):
+        pb = arm.pose.bones[bn]
+        b = arm.data.bones[bn].matrix_local.to_3x3()
+        r = Matrix.Rotation(math.radians(deg), 3, world_axis)
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (b.inverted() @ r @ b).to_quaternion()
+    for s, sx in (("Left", 1), ("Right", -1)):
+        rot(s + "UpperArm", "Y", sx * 30)
+        rot(s + "LowerArm", "X", -20)
+        rot(s + "UpperLeg", "Z", sx * 4)
+    rot("Head", "Z", -8)
+    rot("LeftUpperLeg", "X", 6)
+    rot("LeftLowerLeg", "X", -9)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def render_previews(arm, objs):
+    os.makedirs(PREVIEW_DIR, exist_ok=True)
+    gi = os.path.join(PREVIEW_DIR, ".gdignore")
+    if not os.path.exists(gi):
+        open(gi, "w").close()
+    pose_for_preview(arm)
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 48
+    sc.cycles.use_denoising = True
+    sc.view_settings.view_transform = "AgX"
+    sc.view_settings.look = "AgX - Medium High Contrast"
+    sc.render.film_transparent = False
+    w = sc.world or bpy.data.worlds.new("World")
+    sc.world = w
+    w.use_nodes = True
+    bg = w.node_tree.nodes.get("Background")
+    bg.inputs["Color"].default_value = (0.020, 0.022, 0.026, 1)
+    bg.inputs["Strength"].default_value = 1.0
+    # ground
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=6)
+    floor = mesh_from_bm("Floor", bm)
+    fm = get_mat("PreviewFloor")
+    fnb = NB(fm)
+    fcol = fnb.mixc(fnb.noise(3.0, 8.0, 0.65), lin((42, 42, 40)), lin((64, 62, 58)))
+    fnb.bump(fnb.noise(40.0, 6.0, 0.6), 0.3, 0.003)
+    fnb.finish(fcol, 0.8)
+    floor.data.materials.append(fm)
+
+    def area(name, loc, energy, size, color=(1, 1, 1)):
+        L = bpy.data.lights.new(name, "AREA")
+        L.energy = energy
+        L.size = size
+        L.color = color
+        o = link(bpy.data.objects.new(name, L))
+        o.location = loc
+        o.rotation_euler = (V(0, 0, 1.2) - V(*loc)).to_track_quat("-Z", "Y").to_euler()
+        return o
+    area("Key", (-2.2, -2.6, 3.0), 700, 1.6, (1.0, 0.95, 0.88))
+    area("Fill", (2.8, -1.5, 1.6), 160, 2.5, (0.80, 0.88, 1.0))
+    area("Rim", (1.2, 3.0, 2.6), 650, 1.2, (0.9, 0.95, 1.0))
+    area("RimL", (-2.0, 2.6, 2.0), 300, 1.0, (1.0, 0.85, 0.7))
+    cam = link(bpy.data.objects.new("PrevCam", bpy.data.cameras.new("PrevCam")))
+    sc.camera = cam
+    shots = [
+        ("front", V(0, -1, 0.0), 0.90, 4.2, 50, (900, 1300)),
+        ("three_quarter", V(0.75, -1, 0.02), 0.90, 4.2, 50, (900, 1300)),
+        ("back", V(-0.15, 1, 0.0), 0.90, 4.2, 50, (900, 1300)),
+        ("closeup", V(0.45, -1, 0.05), 1.48, 1.05, 70, (1100, 1100)),
+    ]
+    for name, d, tz, dist, lens, (rx, ry) in shots:
+        sc.render.resolution_x, sc.render.resolution_y = rx, ry
+        cam.data.lens = lens
+        tgt = V(0, 0, tz)
+        cam.location = tgt + d.normalized() * dist + V(0, 0, 0.12)
+        cam.rotation_euler = (tgt - cam.location).to_track_quat("-Z", "Y").to_euler()
+        sc.render.filepath = os.path.join(PREVIEW_DIR, f"warden_{name}.jpg")
+        sc.render.image_settings.file_format = "JPEG"
+        sc.render.image_settings.quality = 90
+        bpy.ops.render.render(write_still=True)
+        print("Preview", sc.render.filepath)
+
+
+def main():
+    clear_scene()
+    body = build_geometry()
+    build_materials()
+    arm = create_armature()
+    rig_parts(arm, body)
+    objs = join_groups(arm)
+    tri = 0
+    for n, o in objs.items():
+        t = sum(len(p.vertices) - 2 for p in o.data.polygons)
+        tri += t
+        print(f"  {n}: {t} tris")
+    print(f"  TOTAL {tri} tris")
+    for atlas, names in ATLASES.items():
+        group = [objs[n] for n in names]
+        unwrap(group)
+        if DO_BAKE:
+            imgs = bake_atlas(atlas, group, TEX, SAMPLES)
+            assign_final(group, final_material(atlas, imgs))
+    export_glb(arm, objs)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(TEX_DIR, "operator_warden.blend"))
+    if DO_PREVIEWS:
+        render_previews(arm, objs)
+
+
+if __name__ == "__main__":
+    main()
