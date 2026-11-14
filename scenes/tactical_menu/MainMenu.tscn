@@ -65,6 +65,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
 script = ExtResource("1_menu")
 
 [node name="SubViewportContainer" type="SubViewportContainer" parent="."]
@@ -137,8 +138,8 @@ position = Vector3(0.3, 1.5, 2.35)
 rotation = Vector3(-0.1501, 0.2817, 0)
 
 [node name="Target_Multiplayer" type="Marker3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D/CameraTargets"]
-position = Vector3(-2.05, 2.35, 0.45)
-rotation = Vector3(-0.5747, 0.4137, 0)
+position = Vector3(-1.24, 3.34, 2.0)
+rotation = Vector3(-0.4679, 0.2627, 0)
 
 [node name="Target_Loadout" type="Marker3D" parent="SubViewportContainer/SubViewport/ArmoryWorld3D/CameraTargets"]
 position = Vector3(0.46, 1.31, 0.9)

@@ -14,6 +14,8 @@ var _header_lbl: Label
 var _timer_lbl: Label
 var _team_row: HBoxContainer
 var _team_pills: Array[Dictionary] = []
+var _ffa := false
+var _ffa_leader: Dictionary = {}
 
 var _mode_bar: HBoxContainer
 var _gg_pills: Array[PanelContainer] = []
@@ -56,6 +58,7 @@ func _ensure_spec_cam() -> void:
 func setup(p_player: PlayerController, p_dir: PvpDirector) -> void:
 	player = p_player
 	pvp_dir = p_dir
+	_ffa = GameState.pvp_is_ffa()
 	layer = 7
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui()
@@ -111,10 +114,12 @@ func _build_ui() -> void:
 	top_c.add_child(_team_row)
 
 	for tid in range(pvp_dir.team_count):
+		if _ffa and tid != Net.my_team:
+			continue
 		var t_col: Color = GameState.pvp_team_color(tid)
 		var is_mine: bool = (tid == Net.my_team)
 		var pill := PanelContainer.new()
-		pill.custom_minimum_size = Vector2(104 if pvp_dir.team_count <= 4 else 92, 34)
+		pill.custom_minimum_size = Vector2(150 if _ffa else (104 if pvp_dir.team_count <= 4 else 92), 34)
 		var sb := HI.panel(
 			t_col.darkened(0.76) if is_mine else Color(0.05, 0.06, 0.09, 0.86),
 			t_col if is_mine else t_col.darkened(0.35),
@@ -127,12 +132,29 @@ func _build_ui() -> void:
 		ph.alignment = BoxContainer.ALIGNMENT_CENTER
 		ph.add_theme_constant_override("separation", 6)
 		pill.add_child(ph)
-		var code_l: Label = HI.label(GameState.pvp_team_code(tid), 12, t_col)
+		var code_l: Label = HI.label("YOU" if _ffa else GameState.pvp_team_code(tid), 12, t_col)
 		ph.add_child(code_l)
 		var score_l: Label = HI.label("0", 16, Color.WHITE)
 		ph.add_child(score_l)
 		_team_row.add_child(pill)
-		_team_pills.append({"panel": pill, "code": code_l, "score": score_l})
+		_team_pills.append({"panel": pill, "code": code_l, "score": score_l, "team": tid})
+
+	if _ffa:
+		var lp := PanelContainer.new()
+		lp.custom_minimum_size = Vector2(210, 34)
+		lp.add_theme_stylebox_override("panel", HI.panel(Color(0.05, 0.06, 0.09, 0.86), HI.AMBER.darkened(0.3), 4, 1, 5))
+		var lh := HBoxContainer.new()
+		lh.alignment = BoxContainer.ALIGNMENT_CENTER
+		lh.add_theme_constant_override("separation", 8)
+		lp.add_child(lh)
+		var lead_l: Label = HI.label("LEADER", 12, HI.AMBER)
+		lead_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lead_l.clip_text = true
+		lh.add_child(lead_l)
+		var lead_s: Label = HI.label("0", 16, Color.WHITE)
+		lh.add_child(lead_s)
+		_team_row.add_child(lp)
+		_ffa_leader = {"name": lead_l, "score": lead_s}
 
 	# --- MODE SUB-BAR (GUN GAME LADDER / S&D SITES / DOM FLAGS) ---
 	_mode_bar = HBoxContainer.new()
@@ -335,9 +357,25 @@ func _refresh_header() -> void:
 		"dom":
 			_header_lbl.text = "%s  ·  DOMINATION  ·  FIRST TO %d" % [map_short, pvp_dir.score_limit]
 
-	for i in range(mini(_team_pills.size(), pvp_dir.team_scores.size())):
-		var lbl: Label = _team_pills[i]["score"]
-		lbl.text = str(pvp_dir.team_scores[i])
+	if _ffa:
+		for p in _team_pills:
+			(p["score"] as Label).text = str(pvp_dir.team_scores[int(p["team"])])
+		var best_k: String = ""
+		var best_s: int = -1
+		for k in pvp_dir.roster.keys():
+			var e: Dictionary = pvp_dir.roster[k]
+			if int(e["score"]) > best_s:
+				best_s = int(e["score"])
+				best_k = String(e["name"])
+		if _ffa_leader:
+			(_ffa_leader["name"] as Label).text = "LEADER  %s" % best_k
+			(_ffa_leader["score"] as Label).text = str(maxi(0, best_s))
+		if GameState.pvp_mode == "tdm":
+			_header_lbl.text = "%s  ·  FREE-FOR-ALL  ·  FIRST TO %d" % [map_short, pvp_dir.score_limit]
+	else:
+		for i in range(mini(_team_pills.size(), pvp_dir.team_scores.size())):
+			var lbl: Label = _team_pills[i]["score"]
+			lbl.text = str(pvp_dir.team_scores[i])
 
 
 func _refresh_mode_bar() -> void:
@@ -480,21 +518,73 @@ func _refresh_kill_feed() -> void:
 		_feed_box.add_child(pc)
 
 
+## FFA has no squads to group by: one flat leaderboard, two columns.
+func _rebuild_ffa_scoreboard() -> void:
+	var entries: Array[Dictionary] = []
+	for e in pvp_dir.roster.values():
+		entries.append(e as Dictionary)
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["score"]) != int(b["score"]):
+			return int(a["score"]) > int(b["score"])
+		return int(a["kills"]) > int(b["kills"])
+	)
+	var my_key: String = "peer_%d" % Net.my_id()
+	var half: int = ceili(entries.size() * 0.5)
+	for col in 2:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", HI.panel(Color(0.05, 0.06, 0.09, 0.90), HI.AMBER.darkened(0.35), 4, 1, 6))
+		_sb_grid.add_child(card)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 2)
+		card.add_child(v)
+		var hdr := HBoxContainer.new()
+		v.add_child(hdr)
+		var hl: Label = HI.label("RANK  OPERATOR" if col == 0 else "RANK  OPERATOR (CONT.)", 12, HI.AMBER)
+		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hdr.add_child(hl)
+		hdr.add_child(HI.label("K / D / A   PTS", 10, HI.DIM))
+		for i in range(col * half, mini(entries.size(), (col + 1) * half)):
+			var m: Dictionary = entries[i]
+			var is_me: bool = String(m["key"]) == my_key
+			var is_dead_m: bool = bool(m["dead"])
+			var t_col: Color = GameState.pvp_team_color(int(m["team"]))
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 6)
+			v.add_child(row)
+			row.add_child(HI.label("%02d" % (i + 1), 11, HI.AMBER if is_me else HI.DIM))
+			var dot := ColorRect.new()
+			dot.custom_minimum_size = Vector2(4, 12)
+			dot.color = t_col
+			dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			row.add_child(dot)
+			var nl: Label = HI.label(("★ " if is_me else ("✕ " if is_dead_m else "")) + String(m["name"]), 12, HI.AMBER if is_me else (HI.DIM if is_dead_m else Color(0.92, 0.94, 0.98)))
+			nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nl.clip_text = true
+			row.add_child(nl)
+			var tier_tag: String = ("T%d " % (int(m["gg_tier"]) + 1)) if GameState.pvp_mode == "gungame" else ""
+			row.add_child(HI.label("%s%d / %d / %d   %d" % [tier_tag, int(m["kills"]), int(m["deaths"]), int(m["assists"]), int(m["score"])], 12, HI.AMBER if is_me else Color(0.8, 0.84, 0.9)))
+
+
 func _rebuild_scoreboard() -> void:
 	if _sb_grid == null or pvp_dir == null:
 		return
 	var sec: int = maxi(0, ceili(pvp_dir.match_time_left))
 	var map_name: String = String(GameState.pvp_map_info().get("name", "OUTPOST NACHT-7"))
-	_sb_title.text = "%s  ·  %s  ·  %d TEAMS / %d COMBATANTS  ·  %02d:%02d" % [
+	_sb_title.text = "%s  ·  %s  ·  %s  ·  %02d:%02d" % [
 		map_name,
-		GameState.PVP_MODES.get(GameState.pvp_mode, {}).get("name", "PVP"),
-		pvp_dir.team_count,
-		pvp_dir.roster.size(),
+		"FREE-FOR-ALL" if _ffa else String(GameState.PVP_MODES.get(GameState.pvp_mode, {}).get("name", "PVP")),
+		"%d COMBATANTS" % pvp_dir.roster.size() if _ffa else "%d TEAMS / %d COMBATANTS" % [pvp_dir.team_count, pvp_dir.roster.size()],
 		sec / 60,
 		sec % 60
 	]
 	for c in _sb_grid.get_children():
 		c.queue_free()
+
+	if _ffa:
+		_rebuild_ffa_scoreboard()
+		return
 
 	var row_font: int = 12 if pvp_dir.team_count == 2 else (11 if pvp_dir.team_count == 4 else 10)
 	var row_sep: int = 2 if pvp_dir.team_count == 2 else 1

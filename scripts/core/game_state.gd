@@ -63,8 +63,9 @@ var last_pve_mode: String = "casual"
 var pvp_mode: String = "tdm" # "tdm", "gungame", "snd", "dom"
 var pvp_map: String = "nacht" # "random" or a key in PVP_MAPS
 var active_pvp_map: String = "nacht"
-var team_preset: int = 2 # 2 (16v16), 4 (4x8), or 6 (6x6)
-var pvp_player_cap: int = 32 # 32, 24, 16, or 0 (humans only)
+var team_preset: int = 2 # 1 (FFA), 2 (16v16), 4 (4x8), or 6 (6x6)
+var pvp_player_cap: int = 32 # 12, 16, 24, or 32
+var pvp_bot_skill: int = 1 # 0 humans only, 1 tactical, 2 veteran
 var pvp_loadout_weapon: String = "m4_carbine"
 var pvp_selected_team: int = 0
 var active_loadout_index: int = 0
@@ -354,11 +355,12 @@ func load_save() -> void:
 			pvp_map = "nacht"
 		active_pvp_map = pvp_map if PVP_MAPS.has(pvp_map) else "nacht"
 		team_preset = int(cfg.get_value("settings", "team_preset", 2))
-		if team_preset not in [2, 4, 6]:
+		if team_preset not in [1, 2, 4, 6]:
 			team_preset = 2
 		pvp_player_cap = int(cfg.get_value("settings", "pvp_player_cap", 32))
-		if pvp_player_cap not in [32, 24, 16, 0]:
+		if pvp_player_cap not in [12, 16, 24, 32]:
 			pvp_player_cap = 32
+		pvp_bot_skill = clampi(int(cfg.get_value("settings", "pvp_bot_skill", 1)), 0, 2)
 		pvp_loadout_weapon = String(cfg.get_value("settings", "pvp_loadout_weapon", "m4_carbine"))
 		if not is_valid_primary(pvp_loadout_weapon):
 			pvp_loadout_weapon = "m4_carbine"
@@ -438,6 +440,7 @@ func write_save() -> void:
 	cfg.set_value("settings", "pvp_map", pvp_map)
 	cfg.set_value("settings", "team_preset", team_preset)
 	cfg.set_value("settings", "pvp_player_cap", pvp_player_cap)
+	cfg.set_value("settings", "pvp_bot_skill", pvp_bot_skill)
 	cfg.set_value("settings", "pvp_loadout_weapon", pvp_loadout_weapon)
 	cfg.set_value("settings", "pvp_selected_team", pvp_selected_team)
 	cfg.set_value("settings", "active_loadout_index", active_loadout_index)
@@ -1082,27 +1085,27 @@ const PVP_MODES := {
 const PVP_MAP_ORDER: Array[String] = ["nacht", "dockyard", "black_site", "quarry", "substation"]
 const PVP_MAPS := {
 	"nacht": {
-		"id": "nacht", "name": "OUTPOST NACHT-7", "short": "NACHT-7", "tag": "LARGE · 6 SECTORS",
+		"id": "nacht", "name": "OUTPOST NACHT-7", "short": "NACHT-7", "tag": "LARGE · 6 SECTORS", "combat": "12v12 · MID-RANGE",
 		"icon": "compass", "accent": Color(0.95, 0.42, 0.28),
 		"desc": "Fortified 6-sector town around a central memorial plaza.",
 	},
 	"dockyard": {
-		"id": "dockyard", "name": "IRONCLAD DOCKYARD", "short": "DOCKYARD", "tag": "FAST · CQC PORT",
+		"id": "dockyard", "name": "IRONCLAD DOCKYARD", "short": "DOCKYARD", "tag": "FAST · CQC PORT", "combat": "6v6 · CQB",
 		"icon": "chopper", "accent": Color(0.28, 0.78, 1.00),
 		"desc": "Symmetric 3-lane container terminal, crane hub & coastal helipad.",
 	},
 	"black_site": {
-		"id": "black_site", "name": "SUB-ZERO BLACK SITE", "short": "BLACK SITE", "tag": "MEDIUM · ARCTIC LAB",
+		"id": "black_site", "name": "SUB-ZERO BLACK SITE", "short": "BLACK SITE", "tag": "MEDIUM · ARCTIC LAB", "combat": "8v8 · MID-RANGE",
 		"icon": "snow", "accent": Color(0.48, 0.94, 1.00),
 		"desc": "Polar cryo-facility & raised missile silo rotunda with 4 breach lanes.",
 	},
 	"quarry": {
-		"id": "quarry", "name": "SUNSCORCH REFINERY", "short": "REFINERY", "tag": "OPEN · DESERT BASIN",
+		"id": "quarry", "name": "SUNSCORCH REFINERY", "short": "REFINERY", "tag": "OPEN · DESERT BASIN", "combat": "12v12 · LONG-RANGE",
 		"icon": "flame", "accent": Color(1.00, 0.68, 0.22),
 		"desc": "Canyon oil refinery with long sightlines, trenches & cracking towers.",
 	},
 	"substation": {
-		"id": "substation", "name": "GRIDLOCK SUBSTATION", "short": "SUBSTATION", "tag": "MEDIUM · 3-LANE NIGHT",
+		"id": "substation", "name": "GRIDLOCK SUBSTATION", "short": "SUBSTATION", "tag": "MEDIUM · 3-LANE NIGHT", "combat": "8v8 · CQB / MID",
 		"icon": "bolt", "accent": Color(1.00, 0.48, 0.10),
 		"desc": "Rain-soaked power substation: sunken cargo pit & sniper catwalk, server bunker, fuel depot.",
 	},
@@ -1116,10 +1119,17 @@ const PVP_TEAMS := [
 	{"id": 5, "name": "FOXTROT", "code": "FOX", "zone": "cemetery", "color": Color(1.00, 0.50, 0.16)},
 ]
 const PVP_TEAM_PRESETS := {
+	1: {"teams": 0, "max_per_team": 1, "max_players": 16, "label": "FREE-FOR-ALL", "ffa": true},
 	2: {"teams": 2, "max_per_team": 16, "max_players": 32, "label": "2 TEAMS (16v16)"},
 	4: {"teams": 4, "max_per_team": 8, "max_players": 32, "label": "4 TEAMS (4x8)"},
 	6: {"teams": 6, "max_per_team": 6, "max_players": 32, "label": "6 TEAMS (6x6)"},
 }
+const PVP_LOBBY_CAPS: Array[int] = [12, 16, 24, 32]
+const PVP_BOT_SKILLS: Array[Dictionary] = [
+	{"label": "HUMAN ONLY", "short": "NO BOTS", "spread": 1.0, "cadence": 1.0, "turn": 1.0, "desc": "Empty slots stay empty. Humans fight it out alone."},
+	{"label": "BOTS: TACTICAL", "short": "TACTICAL", "spread": 1.35, "cadence": 1.25, "turn": 0.8, "desc": "Squad-level AI: holds angles, pushes objectives, forgiving aim."},
+	{"label": "BOTS: VETERAN", "short": "VETERAN", "spread": 0.78, "cadence": 0.85, "turn": 1.35, "desc": "Veteran AI: tight spread, fast target acquisition, relentless pressure."},
+]
 const GUN_GAME_LADDER: Array[String] = ["pistol", "deagle_50", "spas12", "vector_45", "m4_carbine", "scar_h", "mk14_ebr", "m249_saw", "awm_magnum", "volt", "rpg7", "knife"]
 const PVP_WEAPON_DAMAGE := WeaponCatalog.PVP_DAMAGE
 
@@ -1141,24 +1151,55 @@ func is_pvp() -> bool:
 	return game_mode == "pvp"
 
 
+func pvp_is_ffa() -> bool:
+	return team_preset == 1
+
+
+## FFA gives every combatant a private squad id, so the roster size is the
+## team count. Bounded at 16 so the scoreboard and spawn cycle stay sane.
+func pvp_ffa_slots() -> int:
+	return clampi(pvp_player_cap, 2, 16)
+
+
 func pvp_team_count() -> int:
+	if pvp_is_ffa():
+		return pvp_ffa_slots()
 	return int(PVP_TEAM_PRESETS.get(team_preset, PVP_TEAM_PRESETS[2])["teams"])
 
 
 func pvp_max_per_team() -> int:
+	if pvp_is_ffa():
+		return 1
 	return int(PVP_TEAM_PRESETS.get(team_preset, PVP_TEAM_PRESETS[2])["max_per_team"])
 
 
 func pvp_team_color(tid: int) -> Color:
-	return PVP_TEAMS[clampi(tid, 0, PVP_TEAMS.size() - 1)]["color"]
+	if tid < PVP_TEAMS.size():
+		return PVP_TEAMS[maxi(0, tid)]["color"]
+	return Color.from_hsv(fmod(float(tid) * 0.61803398875, 1.0), 0.62, 1.0)
 
 
 func pvp_team_name(tid: int) -> String:
-	return String(PVP_TEAMS[clampi(tid, 0, PVP_TEAMS.size() - 1)]["name"])
+	if tid < PVP_TEAMS.size():
+		return String(PVP_TEAMS[maxi(0, tid)]["name"])
+	return "UNIT %02d" % (tid + 1)
 
 
 func pvp_team_code(tid: int) -> String:
-	return String(PVP_TEAMS[clampi(tid, 0, PVP_TEAMS.size() - 1)]["code"])
+	if tid < PVP_TEAMS.size():
+		return String(PVP_TEAMS[maxi(0, tid)]["code"])
+	return "%02d" % (tid + 1)
+
+
+func pvp_bot_profile() -> Dictionary:
+	return PVP_BOT_SKILLS[clampi(pvp_bot_skill, 0, PVP_BOT_SKILLS.size() - 1)]
+
+
+## Total combatants the director will field: humans plus bot fill.
+func pvp_target_roster(humans: int) -> int:
+	if pvp_bot_skill <= 0:
+		return maxi(1, humans)
+	return mini(MAX_PVP_PLAYERS, maxi(humans, pvp_player_cap))
 
 
 func pvp_weapon_damage(w_id: String) -> float:
@@ -1393,6 +1434,7 @@ const RUN_SAVE_PATH := "user://run_save.cfg"
 var run_id: int = 0
 var pending_resume: bool = false # this run continues a saved one
 var late_join: bool = false # joined a co-op game already in progress
+var return_to_mp_page: bool = false # ops menu reopens MULTIPLAYER after the pre-match lobby
 
 
 func new_run_id() -> int:

@@ -20,12 +20,18 @@ const PVE_MODES := {
 	"horror": {"name": "HORROR", "desc": "Pitch-dark blackout. Sight and footstep AI, carrion crows, corpse mutations."},
 	"overdrive": {"name": "OVERDRIVE", "desc": "Zero-horror solar arena: kill-chain ranks, Blitz Pods, mutators and boss drafts."},
 }
-const PLAYER_CAPS := [[32, "32P FULL"], [24, "24P"], [16, "16P"], [0, "HUMANS ONLY"]]
+const PLAYER_CAPS := [[12, "12P"], [16, "16P"], [24, "24P"], [32, "32P"]]
+const TEAM_STRUCTURES := [[2, "2 TEAMS"], [4, "4 TEAMS"], [6, "6 TEAMS"], [1, "FFA"]]
+
+## Usable width inside the 384px ops column: panel margins plus scroll gutter.
+## Segment labels are fitted against this so nothing is ever ellipsised.
+const OPS_BODY_W := 328.0
+
+const ArenaCardScript := preload("res://scripts/ui/tactical_menu/ArenaCard.gd")
 
 const PAGE_TITLES := {
 	"deploy": ["TACTICAL DEPLOYMENT", "01"],
 	"multiplayer": ["MULTIPLAYER OPS", "02"],
-	"loadout": ["ARMORY // LOADOUTS", "03"],
 	"settings": ["SYSTEM OPTIONS", "04"],
 }
 
@@ -37,11 +43,16 @@ var page: String = ""
 var _title: Label
 var _index: Label
 var _body: VBoxContainer
-var _footer: HBoxContainer
+var _footer: VBoxContainer
 var _scroll: ScrollContainer
 var _options: Control
 var _mp_tab: String = "pvp"
 var _ip_text: String = "127.0.0.1"
+var _arena_cards: Array = []
+var _arena_head: Label
+var _random_tex: Texture2D
+var _hover_arena: String = ""
+var _announced_mode: String = ""
 
 
 func setup(owner_menu: Control, ui: Font, mono: Font) -> void:
@@ -55,17 +66,17 @@ func setup(owner_menu: Control, ui: Font, mono: Font) -> void:
 	sb.border_width_left = 3
 	sb.content_margin_left = 22
 	sb.content_margin_right = 22
-	sb.content_margin_top = 16
-	sb.content_margin_bottom = 16
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
 	add_theme_stylebox_override("panel", sb)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 8)
 	add_child(v)
 	var head := HBoxContainer.new()
 	v.add_child(head)
-	_title = _label("", 24, AMBER, false)
+	_title = _label("", 20, AMBER, false)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(_title)
 	_index = _label("", 14, Color(CYAN, 0.7))
@@ -77,13 +88,14 @@ func setup(owner_menu: Control, ui: Font, mono: Font) -> void:
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_style_scroll(_scroll)
 	v.add_child(_scroll)
 	_body = VBoxContainer.new()
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_body.add_theme_constant_override("separation", 8)
+	_body.add_theme_constant_override("separation", 6)
 	_scroll.add_child(_body)
-	_footer = HBoxContainer.new()
-	_footer.add_theme_constant_override("separation", 8)
+	_footer = VBoxContainer.new()
+	_footer.add_theme_constant_override("separation", 12)
 	v.add_child(_footer)
 
 	Net.lobby_changed.connect(_on_net_changed)
@@ -114,6 +126,7 @@ func show_page(id: String, mp_tab: String = "") -> void:
 	if mp_tab != "":
 		_mp_tab = mp_tab
 	if id == "multiplayer":
+		_announced_mode = ""
 		_apply_mp_mode()
 	elif id == "deploy" and GameState.game_mode == "pvp":
 		_restore_pve_mode()
@@ -121,12 +134,15 @@ func show_page(id: String, mp_tab: String = "") -> void:
 	refresh()
 
 
-## Rebuilds the current page, keeping keyboard focus on the same control.
+## Rebuilds the current page, keeping keyboard focus and scroll position.
 func refresh() -> void:
 	var focus_name: String = ""
 	var f: Control = get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 	if f and is_ancestor_of(f):
 		focus_name = str(f.name)
+	var scroll_at: int = _scroll.scroll_vertical
+	_arena_cards.clear()
+	_hover_arena = ""
 	for c in _body.get_children():
 		_body.remove_child(c)
 		if c != _options:
@@ -134,6 +150,7 @@ func refresh() -> void:
 	for c in _footer.get_children():
 		_footer.remove_child(c)
 		c.queue_free()
+	_arena_head = null
 	var t: Array = PAGE_TITLES.get(page, ["", ""])
 	_title.text = str(t[0])
 	_index.text = "%s / 04" % str(t[1])
@@ -142,10 +159,9 @@ func refresh() -> void:
 			_build_deploy()
 		"multiplayer":
 			_build_multiplayer()
-		"loadout":
-			_build_loadout()
 		"settings":
 			_build_settings()
+	_scroll.set_deferred("scroll_vertical", scroll_at)
 	if focus_name != "":
 		var n: Node = _find_named(self, focus_name)
 		if n is Control and (n as Control).focus_mode != Control.FOCUS_NONE:
@@ -190,7 +206,7 @@ func _label(text: String, size: int, col: Color, mono: bool = true, wrap: bool =
 	return l
 
 
-func _section(text: String, right: String = "", right_col: Color = AMBER) -> void:
+func _section(text: String, right: String = "", right_col: Color = AMBER) -> Label:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 8)
 	var bar := ColorRect.new()
@@ -201,12 +217,15 @@ func _section(text: String, right: String = "", right_col: Color = AMBER) -> voi
 	var l := _label(text, 14, CYAN)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(l)
+	var rl: Label
 	if right != "":
-		h.add_child(_label(right, 14, right_col))
+		rl = _label(right, 14, right_col)
+		h.add_child(rl)
 	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 4)
+	spacer.custom_minimum_size = Vector2(0, 2)
 	_body.add_child(spacer)
 	_body.add_child(h)
+	return rl
 
 
 func _box(bg: Color, border: Color, left: int, other: int = 1) -> StyleBoxFlat:
@@ -224,7 +243,7 @@ func _box(bg: Color, border: Color, left: int, other: int = 1) -> StyleBoxFlat:
 	return sb
 
 
-func _chip(id: String, text: String, selected: bool, on_press: Callable, accent: Color = AMBER, font_size: int = 15) -> Button:
+func _chip(id: String, text: String, selected: bool, on_press: Callable, accent: Color = AMBER, font_size: int = 15, clip: bool = true) -> Button:
 	var b := Button.new()
 	b.name = id
 	b.text = text
@@ -232,7 +251,7 @@ func _chip(id: String, text: String, selected: bool, on_press: Callable, accent:
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.custom_minimum_size = Vector2(0, 38)
-	b.clip_text = true
+	b.clip_text = clip
 	b.add_theme_font_override("font", font_ui)
 	b.add_theme_font_size_override("font_size", font_size)
 	var normal: StyleBoxFlat = _box(Color(accent, 0.2), accent, 4, 1) if selected else _box(Color(1, 1, 1, 0.035), Color(1, 1, 1, 0.12), 1)
@@ -278,12 +297,63 @@ func _card(border: Color) -> VBoxContainer:
 
 
 func _action(text: String, col: Color, enabled: bool, on_press: Callable) -> Button:
-	var b := _chip("Action_" + text.left(10).replace(" ", "_"), text, true, on_press, col, 22)
-	b.custom_minimum_size = Vector2(0, 54)
+	var b := _chip("Action_" + text.left(10).replace(" ", "_"), text, true, on_press, col, 20, false)
+	b.custom_minimum_size = Vector2(0, 48)
 	b.disabled = not enabled
+	b.add_theme_font_size_override("font_size", _fit_size(font_ui, text, OPS_BODY_W - 24.0, 20, 12))
 	b.add_theme_color_override("font_color", Color.WHITE)
 	_footer.add_child(b)
 	return b
+
+
+## Largest font size at or below `start` whose rendered text still fits `avail`.
+## Used wherever a label must stay whole instead of being ellipsised.
+func _fit_size(font: Font, text: String, avail: float, start: int, minimum: int) -> int:
+	var s: int = start
+	while s > minimum and font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x > avail:
+		s -= 1
+	return s
+
+
+func _style_scroll(scroll: ScrollContainer) -> void:
+	var bar := scroll.get_v_scroll_bar()
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(CYAN, 0.07)
+	track.content_margin_left = 8
+	track.content_margin_right = 8
+	var grab := StyleBoxFlat.new()
+	grab.bg_color = Color(CYAN, 0.5)
+	grab.content_margin_left = 8
+	grab.content_margin_right = 8
+	var hot := StyleBoxFlat.new()
+	hot.bg_color = AMBER
+	hot.content_margin_left = 8
+	hot.content_margin_right = 8
+	bar.add_theme_stylebox_override("scroll", track)
+	bar.add_theme_stylebox_override("grabber", grab)
+	bar.add_theme_stylebox_override("grabber_highlight", hot)
+	bar.add_theme_stylebox_override("grabber_pressed", hot)
+
+
+## Horizontal segmented selector: a caption plus a single row of equal-width
+## chips whose labels are font-fitted so every option reads in full.
+func _segmented(caption: String, id_prefix: String, options: Array, current: int, on_pick: Callable, accent: Color, enabled: bool) -> void:
+	var cap := _label(caption, 11, Color(CYAN, 0.75))
+	cap.custom_minimum_size = Vector2(OPS_BODY_W, 0)
+	_body.add_child(cap)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 4)
+	_body.add_child(h)
+	var slot: float = (OPS_BODY_W - 4.0 * float(options.size() - 1)) / float(options.size())
+	for opt in options:
+		var value: int = int(opt[0])
+		var text: String = String(opt[1])
+		var b := _chip("%s_%d" % [id_prefix, value], text, current == value, on_pick.bind(value), accent, 12, false)
+		b.custom_minimum_size = Vector2(0, 32)
+		b.add_theme_font_override("font", font_mono)
+		b.add_theme_font_size_override("font_size", _fit_size(font_mono, text, slot - 20.0, 12, 8))
+		b.disabled = not enabled
+		h.add_child(b)
 
 
 func _save_and_sync() -> void:
@@ -453,8 +523,7 @@ func deploy_pve() -> void:
 	GameState.pending_resume = false
 	GameState.late_join = false
 	GameState.write_save()
-	var txt: String = "LAUNCHING OVERDRIVE ARENA" if GameState.is_overdrive() else "DEPLOYING TO NACHT-7"
-	menu.call("fade_to", "res://scenes/game.tscn", txt)
+	menu.call("briefing_launch", "nacht")
 
 
 func _continue_run(saved: Dictionary) -> void:
@@ -492,6 +561,7 @@ func _restore_pve_mode() -> void:
 func _set_mp_tab(tab: String) -> void:
 	_mp_tab = tab
 	_apply_mp_mode()
+	menu.call("briefing_select", "nacht" if tab == "coop" else GameState.pvp_map)
 	refresh()
 
 
@@ -505,73 +575,297 @@ func _net_status_text() -> String:
 
 func _build_multiplayer() -> void:
 	var tabs := _row()
-	tabs.add_child(_chip("Tab_pvp", "PVP ARENA", _mp_tab == "pvp", _set_mp_tab.bind("pvp"), AMBER, 17))
-	tabs.add_child(_chip("Tab_coop", "CO-OP SQUAD", _mp_tab == "coop", _set_mp_tab.bind("coop"), CYAN, 17))
-	var st := _card(GREEN if Net.is_online() else Color(CYAN, 0.4))
-	st.add_child(_label(_net_status_text(), 13, GREEN if Net.is_online() else DIM, true, true))
+	var half: float = (OPS_BODY_W - 6.0) * 0.5
+	for t in [["pvp", "PVP ARENA", AMBER], ["coop", "CO-OP SQUAD", CYAN]]:
+		var id: String = String(t[0])
+		var text: String = String(t[1])
+		var b := _chip("Tab_" + id, text, _mp_tab == id, _set_mp_tab.bind(id), t[2], 15, false)
+		b.add_theme_font_size_override("font_size", _fit_size(font_ui, text, half - 22.0, 15, 11))
+		tabs.add_child(b)
 	if _mp_tab == "pvp":
 		_build_pvp()
 	else:
 		_build_coop()
 
 
+func _open_lobby() -> void:
+	menu.call("fade_to", "res://scenes/MultiplayerLobby.tscn", "OPENING OPS LOBBY")
+
+
 func _can_edit_match() -> bool:
 	return not Net.is_online() or Net.is_host()
 
 
+func _briefing() -> Node:
+	return menu.get("briefing") as Node
+
+
+# ------------------------------------------------------------------ PVP OPS
+
 func _build_pvp() -> void:
 	var edit: bool = _can_edit_match()
-	_section("01 // MODE")
-	var mg := _row(2)
+	var cur_md: Dictionary = GameState.PVP_MODES.get(GameState.pvp_mode, GameState.PVP_MODES["tdm"])
+
+	_section("01 // GAME MODE", String(cur_md.get("tag", "")))
 	for pid in GameState.PVP_MODES.keys():
-		var md: Dictionary = GameState.PVP_MODES[pid]
-		var b := _chip("Pvp_" + str(pid), String(md["name"]), GameState.pvp_mode == str(pid), _set_pvp.bind("pvp_mode", str(pid)), AMBER, 14)
-		b.disabled = not edit
-		mg.add_child(b)
-	var cur_md: Dictionary = GameState.PVP_MODES.get(GameState.pvp_mode, {})
-	_body.add_child(_label(String(cur_md.get("desc", "")), 13, DIM, true, true))
+		_body.add_child(_mode_row(str(pid), GameState.PVP_MODES[pid], edit))
+	_announce_mode()
 
-	_section("02 // ARENA")
-	var ag := _row(3)
-	for map_id in GameState.PVP_MAP_ORDER:
-		var mi: Dictionary = GameState.PVP_MAPS[map_id]
-		var b := _chip("Map_" + map_id, String(mi.get("short", map_id)), GameState.pvp_map == map_id, _set_pvp.bind("pvp_map", map_id), CYAN, 14)
-		b.disabled = not edit
-		ag.add_child(b)
-	var rb := _chip("Map_random", "RANDOM", GameState.pvp_map == "random", _set_pvp.bind("pvp_map", "random"), CYAN, 14)
-	rb.disabled = not edit
-	ag.add_child(rb)
+	var locked_short: String = String(GameState.PVP_MAPS.get(GameState.pvp_map, {}).get("short", "RANDOM"))
+	_arena_head = _section("02 // ARENA SELECT", locked_short)
+	_build_arena_grid(edit)
 
-	_section("03 // SQUADS")
-	var tg := _row(3)
-	for tp in GameState.PVP_TEAM_PRESETS.keys():
-		var b := _chip("Teams_%d" % int(tp), String(GameState.PVP_TEAM_PRESETS[tp]["label"]), GameState.team_preset == int(tp), _set_team_preset.bind(int(tp)), AMBER, 13)
-		b.disabled = not edit
-		tg.add_child(b)
-	var cg := _row(4)
-	for cap in PLAYER_CAPS:
-		var b := _chip("Cap_%d" % int(cap[0]), String(cap[1]), GameState.pvp_player_cap == int(cap[0]), _set_pvp.bind("pvp_player_cap", int(cap[0])), CYAN, 13)
-		b.disabled = not edit
-		cg.add_child(b)
-	_body.add_child(_label("Your team:", 13, DIM))
-	var my_team: int = clampi(Net.my_team if Net.is_online() else GameState.pvp_selected_team, 0, GameState.pvp_team_count() - 1)
-	var teams := _row(GameState.pvp_team_count())
-	for t in GameState.pvp_team_count():
-		var label: String = GameState.pvp_team_name(t)
-		if Net.is_online():
-			label += " (%d)" % Net.count_on_team(t)
-		teams.add_child(_chip("Team_%d" % t, label, my_team == t, _pick_team.bind(t), GameState.pvp_team_color(t), 13))
+	_section("03 // MATCH CONFIG")
+	_segmented("LOBBY SIZE", "Cap", PLAYER_CAPS, GameState.pvp_player_cap, func(v: int) -> void: _set_pvp("pvp_player_cap", v), CYAN, edit)
+	_segmented("TEAM STRUCTURE", "Teams", TEAM_STRUCTURES, GameState.team_preset, _set_team_preset, AMBER, edit)
+	var bots: Array = []
+	for i in GameState.PVP_BOT_SKILLS.size():
+		bots.append([i, String(GameState.PVP_BOT_SKILLS[i]["label"])])
+	_segmented("BOT FILL", "Bots", bots, GameState.pvp_bot_skill, func(v: int) -> void: _set_pvp("pvp_bot_skill", v), GREEN, edit)
+	_body.add_child(_note(_config_summary(), Color(CYAN, 0.85)))
 
+	_build_squad_picker()
 	_build_connection(true)
 
+	_footer.add_child(_lobby_status_bar())
 	if Net.is_online() and not Net.is_host():
 		_action("WAITING FOR HOST", DIM, false, func() -> void: pass)
 	else:
-		_action("DEPLOY  //  %s" % String(cur_md.get("short", "PVP")), AMBER, true, _deploy_pvp)
+		_action("DEPLOY  //  %s" % String(cur_md.get("name", "PVP")), AMBER, true, _deploy_pvp)
+
+
+func _note(text: String, col: Color = DIM) -> Label:
+	var l := _label(text, 11, col, true, true)
+	l.custom_minimum_size = Vector2(OPS_BODY_W, 0)
+	return l
+
+
+## Full-width mode row: complete mode name on the left, rule tag on the right.
+## The name is font-fitted rather than ellipsised, so SEARCH & DESTROY reads whole.
+func _mode_row(pid: String, md: Dictionary, edit: bool) -> Button:
+	var title: String = String(md["name"])
+	var on: bool = GameState.pvp_mode == pid
+	var b := _chip("Pvp_" + pid, title, on, _set_pvp.bind("pvp_mode", pid), AMBER, 13, false)
+	b.custom_minimum_size = Vector2(OPS_BODY_W, 28)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_size_override("font_size", _fit_size(font_ui, title, OPS_BODY_W - 132.0, 13, 10))
+	b.disabled = not edit
+	var tag := _label(String(md.get("tag", "")), 10, AMBER if on else Color(CYAN, 0.8))
+	tag.anchor_left = 1.0
+	tag.anchor_right = 1.0
+	tag.anchor_top = 0.0
+	tag.anchor_bottom = 1.0
+	tag.offset_left = -116.0
+	tag.offset_right = -10.0
+	tag.offset_top = 0.0
+	tag.offset_bottom = 0.0
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	b.add_child(tag)
+	return b
+
+
+## The arena grid owns its own 220px scroll window so the visual selector stays
+## on screen with GAME MODE, instead of pushing MATCH CONFIG off the panel.
+func _build_arena_grid(edit: bool) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.name = "ArenaScroll"
+	scroll.custom_minimum_size = Vector2(OPS_BODY_W, 220)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_style_scroll(scroll)
+	_body.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.name = "ArenaGrid"
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	scroll.add_child(grid)
+	var brief := _briefing()
+	var ids: Array = GameState.PVP_MAP_ORDER.duplicate()
+	ids.append("random")
+	for map_id in ids:
+		var card := ArenaCardScript.new()
+		var title: String = "CLASSIFIED // RANDOM"
+		var tag: String = "AUTO-SELECT ON DEPLOY"
+		var tex: Texture2D = _classified_texture()
+		if map_id != "random":
+			var mi: Dictionary = GameState.PVP_MAPS[map_id]
+			title = String(mi.get("short", map_id))
+			tag = String(mi.get("combat", mi.get("tag", "")))
+			tex = null
+			if brief:
+				var md = brief.call("map_for", map_id)
+				if md:
+					tex = md.minimap_blueprint
+		grid.add_child(card)
+		card.setup(str(map_id), title, tag, tex, font_ui, font_mono)
+		card.disabled = not edit
+		card.preview_requested.connect(_on_arena_preview)
+		card.preview_ended.connect(_on_arena_preview_end)
+		card.lock_requested.connect(_on_arena_lock)
+		_arena_cards.append(card)
+	_refresh_arena_marks()
+
+
+## Redacted overhead plate for the RANDOM slot, drawn once and cached.
+func _classified_texture() -> Texture2D:
+	if _random_tex:
+		return _random_tex
+	var w := 160
+	var h := 100
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20771
+	for y in h:
+		for x in w:
+			var n: float = rng.randf_range(0.0, 0.055)
+			var grid_line: bool = (x % 16 == 0) or (y % 16 == 0)
+			var c := Color(0.02 + n, 0.10 + n, 0.12 + n)
+			if grid_line:
+				c = Color(0.03, 0.24, 0.28, 1.0)
+			if (x + y) % 28 < 7 and y > 24 and y < 34:
+				c = Color(0.55, 0.32, 0.02, 1.0)
+			if (x + y) % 28 < 7 and y > 66 and y < 76:
+				c = Color(0.55, 0.32, 0.02, 1.0)
+			img.set_pixel(x, y, c)
+	for y in range(40, 60):
+		for x in range(24, w - 24):
+			var edge: bool = y == 40 or y == 59 or x == 24 or x == w - 25
+			img.set_pixel(x, y, Color(0.0, 0.9, 1.0, 1.0) if edge else Color(0.01, 0.02, 0.03, 1.0))
+	_random_tex = ImageTexture.create_from_image(img)
+	return _random_tex
+
+
+func _refresh_arena_marks() -> void:
+	var locked: String = GameState.pvp_map
+	for c in _arena_cards:
+		c.set_locked(c.map_id == locked)
+		c.set_previewing(c.map_id == _hover_arena and c.map_id != locked)
+	if _arena_head:
+		var mi: Dictionary = GameState.PVP_MAPS.get(locked, {})
+		_arena_head.text = String(mi.get("short", "RANDOM"))
+
+
+## The command bar at the foot of the HUD narrates the highlighted mode, which
+## keeps the ops column's vertical budget for the arena cards.
+func _announce_mode() -> void:
+	if _announced_mode == GameState.pvp_mode:
+		return
+	_announced_mode = GameState.pvp_mode
+	var md: Dictionary = GameState.PVP_MODES.get(GameState.pvp_mode, {})
+	menu.call("_show_description", "%s — %s" % [String(md.get("name", "")), String(md.get("desc", ""))])
+
+
+func _on_arena_preview(map_id: String) -> void:
+	_hover_arena = map_id
+	menu.call("briefing_preview", map_id)
+	_refresh_arena_marks()
+
+
+func _on_arena_preview_end(map_id: String) -> void:
+	if _hover_arena != map_id:
+		return
+	_hover_arena = ""
+	menu.call("briefing_clear_preview")
+	_refresh_arena_marks()
+
+
+## Locking an arena updates the marks in place: a full rebuild would drop the
+## hover state and scroll position out from under the pointer.
+func _on_arena_lock(map_id: String) -> void:
+	GameState.pvp_map = map_id
+	menu.call("briefing_select", map_id)
+	_save_and_sync()
+	_refresh_arena_marks()
+
+
+func _config_summary() -> String:
+	var structure: String = "FREE-FOR-ALL" if GameState.pvp_is_ffa() else "%d SQUADS OF %d" % [GameState.pvp_team_count(), GameState.pvp_max_per_team()]
+	var total: int = GameState.pvp_target_roster(1)
+	if GameState.pvp_is_ffa():
+		total = mini(total, GameState.pvp_team_count())
+	var prof: Dictionary = GameState.pvp_bot_profile()
+	return "%02d COMBATANTS  //  %s  //  %s" % [total, structure, String(prof["desc"])]
+
+
+func _build_squad_picker() -> void:
+	_body.add_child(_label("ASSIGNED SQUAD:", 12, AMBER))
+	if GameState.pvp_is_ffa():
+		_body.add_child(_note("FREE-FOR-ALL: every operator deploys as an independent unit. Squad assignment is disabled."))
+		return
+	var count: int = GameState.pvp_team_count()
+	var my_team: int = clampi(Net.my_team if Net.is_online() else GameState.pvp_selected_team, 0, count - 1)
+	var cols: int = 2 if count <= 4 else 3
+	var g := GridContainer.new()
+	g.columns = cols
+	g.add_theme_constant_override("h_separation", 6)
+	g.add_theme_constant_override("v_separation", 6)
+	_body.add_child(g)
+	var slot: float = (OPS_BODY_W - 6.0 * float(cols - 1)) / float(cols)
+	for t in count:
+		var col: Color = GameState.pvp_team_color(t)
+		var text: String = GameState.pvp_team_name(t)
+		if Net.is_online():
+			text += " (%d)" % Net.count_on_team(t)
+		var b := _chip("Team_%d" % t, text, my_team == t, _pick_team.bind(t), col, 12, false)
+		b.custom_minimum_size = Vector2(0, 34)
+		b.add_theme_font_size_override("font_size", _fit_size(font_ui, text, slot - 22.0, 12, 8))
+		if my_team != t:
+			b.add_theme_stylebox_override("normal", _box(Color(col, 0.10), Color(col, 0.55), 3))
+			b.add_theme_color_override("font_color", col.lightened(0.35))
+		g.add_child(b)
+
+
+## Pinned telemetry strip above DEPLOY. Both live in the footer VBox with a
+## 12px gap and 48px minimum height so neither can ever be clipped.
+func _lobby_status_bar() -> Control:
+	var online: bool = Net.is_online()
+	var p := PanelContainer.new()
+	p.name = "LobbyStatus"
+	p.custom_minimum_size = Vector2(OPS_BODY_W, 48)
+	p.add_theme_stylebox_override("panel", _box(Color(CYAN, 0.06), Color(GREEN, 0.55) if online else Color(CYAN, 0.32), 3))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	p.add_child(h)
+	var led := ColorRect.new()
+	led.custom_minimum_size = Vector2(8, 8)
+	led.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	led.color = GREEN if online else Color(CYAN, 0.45)
+	h.add_child(led)
+	if online:
+		var tw := led.create_tween().set_loops()
+		tw.tween_property(led, "color", Color(GREEN, 0.25), 0.7)
+		tw.tween_property(led, "color", GREEN, 0.7)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 1)
+	h.add_child(v)
+	v.add_child(_label("CONNECTION // LOBBY STATUS", 10, Color(CYAN, 0.7)))
+	var line: String = "OFFLINE // LOCAL SIM"
+	if online:
+		line = ("HOSTING // %s" % Net.transport.to_upper()) if Net.is_host() else ("LINKED // %s" % Net.player_name(1))
+	var ll := _label(line, 11, GREEN if online else TEXT)
+	ll.clip_text = true
+	ll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(ll)
+	var humans: int = Net.player_count() if online else 1
+	var slots := _label("%02d/%02d" % [humans, GameState.pvp_player_cap], 13, AMBER)
+	slots.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(slots)
+	var lb := _chip("EnterLobby", "LOBBY  >", false, _open_lobby, AMBER, 11, false)
+	lb.custom_minimum_size = Vector2(78, 32)
+	lb.size_flags_horizontal = Control.SIZE_SHRINK_END
+	lb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lb.tooltip_text = "Open the full pre-match lobby: playlists, map vote and squad ready-up."
+	h.add_child(lb)
+	return p
 
 
 func _set_pvp(key: String, value: Variant) -> void:
 	GameState.set(key, value)
+	if key == "pvp_map":
+		menu.call("briefing_select", str(value))
 	_save_and_sync()
 	refresh()
 
@@ -595,50 +889,47 @@ func _pick_team(t: int) -> void:
 
 func _deploy_pvp() -> void:
 	GameState.game_mode = "pvp"
-	if Net.is_online():
-		if Net.is_host():
-			Net.sync_match_config()
-			Net.start_game(false)
-		return
-	GameState.reset_run()
-	GameState.run_id = GameState.new_run_id()
-	GameState.pending_resume = false
-	GameState.late_join = false
 	var m_id: String = GameState.resolve_pvp_map()
-	GameState.write_save()
-	menu.call("fade_to", "res://scenes/game.tscn", "DEPLOYING TO %s" % String(GameState.pvp_map_info(m_id)["name"]))
+	menu.call("briefing_select", m_id)
+	menu.call("enter_staging", m_id)
 
 
 func _build_connection(pvp: bool) -> void:
-	_section("CONNECTION", "LOBBY %s" % ("ONLINE" if Net.is_online() else "OFFLINE"), GREEN if Net.is_online() else DIM)
+	_section("04 // CONNECTION", "ONLINE" if Net.is_online() else "OFFLINE", GREEN if Net.is_online() else DIM)
+	_body.add_child(_note(_net_status_text(), GREEN if Net.is_online() else DIM))
+	var half: float = (OPS_BODY_W - 6.0) * 0.5
 	var r1 := _row()
-	var hs := _chip("HostSteam", "HOST STEAM LOBBY", false, _host.bind(true, pvp), GREEN, 14)
+	var hs := _seg_button("HostSteam", "HOST STEAM LOBBY", _host.bind(true, pvp), GREEN, half)
 	hs.disabled = not Net.steam_ok or Net.is_online()
 	r1.add_child(hs)
-	var inv := _chip("Invite", "INVITE FRIENDS", false, func() -> void: Net.invite_friends(), GREEN, 14)
+	var inv := _seg_button("Invite", "INVITE FRIENDS", func() -> void: Net.invite_friends(), GREEN, half)
 	inv.disabled = not (Net.steam_ok and Net.lobby_id != 0)
 	r1.add_child(inv)
+	var hl := _seg_button("HostLan", "HOST DIRECT IP LOBBY", _host.bind(false, pvp), CYAN, OPS_BODY_W)
+	hl.disabled = Net.is_online()
+	_row().add_child(hl)
 	var r2 := _row()
 	var ip := LineEdit.new()
 	ip.name = "IpEdit"
 	ip.text = _ip_text
-	ip.placeholder_text = "HOST IP"
-	ip.custom_minimum_size = Vector2(170, 38)
+	ip.placeholder_text = "HOST IP ADDRESS"
+	ip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ip.custom_minimum_size = Vector2(120, 36)
 	ip.add_theme_font_override("font", font_mono)
-	ip.add_theme_font_size_override("font_size", 15)
+	ip.add_theme_font_size_override("font_size", 13)
 	ip.add_theme_stylebox_override("normal", _box(Color(0, 0, 0, 0.35), Color(CYAN, 0.4), 1))
 	ip.add_theme_stylebox_override("focus", _box(Color(0, 0, 0, 0.45), CYAN, 2, 1))
+	ip.add_theme_color_override("font_color", TEXT)
+	ip.add_theme_color_override("font_placeholder_color", Color(DIM, 0.6))
 	ip.text_changed.connect(func(t: String) -> void: _ip_text = t)
 	ip.editable = not Net.is_online()
 	r2.add_child(ip)
-	var hl := _chip("HostLan", "HOST LAN", false, _host.bind(false, pvp), CYAN, 14)
-	hl.disabled = Net.is_online()
-	r2.add_child(hl)
-	var jb := _chip("JoinIp", "JOIN", false, _join_ip, CYAN, 14)
+	var jb := _seg_button("JoinIp", "JOIN", _join_ip, CYAN, 84)
+	jb.size_flags_horizontal = Control.SIZE_SHRINK_END
 	jb.disabled = Net.is_online()
 	r2.add_child(jb)
 	if Net.is_online():
-		var lv := _chip("Leave", "LEAVE LOBBY", false, _leave_lobby, RED, 14)
+		var lv := _seg_button("Leave", "LEAVE LOBBY", _leave_lobby, RED, OPS_BODY_W)
 		_row().add_child(lv)
 	var roster: Array[String] = []
 	var ids: Array = Net.players.keys()
@@ -646,9 +937,18 @@ func _build_connection(pvp: bool) -> void:
 	for id in ids:
 		var pinfo: Dictionary = Net.players[id]
 		var cname: String = String(GameState.CHARACTERS.get(String(pinfo.get("char", "")), {}).get("name", "?"))
-		var extra: String = ("  [%s]" % GameState.pvp_team_name(int(pinfo.get("team", 0)))) if pvp else ""
+		var extra: String = ("  [%s]" % GameState.pvp_team_code(int(pinfo.get("team", 0)))) if pvp else ""
 		roster.append("> %s  //  %s%s%s" % [String(pinfo.get("name", "?")), cname, extra, "  (HOST)" if int(id) == 1 else ""])
-	_body.add_child(_label("\n".join(roster) if not roster.is_empty() else "NO SQUAD CONNECTED", 13, TEXT if not roster.is_empty() else DIM, true, true))
+	_body.add_child(_note("\n".join(roster) if not roster.is_empty() else "NO SQUAD CONNECTED", TEXT if not roster.is_empty() else DIM))
+
+
+## Connection chip with a fitted mono label so long captions never ellipsise.
+func _seg_button(id: String, text: String, on_press: Callable, accent: Color, width: float) -> Button:
+	var b := _chip(id, text, false, on_press, accent, 12, false)
+	b.custom_minimum_size = Vector2(0, 36)
+	b.add_theme_font_override("font", font_mono)
+	b.add_theme_font_size_override("font_size", _fit_size(font_mono, text, width - 22.0, 12, 8))
+	return b
 
 
 func _host(steam: bool, pvp: bool) -> void:
@@ -677,6 +977,7 @@ func _build_coop() -> void:
 	_section("OPERATION")
 	_body.add_child(_label("%s  //  %s  //  %s   (change in CAMPAIGN)" % [String(PVE_MODES[mode]["name"]), GameState.active_diff_name(), String(GameState.CHARACTERS[GameState.selected_character]["name"])], 14, CYAN, true, true))
 	_build_connection(false)
+	_footer.add_child(_lobby_status_bar())
 	if Net.is_online() and Net.is_host():
 		var sw: Dictionary = GameState.load_world()
 		if not sw.is_empty():
@@ -689,105 +990,6 @@ func _build_coop() -> void:
 
 
 # ------------------------------------------------------------------ LOADOUT
-
-func _ids_where(dict: Dictionary, pred: Callable) -> Array[String]:
-	var out: Array[String] = []
-	for k in dict.keys():
-		if pred.call(str(k)):
-			out.append(str(k))
-	return out
-
-
-func _build_loadout() -> void:
-	var idx: int = GameState.active_loadout_index
-	var lo: Dictionary = GameState.get_active_loadout()
-	_section("CUSTOM SETS", "USED IN PVE: %s" % ("ON" if GameState.pve_use_custom_loadout else "OFF"), GREEN if GameState.pve_use_custom_loadout else DIM)
-	var sr := _row(WeaponCatalog.DEFAULT_LOADOUTS.size())
-	for i in WeaponCatalog.DEFAULT_LOADOUTS.size():
-		sr.add_child(_chip("Set_%d" % i, "S%d" % (i + 1), i == idx, _pick_set.bind(i), CYAN, 15))
-	var tg := _chip("UseInPve", "USE CUSTOM SET IN PVE: %s" % ("ON" if GameState.pve_use_custom_loadout else "OFF"), GameState.pve_use_custom_loadout, _toggle_custom_kit, GREEN, 13)
-	_row().add_child(tg)
-	_body.add_child(_label(String(lo.get("name", "")), 18, TEXT, false))
-
-	var primaries: Array[String] = _ids_where(GameState.WEAPONS, func(w: String) -> bool: return GameState.is_valid_primary(w))
-	var secondaries: Array[String] = _ids_where(GameState.WEAPONS, func(w: String) -> bool: return GameState.is_valid_secondary(w))
-	var lethals: Array[String] = _ids_where(GameState.LETHALS, func(_w: String) -> bool: return true)
-	var tacticals: Array[String] = _ids_where(GameState.TACTICALS, func(_w: String) -> bool: return true)
-	var perks: Array[String] = _ids_where(GameState.FIELD_PERKS, func(_w: String) -> bool: return true)
-	var camos: Array[String] = []
-	for c in GameState.WEAPON_CAMO_ORDER:
-		camos.append(str(c))
-
-	_section("PRIMARY")
-	_cycler("primary", primaries, String(lo.get("primary", "")), GameState.WEAPONS)
-	_weapon_stats(String(lo.get("primary", "")), lo.get("attachments", []) as Array)
-	_cycler("pri_camo", camos, String(lo.get("pri_camo", "factory")), GameState.WEAPON_CAMOS, "CAMO")
-	_section("SECONDARY")
-	_cycler("secondary", secondaries, String(lo.get("secondary", "")), GameState.WEAPONS)
-	_weapon_stats(String(lo.get("secondary", "")), lo.get("sec_attachments", []) as Array)
-	_cycler("sec_camo", camos, String(lo.get("sec_camo", "factory")), GameState.WEAPON_CAMOS, "CAMO")
-	_section("EQUIPMENT")
-	_cycler("lethal", lethals, String(lo.get("lethal", "")), GameState.LETHALS, "LETHAL")
-	_cycler("tactical", tacticals, String(lo.get("tactical", "")), GameState.TACTICALS, "TACTICAL")
-	_cycler("perk", perks, String(lo.get("perk", "")), GameState.FIELD_PERKS, "PERK")
-	var perk_info: Dictionary = GameState.FIELD_PERKS.get(String(lo.get("perk", "")), {})
-	if perk_info.has("desc"):
-		_body.add_child(_label(String(perk_info["desc"]), 13, DIM, true, true))
-
-
-func _cycler(key: String, options: Array[String], current: String, catalog: Dictionary, caption: String = "") -> void:
-	var h := _row()
-	if caption != "":
-		var cap := _label(caption, 13, DIM)
-		cap.custom_minimum_size = Vector2(90, 0)
-		h.add_child(cap)
-	var prev := _chip("Prev_" + key, "<", false, _cycle.bind(key, options, current, -1), CYAN, 18)
-	prev.custom_minimum_size = Vector2(44, 38)
-	prev.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	h.add_child(prev)
-	var info: Dictionary = catalog.get(current, {})
-	var val := _label(String(info.get("name", current.to_upper())), 17, TEXT, false)
-	val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	val.clip_text = true
-	h.add_child(val)
-	var pos: int = options.find(current)
-	h.add_child(_label("%d/%d" % [pos + 1, options.size()], 12, Color(CYAN, 0.6)))
-	var nxt := _chip("Next_" + key, ">", false, _cycle.bind(key, options, current, 1), CYAN, 18)
-	nxt.custom_minimum_size = Vector2(44, 38)
-	nxt.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	h.add_child(nxt)
-
-
-func _cycle(key: String, options: Array[String], current: String, dir: int) -> void:
-	if options.is_empty():
-		return
-	var i: int = options.find(current)
-	i = posmod(i + dir, options.size())
-	var lo: Dictionary = GameState.get_active_loadout().duplicate(true)
-	lo[key] = options[i]
-	GameState.update_loadout(GameState.active_loadout_index, lo)
-	refresh()
-
-
-func _weapon_stats(w: String, mods: Array) -> void:
-	if not GameState.WEAPONS.has(w):
-		return
-	var wd: Dictionary = GameState.WEAPONS[w]
-	var rpm: int = int(60.0 / maxf(0.01, float(wd.get("fire_rate", 1.0))))
-	var line: String = "DMG %d  //  RPM %d  //  MAG %d  //  RANGE %dm" % [int(float(wd.get("damage", 0.0)) * int(wd.get("pellets", 1))), rpm, int(wd.get("mag_size", 0)), int(float(wd.get("range", 0.0)))]
-	var tags: String = GameState.format_attachment_tags(mods)
-	if tags != "":
-		line += "\nMODS: " + tags
-	_body.add_child(_label(line, 13, CYAN, true, true))
-	if wd.has("desc"):
-		_body.add_child(_label(String(wd["desc"]), 13, DIM, true, true))
-
-
-func _pick_set(i: int) -> void:
-	GameState.set_active_loadout(i)
-	refresh()
-
 
 # ------------------------------------------------------------------ SETTINGS
 

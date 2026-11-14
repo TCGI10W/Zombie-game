@@ -340,8 +340,12 @@ func trigger_muzzle_fx(w_id: String, cam_pos: Vector3) -> void:
 			_fire_audio.play()
 
 
+func _skill_turn() -> float:
+	return float(GameState.pvp_bot_profile().get("turn", 1.0))
+
+
 func get_accuracy_spread_mult() -> float:
-	var m: float = 1.0
+	var m: float = float(GameState.pvp_bot_profile().get("spread", 1.0))
 	if crouching:
 		m *= 0.72
 	if _slide_t > 0.0:
@@ -653,8 +657,9 @@ func _physics_process(delta: float) -> void:
 		var vec: Vector3 = aim_pt - eye
 		var flat_len: float = maxf(0.1, Vector2(vec.x, vec.z).length())
 		var want_yaw: float = atan2(-vec.x, -vec.z)
-		rotation.y = lerp_angle(rotation.y, want_yaw, clampf(delta * 12.0, 0.0, 1.0))
-		pitch = lerpf(pitch, clampf(atan2(vec.y, flat_len), -0.9, 0.9), clampf(delta * 12.0, 0.0, 1.0))
+		var turn_k: float = clampf(delta * 12.0 * _skill_turn(), 0.0, 1.0)
+		rotation.y = lerp_angle(rotation.y, want_yaw, turn_k)
+		pitch = lerpf(pitch, clampf(atan2(vec.y, flat_len), -0.9, 0.9), turn_k)
 		aim_dir_3d = vec.normalized()
 		var dist_t: float = eye.distance_to(aim_pt)
 
@@ -728,6 +733,10 @@ func _bot_separation() -> Vector3:
 
 
 func _weapon_interval(wid: String) -> float:
+	return _base_weapon_interval(wid) * float(GameState.pvp_bot_profile().get("cadence", 1.0))
+
+
+func _base_weapon_interval(wid: String) -> float:
 	if wid == "knife":
 		return 0.55
 	var cfg: Dictionary = GameState.WEAPONS.get(wid, {})

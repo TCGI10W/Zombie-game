@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="MapData" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/tactical_menu/MapData.gd" id="1_map"]
+[ext_resource type="Mesh" path="res://resources/maps/holo_black_site.res" id="2_mesh"]
+[ext_resource type="Texture2D" path="res://assets/ui/blueprints/bp_black_site.png" id="3_bp"]
+
+[resource]
+script = ExtResource("1_map")
+map_id = "black_site"
+map_name = "BLACK SITE // 03"
+scene_path = "res://scenes/game.tscn"
+location_coords = "78.2232° N, 15.6267° E // ARCTIC RING"
+weather_time = "03:05 HRS // POLAR NIGHT · -31°C"
+minimap_blueprint = ExtResource("3_bp")
+holo_mesh = ExtResource("2_mesh")
+engagement_profile = Vector3(45, 40, 15)
+objective_points = Array[Vector3]([Vector3(-0.48, 0.1, -0.1), Vector3(0, 0.12, 0), Vector3(0.48, 0.1, 0.1), Vector3(0, 0.07, -0.76), Vector3(0, 0.07, 0.76)])
+lore = "Polar cryo-facility & raised missile silo rotunda with 4 breach lanes. Whatever they kept on ice, it is awake now."

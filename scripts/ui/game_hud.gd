@@ -110,6 +110,7 @@ var tile_b: Dictionary
 
 # Pause & game over modal
 var modal_overlay: ColorRect
+var _gunsmith_overlay: GunsmithOverlay
 var modal_icon: TextureRect
 var modal_title: Label
 var modal_tiles: HBoxContainer
@@ -933,6 +934,9 @@ func _build_modal() -> void:
 	resume_btn = _icon_button("play", "RESUME COMBAT")
 	resume_btn.pressed.connect(_toggle_pause)
 	mv.add_child(resume_btn)
+	var gs_btn := _icon_button("anvil", "GUNSMITH")
+	gs_btn.pressed.connect(_open_gunsmith_overlay)
+	mv.add_child(gs_btn)
 	var restart_btn := _icon_button("restart", "BACK TO LOBBY (WHOLE SQUAD)" if Net.is_online() else ("RESTART MATCH" if GameState.is_pvp() else "RESTART OUTBREAK"))
 	restart_btn.visible = not Net.is_client()
 	restart_btn.pressed.connect(func():
@@ -1364,6 +1368,9 @@ func _refresh_stats_line() -> void:
 
 
 func _toggle_pause() -> void:
+	if _gunsmith_overlay != null and _gunsmith_overlay.active:
+		_gunsmith_overlay.close_overlay()
+		return
 	is_paused = not is_paused
 	get_tree().paused = is_paused and not Net.is_online()
 	modal_overlay.visible = is_paused
@@ -1384,6 +1391,22 @@ func _toggle_pause() -> void:
 		_refresh_pause_classes()
 	else:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _open_gunsmith_overlay() -> void:
+	if _gunsmith_overlay == null:
+		_gunsmith_overlay = GunsmithOverlay.new()
+		_gunsmith_overlay.name = "GunsmithOverlay"
+		add_child(_gunsmith_overlay)
+		_gunsmith_overlay.closed.connect(_on_gunsmith_closed)
+	modal_overlay.visible = false
+	_gunsmith_overlay.open()
+
+
+func _on_gunsmith_closed() -> void:
+	modal_overlay.visible = is_paused
+	if is_paused:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _refresh_pause_classes() -> void:

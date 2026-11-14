@@ -136,7 +136,7 @@ func setup(p_player: PlayerController, p_arena: BunkerArena, p_bots_parent: Node
 
 	match GameState.pvp_mode:
 		"tdm":
-			score_limit = 75 if team_count == 2 else 50
+			score_limit = 30 if GameState.pvp_is_ffa() else (75 if team_count == 2 else 50)
 			match_time_left = 600.0
 		"gungame":
 			score_limit = GameState.GUN_GAME_LADDER.size()
@@ -184,8 +184,11 @@ func _build_spawn_slots() -> void:
 	var nav_map: RID = arena.get_world_3d().navigation_map if arena and arena.get_world_3d() else RID()
 	var has_nav: bool = nav_map.is_valid() and not NavigationServer3D.map_get_regions(nav_map).is_empty()
 	var spawn_dict: Dictionary = arena.get_pvp_spawn_points() if arena and arena.has_method("get_pvp_spawn_points") else SECTOR_SPAWN_POINTS
-	for tid in range(GameState.PVP_TEAMS.size()):
-		var raw_pts: Array = spawn_dict.get(tid, [Vector3.ZERO])
+	# FFA runs more squads than the arena authors spawn sets for; cycle them so
+	# every private squad still lands on a real, nav-verified spawn point.
+	var authored: int = GameState.PVP_TEAMS.size()
+	for tid in range(maxi(authored, team_count)):
+		var raw_pts: Array = spawn_dict.get(tid % authored, [Vector3.ZERO])
 		var pts: Array[Vector3] = []
 		for rp in raw_pts:
 			var p: Vector3 = rp as Vector3
@@ -236,7 +239,7 @@ func _on_lobby_changed() -> void:
 		if not roster.has(pkey):
 			var tid: int = clampi(Net.player_team(pid), 0, team_count - 1)
 			# Replace one bot on the same team (or fullest bot team) if above cap
-			var target_cap: int = maxi(Net.players.size(), GameState.pvp_player_cap)
+			var target_cap: int = GameState.pvp_target_roster(Net.players.size())
 			if roster.size() >= target_cap and not bots_by_key.is_empty():
 				var drop_k: String = ""
 				for bk in bots_by_key.keys():
@@ -332,10 +335,10 @@ func _build_initial_roster() -> void:
 		var my_entry: Dictionary = roster.get("peer_%d" % Net.my_id(), {})
 		player.team_id = int(my_entry.get("team", 0))
 
-	# 2. Fill remaining slots with AI bots up to pvp_player_cap (capped at 32)
-	var target_total: int = mini(GameState.MAX_PVP_PLAYERS, maxi(roster.size(), GameState.pvp_player_cap))
-	if GameState.pvp_player_cap <= 0:
-		target_total = roster.size()
+	# 2. Fill remaining slots with AI bots up to the lobby cap (capped at 32)
+	var target_total: int = GameState.pvp_target_roster(roster.size())
+	if GameState.pvp_is_ffa():
+		target_total = mini(target_total, team_count)
 	var bot_idx: int = 0
 	var safety: int = 0
 	while roster.size() < target_total and safety < 64:
@@ -358,6 +361,15 @@ func _build_initial_roster() -> void:
 		bots_by_key[bkey] = bot
 		_register_combatant(bkey, bname, pick_t, true, -1, bot)
 		bot_idx += 1
+
+
+## In FFA a "squad" is one combatant, so banners must name the operator.
+func _squad_label(tid: int) -> String:
+	if GameState.pvp_is_ffa():
+		for e in roster.values():
+			if int(e["team"]) == tid:
+				return String(e["name"])
+	return GameState.pvp_team_name(tid)
 
 
 func _register_combatant(key: String, pname: String, tid: int, is_bot: bool, pid: int, node_ref: Node3D) -> void:
@@ -701,7 +713,7 @@ func _process_domination(delta: float) -> void:
 				oz.capturing_team = -1
 				oz.capture_progress = 1.0
 				GameState.play_sfx("radio_beep", -2.0, 1.25)
-				_announce_banner("%s CAPTURED FLAG %s" % [GameState.pvp_team_name(top_t), oz.zone_id], GameState.pvp_team_color(top_t))
+				_announce_banner("%s CAPTURED FLAG %s" % [_squad_label(top_t), oz.zone_id], GameState.pvp_team_color(top_t))
 
 	_dom_tick_t += delta
 	if _dom_tick_t >= 2.0:
@@ -1124,7 +1136,7 @@ func handle_interact(actor_key: String, site_id: String, action: String) -> void
 				oz.planted_team = tid
 				oz.bomb_timer = 40.0
 		GameState.play_sfx("exfil_siren", -4.0, 1.1)
-		_announce_banner("BOMB PLANTED AT SITE %s BY %s!" % [site_id, GameState.pvp_team_name(tid)], GameState.pvp_team_color(tid))
+		_announce_banner("BOMB PLANTED AT SITE %s BY %s!" % [site_id, _squad_label(tid)], GameState.pvp_team_color(tid))
 		_check_snd_elimination()
 	elif action == "defuse" and can_team_defuse(site_id, tid):
 		e["score"] = int(e["score"]) + 200
@@ -1134,7 +1146,7 @@ func handle_interact(actor_key: String, site_id: String, action: String) -> void
 				oz.is_defused = true
 				oz.is_planted = false
 		GameState.play_sfx("power_on", -2.0, 1.1)
-		_end_snd_round(tid, "BOMB DEFUSED BY %s!" % GameState.pvp_team_name(tid))
+		_end_snd_round(tid, "BOMB DEFUSED BY %s!" % _squad_label(tid))
 
 
 func _check_snd_elimination() -> void:
@@ -1173,7 +1185,7 @@ func _end_snd_round(win_team: int, reason: String) -> void:
 		if team_scores[win_team] >= snd_win_target:
 			_finish_match(win_team, reason)
 			return
-	_announce_banner("ROUND %d: %s WON — %s" % [snd_round, GameState.pvp_team_name(win_team), reason], GameState.pvp_team_color(win_team))
+	_announce_banner("ROUND %d: %s WON — %s" % [snd_round, _squad_label(win_team), reason], GameState.pvp_team_color(win_team))
 	snd_freeze_t = 3.5
 	state_updated.emit()
 
@@ -1195,7 +1207,7 @@ func _start_next_snd_round() -> void:
 		if is_instance_valid(hb) and hb.has_method("try_respawn"):
 			hb.try_respawn(999)
 	_spawn_all_combatants()
-	var role_note: String = ("ATTACKERS: %s" % GameState.pvp_team_name(snd_attacker_team)) if team_count == 2 else "MULTI-SQUAD SABOTAGE"
+	var role_note: String = ("ATTACKERS: %s" % _squad_label(snd_attacker_team)) if team_count == 2 else "MULTI-SQUAD SABOTAGE"
 	_announce_banner("ROUND %d  ·  %s" % [snd_round, role_note], Color(0.95, 0.85, 0.35))
 	if Net.is_online() and Net.is_host() and net_game:
 		net_game.broadcast_pvp_event({"type": "snd_round", "round": snd_round, "atk": snd_attacker_team, "scores": team_scores.duplicate()})

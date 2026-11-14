@@ -12,17 +12,20 @@ extends Node
 # a bad connection. Gameplay sync lives in scripts/net/net_game.gd.
 
 signal lobby_changed()
+signal lobby_state_changed()
 signal match_config_changed()
 signal status_changed(text: String)
 signal session_ended(reason: String)
 
 enum Mode {OFFLINE, HOST, CLIENT}
+enum LobbyPhase {IDLE, SEARCHING, BALANCING, COUNTDOWN, DEPLOYING}
 
 const MAX_PLAYERS := 8
 const MAX_PVP_PLAYERS := 32
 const PORT := 24680
 const STEAM_APP_ID := 480 # Valve's public test app ("Spacewar"); replace with your own App ID
-const NET_VERSION := "dp-coop-8"
+const NET_VERSION := "dp-coop-9"
+const LOBBY_MAP_COUNT := 3
 const COLORS := [Color(0.35, 0.8, 1.0), Color(1.0, 0.75, 0.25), Color(0.55, 1.0, 0.45), Color(1.0, 0.45, 0.75),
 	Color(0.75, 0.55, 1.0), Color(1.0, 0.45, 0.3), Color(0.3, 1.0, 0.85), Color(0.95, 0.95, 0.95)]
 
@@ -39,6 +42,17 @@ var in_game: bool = false
 var status_text: String = ""
 var _pending_lobby: int = 0
 
+# Pre-match lobby. The host owns every field; clients only ever read the mirror
+# that _c_lobby_state delivers, so a vote or a ready flag means the same thing
+# on every machine.
+var lobby_playlist: int = -1
+var lobby_phase: int = LobbyPhase.IDLE
+var lobby_deadline: float = 0.0
+var lobby_votes: Dictionary = {} # peer_id -> map index
+var lobby_ready: Dictionary = {} # peer_id -> bool
+var lobby_pings: Dictionary = {} # peer_id -> RTT ms, -1 when the transport can't measure it
+var _ping_t := 0.0
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -54,6 +68,25 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(func(): _fail("COULD NOT CONNECT TO THE HOST"))
 	multiplayer.server_disconnected.connect(func(): _end("THE HOST LEFT THE GAME"))
 	_parse_command_line()
+
+
+func _process(delta: float) -> void:
+	# GodotSteam only dispatches lobby_created / lobby_joined / peer signals from
+	# here; without this pump every Steam host and join hangs forever.
+	if steam_ok:
+		steam.run_callbacks()
+	if mode != Mode.HOST:
+		return
+	_ping_t -= delta
+	if _ping_t > 0.0:
+		return
+	_ping_t = 2.0
+	var next := {}
+	for pid in players:
+		next[int(pid)] = peer_latency(int(pid))
+	if next != lobby_pings:
+		lobby_pings = next
+		_c_lobby_pings.rpc(next)
 
 
 func _init_steam() -> void:
@@ -166,6 +199,22 @@ func host_time() -> float:
 	return local_time() + clock_offset
 
 
+# Round-trip time to a peer in milliseconds, -1 when the transport can't report
+# it. Only the host can measure everyone; a client only has a link to peer 1.
+func peer_latency(peer_id: int) -> int:
+	if mode == Mode.OFFLINE or peer_id <= 0:
+		return -1
+	if peer_id == my_id():
+		return 0
+	var mp := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if mp == null or not players.has(peer_id):
+		return -1
+	if is_client() and peer_id != 1:
+		return -1
+	var p := mp.get_peer(peer_id)
+	return int(p.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME)) if p else -1
+
+
 # ---------------------------------------------------------------------------
 # HOSTING / JOINING
 # ---------------------------------------------------------------------------
@@ -261,10 +310,20 @@ func _start_peer(peer: MultiplayerPeer, new_mode: int, kind: String) -> void:
 	mode = new_mode
 	transport = kind
 	players.clear()
+	_clear_lobby_state()
 	my_team = clampi(GameState.pvp_selected_team, 0, GameState.pvp_team_count() - 1)
 	if mode == Mode.HOST:
-		players[1] = {"name": my_name, "char": GameState.selected_character, "color": 0, "team": my_team}
+		players[1] = {"name": my_name, "char": GameState.selected_character, "color": 0, "team": my_team, "level": GameState.career_level()}
 	lobby_changed.emit()
+
+
+func _clear_lobby_state() -> void:
+	lobby_playlist = -1
+	lobby_phase = LobbyPhase.IDLE
+	lobby_deadline = 0.0
+	lobby_votes.clear()
+	lobby_ready.clear()
+	lobby_pings.clear()
 
 
 func leave() -> void:
@@ -280,6 +339,7 @@ func leave() -> void:
 	mode = Mode.OFFLINE
 	transport = ""
 	players.clear()
+	_clear_lobby_state()
 	in_game = false
 	clock_offset = 0.0
 	clock_synced = false
@@ -317,19 +377,23 @@ func _on_peer_connected(_id: int) -> void:
 
 func _on_connected_to_server() -> void:
 	_set_status("CONNECTED — WAITING FOR THE HOST")
-	_s_hello.rpc_id(1, my_name, GameState.selected_character, NET_VERSION)
+	_s_hello.rpc_id(1, my_name, GameState.selected_character, NET_VERSION, GameState.career_level())
 
 
 func _on_peer_disconnected(id: int) -> void:
 	if not is_host():
 		return
 	if players.erase(id):
+		lobby_votes.erase(id)
+		lobby_ready.erase(id)
+		lobby_pings.erase(id)
 		_c_players.rpc(players)
+		_push_lobby_state()
 		lobby_changed.emit()
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _s_hello(pname: String, char_id: String, version: String) -> void:
+func _s_hello(pname: String, char_id: String, version: String, level: int = 1) -> void:
 	if not is_host():
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -349,9 +413,11 @@ func _s_hello(pname: String, char_id: String, version: String) -> void:
 	if clean == "":
 		clean = "SURVIVOR"
 	var team_id: int = pick_open_team(-1)
-	players[id] = {"name": clean, "char": char_id, "color": col, "team": team_id}
+	players[id] = {"name": clean, "char": char_id, "color": col, "team": team_id, "level": clampi(level, 1, 999)}
 	_c_players.rpc(players)
 	_c_match_config.rpc_id(id, _build_match_config())
+	_c_lobby_state.rpc_id(id, _lobby_dict())
+	_c_lobby_pings.rpc_id(id, lobby_pings)
 	lobby_changed.emit()
 	if in_game:
 		# Join in progress: load straight into the running game
@@ -427,6 +493,172 @@ func _s_set_team(tid: int) -> void:
 	lobby_changed.emit()
 
 
+# ---------------------------------------------------------------------------
+# PRE-MATCH LOBBY (host authoritative)
+# ---------------------------------------------------------------------------
+func lobby_is_authority() -> bool:
+	return mode == Mode.HOST
+
+
+func lobby_vote_of(peer_id: int) -> int:
+	return int(lobby_votes.get(peer_id, -1))
+
+
+func lobby_ready_of(peer_id: int) -> bool:
+	return bool(lobby_ready.get(peer_id, false))
+
+
+func lobby_ping_of(peer_id: int) -> int:
+	return int(lobby_pings.get(peer_id, -1))
+
+
+func lobby_tally(map_count: int = LOBBY_MAP_COUNT) -> Array[int]:
+	var out: Array[int] = []
+	out.resize(map_count)
+	for v in lobby_votes.values():
+		var i := int(v)
+		if i >= 0 and i < map_count:
+			out[i] += 1
+	return out
+
+
+func lobby_leading_map(map_count: int = LOBBY_MAP_COUNT) -> int:
+	var tally := lobby_tally(map_count)
+	var win := 0
+	for i in tally.size():
+		if tally[i] > tally[win]:
+			win = i
+	return win
+
+
+func lobby_all_ready() -> bool:
+	if players.is_empty():
+		return false
+	for pid in players:
+		if not lobby_ready_of(int(pid)):
+			return false
+	return true
+
+
+func lobby_set_playlist(idx: int) -> void:
+	if not lobby_is_authority():
+		return
+	lobby_playlist = idx
+	lobby_votes.clear()
+	lobby_ready.clear()
+	lobby_phase = LobbyPhase.IDLE
+	lobby_deadline = 0.0
+	_push_lobby_state()
+
+
+func lobby_reset() -> void:
+	if not lobby_is_authority():
+		return
+	_clear_lobby_state()
+	_push_lobby_state()
+
+
+func lobby_set_phase(p: int, seconds: float) -> void:
+	if not lobby_is_authority():
+		return
+	lobby_phase = clampi(p, LobbyPhase.IDLE, LobbyPhase.DEPLOYING)
+	lobby_deadline = host_time() + maxf(0.0, seconds)
+	_push_lobby_state()
+
+
+func lobby_seconds_left() -> float:
+	return maxf(0.0, lobby_deadline - host_time())
+
+
+func lobby_set_vote(map_idx: int) -> void:
+	if not is_online():
+		return
+	if is_host():
+		_apply_lobby_vote(1, map_idx)
+	else:
+		_s_lobby_vote.rpc_id(1, map_idx)
+
+
+func lobby_set_ready(v: bool) -> void:
+	if not is_online():
+		return
+	if is_host():
+		_apply_lobby_ready(1, v)
+	else:
+		_s_lobby_ready.rpc_id(1, v)
+
+
+func _apply_lobby_vote(id: int, map_idx: int) -> void:
+	if not lobby_is_authority() or not players.has(id):
+		return
+	if map_idx < 0 or map_idx >= LOBBY_MAP_COUNT:
+		if not lobby_votes.has(id):
+			return
+		lobby_votes.erase(id)
+	else:
+		if int(lobby_votes.get(id, -1)) == map_idx:
+			return
+		lobby_votes[id] = map_idx
+	_push_lobby_state()
+
+
+func _apply_lobby_ready(id: int, v: bool) -> void:
+	if not lobby_is_authority() or not players.has(id):
+		return
+	if bool(lobby_ready.get(id, false)) == v:
+		return
+	lobby_ready[id] = v
+	_push_lobby_state()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _s_lobby_vote(map_idx: int) -> void:
+	_apply_lobby_vote(multiplayer.get_remote_sender_id(), map_idx)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _s_lobby_ready(v: bool) -> void:
+	_apply_lobby_ready(multiplayer.get_remote_sender_id(), v)
+
+
+func _lobby_dict() -> Dictionary:
+	return {
+		"playlist": lobby_playlist,
+		"phase": lobby_phase,
+		"deadline": lobby_deadline,
+		"votes": lobby_votes.duplicate(),
+		"ready": lobby_ready.duplicate(),
+		"now": host_time(),
+	}
+
+
+func _push_lobby_state() -> void:
+	_c_lobby_state.rpc(_lobby_dict())
+	lobby_state_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _c_lobby_state(d: Dictionary) -> void:
+	# The lobby runs before NetGame exists, so anchor the host clock here or the
+	# countdown would drift by however long each machine has been running.
+	var sent := float(d.get("now", 0.0))
+	if sent > 0.0:
+		var rtt := peer_latency(1)
+		clock_offset = sent + (maxi(0, rtt) * 0.0005) - local_time()
+		clock_synced = true
+	lobby_playlist = int(d.get("playlist", -1))
+	lobby_phase = int(d.get("phase", LobbyPhase.IDLE))
+	lobby_deadline = float(d.get("deadline", 0.0))
+	lobby_votes = (d.get("votes", {}) as Dictionary).duplicate()
+	lobby_ready = (d.get("ready", {}) as Dictionary).duplicate()
+	lobby_state_changed.emit()
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _c_lobby_pings(d: Dictionary) -> void:
+	lobby_pings = d
+
+
 func _build_match_config() -> Dictionary:
 	return {
 		"game_mode": GameState.game_mode,
@@ -435,6 +667,7 @@ func _build_match_config() -> Dictionary:
 		"active_pvp_map": GameState.active_pvp_map,
 		"team_preset": GameState.team_preset,
 		"pvp_player_cap": GameState.pvp_player_cap,
+		"pvp_bot_skill": GameState.pvp_bot_skill,
 	}
 
 
@@ -459,8 +692,9 @@ func _apply_match_config(cfg: Dictionary) -> void:
 	if GameState.PVP_TEAM_PRESETS.has(tp):
 		GameState.team_preset = tp
 	var cap: int = int(cfg.get("pvp_player_cap", GameState.pvp_player_cap))
-	if cap in [0, 16, 24, 32]:
+	if cap in GameState.PVP_LOBBY_CAPS:
 		GameState.pvp_player_cap = cap
+	GameState.pvp_bot_skill = clampi(int(cfg.get("pvp_bot_skill", GameState.pvp_bot_skill)), 0, 2)
 
 
 func sync_match_config() -> void:
