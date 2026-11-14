@@ -304,6 +304,20 @@ func setup_boss(config: Dictionary) -> void:
 	_build_body(model_path, accent)
 
 
+# Zombie/boss models are big (tens of MB with their textures). Godot drops a
+# loaded file once nothing uses it, so between rounds (or after the warm-up)
+# the next spawn would load it from disk again and freeze the game for a moment.
+# Keep every model we have loaded for the rest of the session.
+static var _model_cache: Dictionary = {}
+
+static func _cached_model(path: String) -> PackedScene:
+	var ps: PackedScene = _model_cache.get(path) as PackedScene
+	if ps == null:
+		ps = load(path) as PackedScene
+		_model_cache[path] = ps
+	return ps
+
+
 func _build_body(model_path: String, accent_color: Color) -> void:
 	collision_layer = 4 # Enemy layer
 	collision_mask = 1 | 2 | 4 # World + Player + Enemies
@@ -329,7 +343,7 @@ func _build_body(model_path: String, accent_color: Color) -> void:
 	add_child(visual_root)
 
 	if ResourceLoader.exists(model_path):
-		var packed: PackedScene = load(model_path)
+		var packed: PackedScene = _cached_model(model_path)
 		var inst := packed.instantiate()
 		visual_root.add_child(inst)
 		if not is_boss:
@@ -352,6 +366,9 @@ func _build_body(model_path: String, accent_color: Color) -> void:
 		for m in inst.find_children("*", "MeshInstance3D", true, false):
 			_meshes.append(m as MeshInstance3D)
 			(m as MeshInstance3D).layers = 2 # keep decals off zombies
+			# The detailed models are ~45k triangles each (more again for every
+			# shadow pass): drop to their simpler LODs sooner when not close.
+			(m as MeshInstance3D).lod_bias = 0.45
 
 	# Regular zombies claw their way up out of the ground when they spawn.
 	if not is_boss:

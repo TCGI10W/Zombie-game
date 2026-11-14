@@ -286,6 +286,8 @@ var _mantle_dur: float = 0.30
 var _mantle_start: Vector3 = Vector3.ZERO
 var _mantle_apex: Vector3 = Vector3.ZERO
 var _mantle_end: Vector3 = Vector3.ZERO
+var _mantle_vault: bool = false # low obstacle: hop over; otherwise climb up
+var _mantle_rise: float = 1.0
 var _inspect_t: float = -1.0
 var _inspect_click2: bool = false
 var _wall_tuck_t: float = 0.0
@@ -859,7 +861,7 @@ func _update_timers(delta: float) -> void:
 func _handle_movement(delta: float) -> void:
 	if _mantle_active:
 		_mantle_t = minf(1.0, _mantle_t + delta / maxf(0.12, _mantle_dur))
-		var u: float = 1.0 - pow(1.0 - _mantle_t, 2.0)
+		var u: float = smoothstep(0.0, 1.0, _mantle_t) if not _mantle_vault else 1.0 - pow(1.0 - _mantle_t, 2.0)
 		var omt: float = 1.0 - u
 		global_position = _mantle_start * (omt * omt) + _mantle_apex * (2.0 * omt * u) + _mantle_end * (u * u)
 		velocity = Vector3.ZERO
@@ -870,7 +872,7 @@ func _handle_movement(delta: float) -> void:
 		sprint_t = move_toward(sprint_t, 0.0, delta * 10.0)
 		tac_sprint_t = move_toward(tac_sprint_t, 0.0, delta * 10.0)
 		head_height = lerpf(head_height, STAND_HEAD, clampf(12.0 * delta, 0.0, 1.0))
-		land_dip = sin(_mantle_t * PI) * 0.14
+		land_dip = sin(_mantle_t * PI) * (0.08 if _mantle_vault else 0.16)
 		head_pivot.position.y = head_height - land_dip
 		capsule.height = STAND_CAPSULE
 		col_shape.position.y = capsule.height * 0.5
@@ -879,7 +881,10 @@ func _handle_movement(delta: float) -> void:
 			var m_fwd: Vector3 = Vector3(_mantle_end.x - _mantle_start.x, 0.0, _mantle_end.z - _mantle_start.z)
 			if m_fwd.length_squared() > 0.001:
 				m_fwd = m_fwd.normalized()
-			velocity = m_fwd * 3.0
+			velocity = m_fwd * (3.6 if _mantle_vault else 2.2)
+			# Feet hit the top: a small landing settle on the head spring
+			cam_spring_vel.y -= 0.6 if _mantle_vault else 0.35
+			GameState.play_sfx("player_step_1", -5.0, 0.75)
 		was_on_floor = true
 		return
 
@@ -1003,11 +1008,10 @@ func _handle_movement(delta: float) -> void:
 		if is_sliding and slide_timer > 0.16 and (Input.is_action_just_pressed("aim") or Input.is_action_just_pressed("sprint")):
 			_slide_cancel()
 
-	# --- Ledge Mantle (jump, or sprint/air into a wall) or Coyote-Buffered Jump ---
+	# --- Ledge mantle / vault (only when you press Space at a ledge) or coyote-buffered jump ---
 	if not blocked and not is_downed:
 		var jump_want: bool = _jump_buf_t > 0.0 or (not on_floor and Input.is_action_pressed("jump") and inp.y < -0.25 and velocity.y > -4.5)
-		var auto_mantle: bool = inp.y < -0.5 and ((on_floor and is_sprinting) or (not on_floor and not is_sliding))
-		if (jump_want or auto_mantle) and _try_start_mantle(wish):
+		if jump_want and _try_start_mantle(wish):
 			_jump_buf_t = 0.0
 			_coyote_t = 0.0
 			return
@@ -1405,7 +1409,7 @@ func current_spread_deg() -> float:
 
 
 func _try_fire_weapon(w_id: String, w_cfg: Dictionary) -> void:
-	if not _can_shoot() or (is_reloading and w_cfg["reload_type"] == "mag"):
+	if not _can_shoot() or (is_reloading and w_cfg["reload_type"] == "mag") or _mantle_active:
 		return
 
 	last_fire_msec = Time.get_ticks_msec()
@@ -3162,11 +3166,32 @@ func _animate_viewmodels(delta: float) -> void:
 			target_pos += Vector3(-0.075, 0.055, -0.04) * w_left + Vector3(0.05, 0.035, -0.02) * w_right
 			target_rot += Vector3(0.08, 0.44, 0.56) * w_left + Vector3(0.16, -0.32, -0.48) * w_right
 
-	# Mantle subtle climb dip
+	# Parkour: its own animation for the gun and the view
 	if _mantle_active:
-		var m_w: float = sin(_mantle_t * PI)
-		target_pos += Vector3(0.0, -0.14, 0.06) * m_w
-		target_rot += Vector3(-0.42, 0.18, 0.22) * m_w
+		var mt: float = _mantle_t
+		if _mantle_vault:
+			# One-handed hop: gun swings out to the right side and rolls while the
+			# free hand plants on the obstacle; the view leans into the hop.
+			var w_side: float = smoothstep(0.0, 0.22, mt) * (1.0 - smoothstep(0.62, 1.0, mt))
+			target_pos += Vector3(0.12, -0.17, 0.09) * w_side
+			target_rot += Vector3(-0.35, -0.75, -1.05) * w_side
+			cam_anim_rot.x += -0.13 * smoothstep(0.0, 0.2, mt) * (1.0 - smoothstep(0.25, 0.7, mt))
+			cam_anim_rot.z += 0.11 * sin(mt * PI)
+			cam_anim_pos.y += 0.05 * sin(mt * PI)
+		else:
+			# Climb: look down at the ledge and drop the gun out of view (both hands
+			# on the edge), pull up, then push over and bring the gun back up.
+			var w_down: float = smoothstep(0.0, 0.22, mt) * (1.0 - smoothstep(0.66, 0.96, mt))
+			target_pos += Vector3(0.05, -0.36, 0.12) * w_down
+			target_rot += Vector3(-1.0, 0.3, 0.45) * w_down
+			var look_down: float = smoothstep(0.0, 0.26, mt) * (1.0 - smoothstep(0.34, 0.82, mt))
+			cam_anim_rot.x += -0.26 * look_down * clampf(_mantle_rise / 1.4, 0.7, 1.15)
+			# Pull: the body twists a little as one arm takes the weight, then the other
+			cam_anim_rot.z += 0.07 * sin(mt * TAU) * (1.0 - mt)
+			cam_anim_rot.y += 0.04 * sin(mt * PI)
+			# Push over the top: a small forward nod
+			cam_anim_rot.x += -0.06 * smoothstep(0.62, 0.8, mt) * (1.0 - smoothstep(0.8, 1.0, mt))
+			cam_anim_pos.y += -0.04 * sin(mt * PI)
 
 	# Reload: dip and roll the gun
 	if _reload_clip_active(cfg):
@@ -3240,6 +3265,7 @@ func _animate_viewmodels(delta: float) -> void:
 	# camera.rotation.x/y also carry aim_ctrl's recoil pattern + scope breath (applied as deltas),
 	# so the clip / landing / hit-punch offsets are applied as deltas too and reported to aim_ctrl
 	# so it doesn't mistake them for the player pulling against recoil.
+	_bake_camera_residual()
 	var cam_extra := Vector2(cam_anim_rot.x - deg_to_rad(LAND_PITCH_DEG) * _land_pitch + hit_punch.x, cam_anim_rot.y + hit_punch.y)
 	# Fear (horror director): the view trembles and drifts like a panicked breath
 	if fear > 0.05:
@@ -3263,6 +3289,27 @@ func _animate_viewmodels(delta: float) -> void:
 	cam_spring_vel += (-cam_spring * 150.0 - cam_spring_vel * 15.0) * delta
 	cam_spring += cam_spring_vel * delta
 	camera.position = cam_bob + Vector3(cam_spring.x * 0.3, cam_spring.y * 0.35, 0.0) + cam_anim_pos
+
+
+# camera.rotation.x/y must only hold the temporary offsets (aim_ctrl recoil +
+# breath, clip/landing/hit-punch/fear). When the player pulls against recoil,
+# aim_ctrl drops that recoil from its books without turning the camera back, so
+# the rest would stay on the camera for good: a yaw left on the camera under a
+# pitched head tilts the horizon, and it built up spray after spray. Move any
+# such leftover into the body yaw / head pitch, where mouse look lives; the view
+# itself stays put.
+func _bake_camera_residual() -> void:
+	var off: Vector2 = aim_ctrl.get_camera_view_offset()
+	var want := Vector2(deg_to_rad(off.x) + _cam_extra_applied.x, -deg_to_rad(off.y) + _cam_extra_applied.y)
+	var res := Vector2(camera.rotation.x, camera.rotation.y) - want
+	if res.length_squared() < 1e-10:
+		return
+	var pitch: float = clampf(head_pivot.rotation.x + res.x, deg_to_rad(-86.0), deg_to_rad(86.0))
+	var moved_x: float = pitch - head_pivot.rotation.x
+	head_pivot.rotation.x = pitch
+	rotate_y(res.y)
+	camera.rotation.x -= moved_x
+	camera.rotation.y -= res.y
 
 
 # Mag reloads (except volt/revolver) play the baked VM_Reload_Tactical_Empty clip.
@@ -4078,10 +4125,18 @@ func _try_start_mantle(wish: Vector3) -> bool:
 
 	_mantle_active = true
 	_mantle_t = 0.0
-	_mantle_dur = 0.32
+	_mantle_rise = rise
+	_mantle_vault = rise < 1.15
 	_mantle_start = feet
 	_mantle_end = land_pos
-	_mantle_apex = _mantle_start.lerp(_mantle_end, 0.36) + Vector3(0.0, maxf(0.26, rise * 0.68), 0.0)
+	if _mantle_vault:
+		# Hop over in an arc
+		_mantle_dur = 0.42
+		_mantle_apex = _mantle_start.lerp(_mantle_end, 0.5) + Vector3(0.0, rise * 0.75 + 0.18, 0.0)
+	else:
+		# Climb: straight up the wall first, then over the edge
+		_mantle_dur = lerpf(0.55, 0.72, clampf((rise - 1.15) / 0.7, 0.0, 1.0))
+		_mantle_apex = _mantle_start.lerp(_mantle_end, 0.12) + Vector3(0.0, rise * 1.05 + 0.12, 0.0)
 	is_reloading = false
 	_inspect_t = -1.0
 	is_sliding = false

@@ -311,7 +311,9 @@ static func release_and_free(areas: Array) -> void:
 	for item in areas:
 		var a := item as Area3D
 		if is_instance_valid(a):
-			a.monitorable = false
+			# Often called from inside a hit signal, where monitorable can't be
+			# changed directly (it errors with a backtrace on every kill).
+			a.set_deferred("monitorable", false)
 			a.collision_layer = 0
 			var par := a.get_parent()
 			if par != null:

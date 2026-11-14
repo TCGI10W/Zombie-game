@@ -236,6 +236,14 @@ func get_camera_recoil_offset() -> Vector2:
 	return _recoil_applied
 
 
+## Total view offset this controller has rotated the camera by right now
+## (recoil + scope breath; deg, x = pitch up, y = yaw right). A look script
+## that keeps its own pitch/yaw elsewhere can compare this with the camera's
+## rotation: any difference is recoil the player already pulled against.
+func get_camera_view_offset() -> Vector2:
+	return _recoil_applied + _breath_cam_applied
+
+
 ## Tell the controller about scripted view motion (camera animation, landing
 ## pitch, hit punch) so it isn't treated as mouse input for sway or recoil
 ## compensation. Degrees; +pitch = up, +yaw = right.
