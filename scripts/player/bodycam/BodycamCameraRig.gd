@@ -37,16 +37,18 @@ extends Node
 @export var mouse_sensitivity: float = 0.0022
 
 @export_group("Turn Inertia")
-@export var inertia_stiffness: float = 310.0
-@export var inertia_damping: float = 28.0
-@export var inertia_max_yaw_deg: float = 3.2
-@export var inertia_max_pitch_deg: float = 2.4
+@export var inertia_stiffness: float = 145.0
+@export var inertia_damping: float = 19.5
+@export var inertia_max_yaw_deg: float = 5.6
+@export var inertia_max_pitch_deg: float = 3.8
+@export var turn_roll_coupling: float = 0.38
+@export var turn_roll_max_deg: float = 2.4
 
 @export_group("Handheld Noise")
-@export var noise_rot_min_deg: float = 0.18
-@export var noise_rot_max_deg: float = 0.55
-@export var noise_translation: float = 0.002
-@export var breath_hz: float = 0.38
+@export var noise_rot_min_deg: float = 0.32
+@export var noise_rot_max_deg: float = 0.88
+@export var noise_translation: float = 0.0045
+@export var breath_hz: float = 0.34
 @export var jitter_hz: float = 3.6
 @export_range(0.0, 1.0) var hold_breath_jitter_cut: float = 0.8
 
@@ -61,18 +63,27 @@ extends Node
 @export_flags_3d_physics var lean_collision_mask: int = 1
 
 @export_group("Footsteps")
-@export var step_roll_deg: float = 0.9
-@export var step_drop: float = 0.014
-@export var step_sway_x: float = 0.007
-@export var step_pitch_deg: float = 0.35
+@export var step_roll_deg: float = 0.82
+@export var step_drop: float = 0.013
+@export var step_sway_x: float = 0.008
+@export var step_pitch_deg: float = 0.42
 @export var step_scale_walk: float = 1.0
 @export var step_scale_tac_sprint: float = 2.15
 
+@export_group("Continuous Gait")
+@export var gait_roll_deg: float = 0.95
+@export var gait_pitch_deg: float = 0.68
+@export var gait_yaw_deg: float = 0.52
+@export var gait_sway_x: float = 0.010
+@export var gait_bob_y: float = 0.014
+
 @export_group("Locomotion Inertia")
-@export var accel_pitch_deg: float = 1.25
-@export var strafe_accel_roll_deg: float = 1.5
-@export var slide_roll_deg: float = -4.2
-@export var dive_pitch_deg: float = -5.5
+@export var accel_pitch_deg: float = 1.6
+@export var strafe_accel_roll_deg: float = 1.65
+@export var strafe_vel_roll_deg: float = 2.05
+@export var move_vel_pitch_deg: float = 0.85
+@export var slide_roll_deg: float = -4.8
+@export var dive_pitch_deg: float = -6.5
 
 ## --- Inputs other systems feed each frame (0..1 unless noted) ---
 var lean_input: float = 0.0 # -1 = left, +1 = right
@@ -86,6 +97,9 @@ var suppression: float = 0.0 # decays on its own
 var hold_breath: float = 0.0 # 1 = holding breath in ADS
 var ads_weight: float = 0.0
 var enabled: bool = true
+var gait_auto: bool = true
+var gait_phase: float = 0.0
+var gait_target_weight: float = 0.0
 
 ## --- Outputs ---
 var lean_amount: float = 0.0 # current -1..1 after wall clamp
@@ -113,6 +127,8 @@ var _last_view: Vector2 = Vector2.ZERO
 var _prev_vel: Vector3 = Vector3.ZERO
 var _have_vel: bool = false
 var _local_accel: Vector3 = Vector3.ZERO
+var _local_vel: Vector3 = Vector3.ZERO
+var _gait_smooth: float = 0.0
 var _slide_roll_smooth: float = 0.0
 var _dive_pitch_smooth: float = 0.0
 
@@ -154,13 +170,15 @@ func setup(p_body: CharacterBody3D, p_collarbone: Node3D, p_camera: Camera3D = n
 	if body != null:
 		lean_cast.add_exception(body)
 	_chase = Spring3D.new(inertia_stiffness, inertia_damping)
-	_step = Spring3D.new(185.0, 16.5)
-	_step_pos = Spring3D.new(150.0, 15.0)
+	_step = Spring3D.new(120.0, 13.5)
+	_step_pos = Spring3D.new(105.0, 12.5)
 	_noise_breath = _make_noise(1337)
 	_noise_jitter = _make_noise(7331)
 	_have_aim = false
 	_have_vel = false
 	_local_accel = Vector3.ZERO
+	_local_vel = Vector3.ZERO
+	_gait_smooth = 0.0
 	_slide_roll_smooth = 0.0
 	_dive_pitch_smooth = 0.0
 
@@ -289,25 +307,49 @@ func _update_inertia(delta: float, on: float) -> void:
 	off *= on
 	if body != null:
 		var vel: Vector3 = body.velocity
+		var inv_basis: Basis = body.global_basis.inverse()
+		var raw_local_v: Vector3 = inv_basis * vel
 		if not _have_vel or (vel - _prev_vel).length() > 18.0:
 			_have_vel = true
 			_prev_vel = vel
 			_local_accel = Vector3.ZERO
+			_local_vel = raw_local_v
 		else:
-			var raw_acc: Vector3 = body.global_basis.inverse() * ((vel - _prev_vel) / delta)
+			var raw_acc: Vector3 = inv_basis * ((vel - _prev_vel) / delta)
 			_prev_vel = vel
 			_local_accel = _local_accel.lerp(raw_acc, 1.0 - exp(-11.0 * delta))
+			_local_vel = _local_vel.lerp(raw_local_v, 1.0 - exp(-10.0 * delta))
+		if gait_auto:
+			var h_spd: float = Vector2(vel.x, vel.z).length()
+			if body.is_on_floor() and h_spd > 0.15 and not is_sliding and not is_diving:
+				gait_phase += delta * h_spd * (PI / 1.24)
+				gait_target_weight = clampf(h_spd / 4.2, 0.0, 1.65)
+			else:
+				gait_target_weight = 0.0
 	else:
 		_local_accel = Vector3.ZERO
-	var accel_damp: float = bob_scale * lerpf(1.0, 0.4, clampf(ads_weight, 0.0, 1.0)) * on
+		_local_vel = Vector3.ZERO
+		if gait_auto:
+			gait_target_weight = 0.0
+	var ads_c: float = clampf(ads_weight, 0.0, 1.0)
+	_gait_smooth = lerpf(_gait_smooth, gait_target_weight if body != null else 0.0, 1.0 - exp(-10.0 * delta))
+	var gw: float = _gait_smooth * bob_scale * lerpf(1.0, 0.25, ads_c) * on
+	var g_roll: float = sin(gait_phase) * gait_roll_deg * gw
+	var g_pitch: float = (-pow(absf(sin(gait_phase)), 1.6) * 0.65 - cos(gait_phase * 2.0) * 0.35) * gait_pitch_deg * gw
+	var g_yaw: float = cos(gait_phase) * gait_yaw_deg * gw
+	var g_pos := Vector3(sin(gait_phase) * gait_sway_x * gw, (absf(cos(gait_phase)) - 0.64) * -gait_bob_y * gw, 0.0)
+	var accel_damp: float = bob_scale * lerpf(1.0, 0.38, ads_c) * on
 	_slide_roll_smooth = lerpf(_slide_roll_smooth, slide_roll_deg if is_sliding else 0.0, 1.0 - exp(-12.0 * delta))
 	_dive_pitch_smooth = lerpf(_dive_pitch_smooth, dive_pitch_deg if is_diving else 0.0, 1.0 - exp(-12.0 * delta))
-	var loc_pitch_deg: float = clampf(-_local_accel.z / 20.0, -1.0, 1.0) * accel_pitch_deg * accel_damp + _dive_pitch_smooth * on
-	var loc_roll_deg: float = clampf(-_local_accel.x / 20.0, -1.0, 1.0) * strafe_accel_roll_deg * accel_damp + _slide_roll_smooth * on
+	var vel_pitch: float = clampf(-_local_vel.z / 6.5, -0.7, 1.0) * move_vel_pitch_deg * accel_damp
+	var vel_roll: float = clampf(-_local_vel.x / 4.0, -1.0, 1.0) * strafe_vel_roll_deg * accel_damp
+	var turn_roll: float = clampf(-off.y * turn_roll_coupling, -turn_roll_max_deg, turn_roll_max_deg) * lerpf(1.0, 0.35, ads_c) * on
+	var loc_pitch_deg: float = clampf(-_local_accel.z / 18.0, -1.0, 1.0) * accel_pitch_deg * accel_damp + vel_pitch + g_pitch + _dive_pitch_smooth * on
+	var loc_roll_deg: float = clampf(-_local_accel.x / 18.0, -1.0, 1.0) * strafe_accel_roll_deg * accel_damp + vel_roll + g_roll + turn_roll + _slide_roll_smooth * on
 	var s_rot: Vector3 = _step.update(delta) * on
 	var s_pos: Vector3 = (_step_pos.update(delta) if _step_pos != null else Vector3.ZERO) * on
-	inertia_pivot.rotation = Vector3(deg_to_rad(off.x + s_rot.x + loc_pitch_deg), deg_to_rad(off.y), deg_to_rad(s_rot.z + loc_roll_deg))
-	inertia_pivot.position = s_pos
+	inertia_pivot.rotation = Vector3(deg_to_rad(off.x + s_rot.x + loc_pitch_deg), deg_to_rad(off.y + s_rot.y + g_yaw), deg_to_rad(s_rot.z + loc_roll_deg))
+	inertia_pivot.position = s_pos + g_pos
 
 
 func _update_noise(delta: float, on: float) -> void:
@@ -315,19 +357,21 @@ func _update_noise(delta: float, on: float) -> void:
 	_landing = move_toward(_landing, 0.0, delta / 0.6)
 	stress = clampf(maxf(sprint_fatigue, maxf(_landing, suppression)) + 0.25 * minf(sprint_fatigue + suppression, 1.0) * _landing, 0.0, 1.0)
 	var hold: float = clampf(hold_breath, 0.0, 1.0)
-	var breath_amp: float = noise_rot_min_deg * (1.0 - 0.5 * hold) * lerpf(1.0, 0.6, ads_weight)
-	var jitter_amp: float = (noise_rot_max_deg - noise_rot_min_deg) * lerpf(0.12, 1.0, stress) * (1.0 - hold_breath_jitter_cut * hold)
+	var breath_amp: float = noise_rot_min_deg * (1.0 - 0.55 * hold) * lerpf(1.0, 0.55, ads_weight)
+	var jitter_amp: float = (noise_rot_max_deg - noise_rot_min_deg) * lerpf(0.14, 1.0, stress) * (1.0 - hold_breath_jitter_cut * hold)
 	if is_prone and body != null and Vector2(body.velocity.x, body.velocity.z).length() < 0.25:
 		breath_amp *= 0.55
 		jitter_amp *= 0.55
 	_breath_phase += delta * lerpf(breath_hz, breath_hz * 2.35, clampf(sprint_fatigue, 0.0, 1.0))
 	var tb: float = _breath_phase
 	var tj: float = _t * jitter_hz
+	var resp_pitch: float = sin(tb * TAU) * breath_amp * 0.55
+	var resp_roll: float = cos(tb * TAU * 0.5) * breath_amp * 0.25
 	var rot := Vector3(
-		_noise_breath.get_noise_2d(tb, 0.0) * breath_amp + _noise_jitter.get_noise_2d(tj, 0.0) * jitter_amp,
+		_noise_breath.get_noise_2d(tb, 0.0) * breath_amp + resp_pitch + _noise_jitter.get_noise_2d(tj, 0.0) * jitter_amp,
 		_noise_breath.get_noise_2d(tb, 50.0) * breath_amp * 0.7 + _noise_jitter.get_noise_2d(tj, 50.0) * jitter_amp,
-		_noise_breath.get_noise_2d(tb, 100.0) * breath_amp * 0.5 + _noise_jitter.get_noise_2d(tj, 100.0) * jitter_amp * 0.6)
-	var tr := Vector3(_noise_jitter.get_noise_2d(tj, 150.0), _noise_breath.get_noise_2d(tb, 200.0), 0.0) * noise_translation * lerpf(0.5, 1.0, stress)
+		_noise_breath.get_noise_2d(tb, 100.0) * breath_amp * 0.5 + resp_roll + _noise_jitter.get_noise_2d(tj, 100.0) * jitter_amp * 0.6)
+	var tr := Vector3(_noise_jitter.get_noise_2d(tj, 150.0), _noise_breath.get_noise_2d(tb, 200.0) + sin(tb * TAU) * 0.35, 0.0) * noise_translation * lerpf(0.5, 1.0, stress)
 	noise_pivot.rotation = Vector3(deg_to_rad(rot.x), deg_to_rad(rot.y), deg_to_rad(rot.z)) * on
 	noise_pivot.position = tr * on
 

@@ -61,7 +61,7 @@ const SLIDE_FOV_ADD := 4.5
 const LAND_DIP_Y := 0.08
 const LAND_PITCH_DEG := 2.2
 const LAND_IMPACT_REF := 7.0
-const HIP_POS := Vector3(0.19, -0.2, -0.36)
+const HIP_POS := Vector3(0.155, -0.162, -0.335)
 const RELOAD_FRAMING := Vector3(-0.045, 0.05, 0.0) # extra offset while the reload clip cants the gun
 var base_fov: float = 94.0 # set from the FOV setting
 const KNIFE_DAMAGE := 150.0
@@ -325,6 +325,8 @@ var bodycam_tuning: BodycamMovementTuning = BodycamMovementTuning.new()
 var bodycam_rig: BodycamCameraRig
 var bodycam_feel: BodycamWeaponFeel
 var _bodycam_lens: CanvasLayer
+var _bodycam_lens_mat: ShaderMaterial
+var _prev_stance_id: int = 0
 
 
 func _ready() -> void:
@@ -583,6 +585,9 @@ func _build_weapon_aim() -> void:
 	aim_ctrl.move_spread_scale = 0.6
 	aim_ctrl.parent_rest_in_camera = Transform3D(Basis.IDENTITY, HIP_POS)
 	aim_ctrl.strafe_roll_deg = 0.0 # strafe roll comes from the bodycam feel springs
+	aim_ctrl.sway_rotation_per_dps = 0.0 # BodycamFeelPivot owns rotational free-aim so it isn't canceled out
+	aim_ctrl.sway_position_per_dps = 0.000075
+	aim_ctrl.sway_position_spring = Spring3D.new(95.0, 13.5)
 	var sway_pivot := Node3D.new()
 	sway_pivot.name = "WeaponSwayPivot"
 	aim_ctrl.add_child(sway_pivot)
@@ -623,6 +628,7 @@ func _build_bodycam_lens() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://assets/shaders/bodycam_lens.gdshader")
 	rect.material = mat
+	_bodycam_lens_mat = mat
 	_bodycam_lens.add_child(rect)
 
 
@@ -639,10 +645,19 @@ func _update_bodycam(_delta: float) -> void:
 	bodycam_rig.ads_weight = aim_ctrl.ads_weight
 	bodycam_rig.hold_breath = aim_ctrl.hold_breath_weight
 	bodycam_rig.bob_scale = GameState.viewmodel_bob
+	bodycam_rig.is_crouching = is_crouching
 	bodycam_rig.is_sliding = is_sliding
 	bodycam_rig.is_diving = is_diving
 	bodycam_rig.is_prone = is_prone
 	bodycam_rig.sprint_fatigue = clampf(maxf(maxf(1.0 - stamina, tac_sprint_t * 0.55), fear * 0.6), 0.0, 1.0)
+	var h_speed: float = Vector2(velocity.x, velocity.z).length()
+	var gait_w: float = 0.0
+	if is_on_floor() and not is_sliding and not is_diving and not is_dead and h_speed > 0.12:
+		var stance_mult: float = 0.42 if is_prone else (0.58 if is_crouching else (0.88 if is_crouch_sprinting else (1.82 if is_tac_sprinting else (1.42 if is_sprinting else 1.0))))
+		gait_w = clampf(h_speed / maxf(base_move_speed, 0.1), 0.0, 1.0) * stance_mult
+	bodycam_rig.gait_auto = false
+	bodycam_rig.gait_phase = bob_phase
+	bodycam_rig.gait_target_weight = gait_w
 	if InputMap.has_action("weapon_stance") and Input.is_action_just_pressed("weapon_stance") and not _input_blocked() and not is_monster_form:
 		bodycam_feel.toggle_stance()
 	var w_cfg := get_weapon_cfg(get_current_weapon_id())
@@ -650,6 +665,19 @@ func _update_bodycam(_delta: float) -> void:
 	bodycam_feel.weapon_mass = 1.0 / clampf(w_mult, 0.82, 1.08)
 	bodycam_feel.enabled = not is_monster_form and not is_dead
 	bodycam_feel.ads_alpha = aim_ctrl.ads_weight
+	bodycam_feel.gait_phase = bob_phase
+	bodycam_feel.gait_target_weight = gait_w
+	bodycam_feel.bob_scale = GameState.viewmodel_bob
+	var stance_id: int = 3 if (is_prone or is_diving) else (2 if is_sliding else (1 if (is_crouching or is_crouch_sprinting) else 0))
+	if stance_id != _prev_stance_id:
+		var down: float = 1.0 if stance_id > _prev_stance_id else -1.0
+		_prev_stance_id = stance_id
+		var m_s: float = lerpf(1.0, 0.35, aim_ctrl.ads_weight) * clampf(bodycam_feel.weapon_mass, 0.75, 1.35)
+		bodycam_feel.move_pos_spring.kick(Vector3(0.004 * down, -0.014 * down, 0.004) * m_s)
+		bodycam_feel.move_rot_spring.kick(Vector3(-1.8 * down, 0.8 * down, -2.2 * down) * m_s)
+		bodycam_rig.add_landing(0.10)
+	if is_instance_valid(_bodycam_lens_mat):
+		_bodycam_lens_mat.set_shader_parameter("strength", lerpf(1.0, 0.42, aim_ctrl.ads_weight))
 
 
 ## Per-weapon recoil pattern (deterministic per weapon id) and kick weight.
@@ -1427,21 +1455,18 @@ func _handle_movement(delta: float) -> void:
 			_exertion_breath_cd = 2.1 if winded else 1.6
 			GameState.play_sfx("breath_panic", -15.0 if winded else -17.0, randf_range(0.92, 1.05))
 
-	# Footsteps & realistic human stride cadence
+	# Footsteps & realistic human stride cadence (bob_phase locks to PI per footstep)
 	var h_speed := Vector2(velocity.x, velocity.z).length()
-	if now_floor and h_speed > 0.7 and not is_sliding and not is_diving:
-		bob_phase += delta * h_speed * 1.55
+	var stride := 1.56 if is_tac_sprinting else (1.44 if is_sprinting else (1.16 if is_crouch_sprinting else (0.94 if is_crouching else (0.72 if is_prone else 1.24))))
+	if now_floor and h_speed > 0.15 and not is_sliding and not is_diving:
+		bob_phase += (h_speed * delta / stride) * PI
+	if now_floor and h_speed > 0.65 and not is_sliding and not is_diving:
 		step_dist += h_speed * delta
-		var stride := 1.48 if is_sprinting else (1.18 if is_crouch_sprinting else (0.95 if is_crouching else (0.72 if is_prone else 1.24)))
 		if step_dist >= stride:
-			step_dist = 0.0
+			step_dist = fmod(step_dist, stride)
 			step_index += 1
 			var side := 1.0 if step_index % 2 == 0 else -1.0
 			var stance_scale := 0.35 if is_prone else (0.75 if is_crouch_sprinting else (0.55 if is_crouching else 1.0))
-			var hard := 1.55 if is_sprinting else stance_scale
-			vm_vel.y -= 0.08 * hard
-			vm_rot_vel.z += 0.28 * side * hard
-			cam_spring_vel.y -= 0.12 * hard
 			if bodycam_rig != null:
 				bodycam_rig.footstep(-side, tac_sprint_t, stance_scale)
 			if bodycam_feel != null:
@@ -1490,8 +1515,8 @@ func _handle_movement(delta: float) -> void:
 	land_dip = lerpf(land_dip, 0.0, clampf(9.0 * delta, 0.0, 1.0))
 	head_pivot.position.y = head_height - land_dip
 
-	sprint_t = move_toward(sprint_t, 1.0 if is_sprinting else 0.0, delta * 6.0)
-	tac_sprint_t = move_toward(tac_sprint_t, 1.0 if is_tac_sprinting else 0.0, delta * 8.5)
+	sprint_t = lerpf(sprint_t, 1.0 if is_sprinting else 0.0, 1.0 - exp(-8.5 * delta))
+	tac_sprint_t = lerpf(tac_sprint_t, 1.0 if is_tac_sprinting else 0.0, 1.0 - exp(-9.5 * delta))
 
 	# Field of view
 	var target_fov := base_fov
@@ -3463,9 +3488,11 @@ func _animate_viewmodels(delta: float) -> void:
 	var move_amt := clampf(vm_h_speed / 5.0, 0.0, 1.35) if is_on_floor() and not is_sliding and not is_diving else 0.0
 	var bob_scale: float = GameState.viewmodel_bob
 	var bob_amp := (1.0 - ads_e) * move_amt * bob_scale
-	# BodycamWeaponFeel carries physical step weight/sway; keep only a light residual oscillation here.
-	var bob_x := cos(bob_phase * 0.5) * 0.004 * bob_amp
-	var bob_y := absf(sin(bob_phase)) * 0.005 * bob_amp
+	var raw_bob_x := cos(bob_phase * 0.5) * bob_amp
+	var raw_bob_y := absf(sin(bob_phase)) * bob_amp
+	# BodycamWeaponFeel drives 6-DOF figure-8 weapon gait; keep only a whisper on gun_rig.
+	var bob_x := raw_bob_x * 0.0015
+	var bob_y := raw_bob_y * 0.0020
 
 	var lib_ok := ViewmodelAnimLib.is_ready()
 	var cam_anim_pos := Vector3.ZERO
@@ -3517,6 +3544,9 @@ func _animate_viewmodels(delta: float) -> void:
 
 	# Wall tuck (high ready, 0.92 -> 0.35 m) lives on the bodycam feel pivot.
 	_wall_tuck_t = bodycam_feel.tuck_factor if bodycam_feel != null else 0.0
+	# Compressed chest-ready bodycam posture at hipfire (zeroes cleanly in ADS/sprint/tuck)
+	var hip_ready_w: float = (1.0 - ads_e) * (1.0 - _wall_tuck_t) * (1.0 - clampf(sprint_t, 0.0, 1.0))
+	target_rot += Vector3(deg_to_rad(1.0), deg_to_rad(2.6), deg_to_rad(5.2)) * hip_ready_w
 
 	# Weapon Inspect [I] choreography
 	if _inspect_t >= 0.0:
@@ -3605,9 +3635,10 @@ func _animate_viewmodels(delta: float) -> void:
 
 	_animate_gun_parts(delta, cfg)
 	_animate_grenade_hand(delta)
-	# Weapon rides on a slightly under-damped spring: inertia, overshoot, settle
-	var k_spring := lerpf(240.0, 420.0, ads_e)
-	var d_spring := 2.0 * sqrt(k_spring) * 0.74
+	# Weapon rides on a weighty mass-scaled spring: real rifle inertia & follow-through
+	var mass_k: float = clampf(bodycam_feel.weapon_mass if bodycam_feel != null else 1.0, 0.8, 1.25)
+	var k_spring := lerpf(115.0 / mass_k, 390.0, ads_e)
+	var d_spring := 2.0 * sqrt(k_spring) * lerpf(0.66, 0.82, ads_e)
 	var want_pos := target_pos + Vector3(0, 0, recoil_kick.z)
 	var want_rot := target_rot + Vector3(recoil_kick.x, 0, 0)
 	vm_vel += ((want_pos - gun_rig.position) * k_spring - vm_vel * d_spring) * delta
@@ -3616,12 +3647,12 @@ func _animate_viewmodels(delta: float) -> void:
 	gun_rig.rotation += vm_rot_vel * delta
 	if pvp_knife_only and not is_dead and knife_timer <= 0.0 and knife_rig:
 		knife_rig.visible = true
-		knife_rig.position = Vector3(0.24 + bob_x * 1.4, -0.22 - bob_y * 1.2, -0.42)
+		knife_rig.position = Vector3(0.24 + raw_bob_x * 0.0056, -0.22 - raw_bob_y * 0.006, -0.42)
 		knife_rig.rotation = Vector3(deg_to_rad(-14.0), deg_to_rad(28.0), deg_to_rad(-18.0))
 	gun_rig.visible = not is_monster_form and not is_scoped()
 
 	if is_monster_form:
-		monster_claw_rig.position = Vector3(bob_x * 1.4, -0.18 - bob_y * 1.2, -0.36)
+		monster_claw_rig.position = Vector3(raw_bob_x * 0.0056, -0.18 - raw_bob_y * 0.006, -0.36)
 
 	# Camera: recoil, hurt roll, spring / clip deltas, shake (BodycamCameraRig handles locomotion tilt & step bob)
 	hurt_roll = lerpf(hurt_roll, 0.0, clampf(7.0 * delta, 0.0, 1.0))
@@ -4113,6 +4144,7 @@ func _reset_for_respawn(pos: Vector3, invuln: float) -> void:
 	_tac_recharge_t = 0.0
 	_cancel_recover_t = 0.0
 	_crouch_block_release = false
+	_prev_stance_id = 0
 	_land_pitch = 0.0
 	is_crouching = false
 	is_sliding = false

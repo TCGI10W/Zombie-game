@@ -4,10 +4,10 @@
 shader_type canvas_item;
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
-uniform float barrel_power = 0.038;
-uniform float chromatic_aberration = 0.0014;
-uniform float vignette = 0.22;
-uniform float vignette_softness = 0.55;
+uniform float barrel_power = 0.13;
+uniform float chromatic_aberration = 0.0022;
+uniform float vignette = 0.32;
+uniform float vignette_softness = 0.50;
 uniform float strength = 1.0;
 
 vec2 barrel(vec2 uv, float k) {

@@ -76,14 +76,27 @@ func yaw_multiplier_for(is_tac_sprinting: bool, is_sliding: bool, is_prone: bool
 
 
 ## Ground velocity step: foot-plant braking on reversals, progressive stride accel,
-## and weapon-mass inertia scaling.
+## organic ease-in/out at speed targets, and weapon-mass inertia scaling.
 func step_ground_velocity(current: Vector3, wish: Vector3, has_input: bool, delta: float, sprinting: bool = false, mass_scale: float = 1.0) -> Vector3:
 	var inv_mass: float = 1.0 / clampf(mass_scale, 0.75, 1.35)
 	if not has_input:
-		return current.move_toward(Vector3.ZERO, ground_decel * inv_mass * delta)
+		var linear_stop: Vector3 = current.move_toward(Vector3.ZERO, ground_decel * inv_mass * delta)
+		var speed: float = current.length()
+		if speed < 0.9:
+			var exp_stop: Vector3 = current.lerp(Vector3.ZERO, 1.0 - exp(-18.0 * inv_mass * delta))
+			var blend: float = clampf((0.9 - speed) / 0.9, 0.0, 1.0)
+			return linear_stop.lerp(exp_stop, blend)
+		return linear_stop
 	var rate: float = ground_accel
-	if current.length_squared() > 2.25 and wish.length_squared() > 0.001 and current.normalized().dot(wish.normalized()) < -0.15:
+	var pivoting: bool = current.length_squared() > 2.25 and wish.length_squared() > 0.001 and current.normalized().dot(wish.normalized()) < -0.15
+	if pivoting:
 		rate = pivot_decel
 	elif sprinting and wish.length() > current.length():
 		rate = sprint_accel
-	return current.move_toward(wish, rate * inv_mass * delta)
+	var linear: Vector3 = current.move_toward(wish, rate * inv_mass * delta)
+	var diff_len: float = (wish - current).length()
+	if not pivoting and diff_len < 0.85:
+		var exp_approach: Vector3 = current.lerp(wish, 1.0 - exp(-(rate * 1.35) * inv_mass * delta))
+		var blend: float = clampf((0.85 - diff_len) / 0.85, 0.0, 1.0)
+		return linear.lerp(exp_approach, blend)
+	return linear

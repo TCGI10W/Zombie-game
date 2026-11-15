@@ -108,14 +108,52 @@ func _run() -> void:
 	Input.action_release("move_forward")
 	check("footstep roll both feet", max_roll > 0.3 and min_roll < -0.3 and max_roll < 2.5, "%.2f / %.2f deg" % [max_roll, min_roll])
 
-	# Turn inertia: instant 10 deg right turn -> lag clamps at 3.2, then settles
+	# Turn inertia: instant 10 deg right turn -> lag clamps at 5.6, then settles
 	await spawn(Vector3(60, 0.2, 8))
 	p.rotate_y(deg_to_rad(-10.0))
 	await f(1)
 	var lag: float = deg(rig.inertia_pivot.rotation.y)
-	check("inertia lag clamped", lag > 2.5 and lag <= 3.21, "%.2f deg" % lag)
+	check("inertia lag clamped", lag > 4.2 and lag <= 5.65, "%.2f deg" % lag)
 	await f(60)
 	check("inertia settles", absf(deg(rig.inertia_pivot.rotation.y)) < 0.05, "%.3f" % deg(rig.inertia_pivot.rotation.y))
+
+	# Free-aim lead & coupled wrist cant (not canceled by WeaponSwayPivot), collapses in ADS
+	await spawn(Vector3(60, 0.2, 8))
+	p.rotate_y(deg_to_rad(-8.0))
+	await f(2)
+	var fa_yaw: float = deg(feel.rotation.y)
+	var fa_roll: float = deg(feel.rotation.z)
+	var sway_yaw: float = deg(aim.sway_pivot.rotation.y)
+	check("free-aim lead & wrist cant uncanceled", fa_yaw < -3.0 and absf(fa_roll) > 1.5 and absf(sway_yaw) < 0.01,
+		"feel yaw %.2f roll %.2f sway_pivot %.3f" % [fa_yaw, fa_roll, sway_yaw])
+	await f(60)
+	check("free-aim recenters", absf(deg(feel.rotation.y)) < 0.25 and absf(deg(feel.rotation.z)) < 0.25,
+		"yaw %.2f roll %.2f" % [deg(feel.rotation.y), deg(feel.rotation.z)])
+	Input.action_press("aim")
+	await f(30)
+	p.rotate_y(deg_to_rad(-8.0))
+	await f(2)
+	check("free-aim collapses in ADS", absf(deg(feel.rotation.y)) < 0.05 and absf(deg(feel.rotation.z)) < 0.05,
+		"ads yaw %.3f roll %.3f" % [deg(feel.rotation.y), deg(feel.rotation.z)])
+	Input.action_release("aim")
+	await f(20)
+
+	# Steady-state strafe roll on camera & weapon (mean over steady frames once dv/dt == 0)
+	await spawn(Vector3(60, 0.2, 8))
+	Input.action_press("move_right")
+	await f(35)
+	var sum_cam_roll: float = 0.0
+	var sum_gun_roll: float = 0.0
+	for i in 30:
+		await f(1)
+		sum_cam_roll += deg(rig.inertia_pivot.rotation.z)
+		sum_gun_roll += deg(feel.rotation.z)
+	Input.action_release("move_right")
+	var mean_cam_roll: float = sum_cam_roll / 30.0
+	var mean_gun_roll: float = sum_gun_roll / 30.0
+	check("steady-state strafe roll", mean_cam_roll < -0.8 and mean_gun_roll < -2.0,
+		"cam %.2f deg, gun %.2f deg" % [mean_cam_roll, mean_gun_roll])
+	await f(45)
 
 	# Handheld noise bounded
 	var nmax: float = 0.0
@@ -123,7 +161,7 @@ func _run() -> void:
 		await f(1)
 		var nr: Vector3 = rig.noise_pivot.rotation
 		nmax = maxf(nmax, maxf(absf(deg(nr.x)), absf(deg(nr.y))))
-	check("handheld noise 0..0.55 deg", nmax > 0.01 and nmax < 0.56, "%.3f deg" % nmax)
+	check("handheld noise 0.06..1.05 deg", nmax > 0.06 and nmax < 1.05, "%.3f deg" % nmax)
 
 	# Horizon: many turns + steps + lean, then settle -> camera level, camera.rotation ~0
 	for i in 240:
