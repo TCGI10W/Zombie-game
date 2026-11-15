@@ -63,12 +63,24 @@ extends Node
 @export_group("Footsteps")
 @export var step_roll_deg: float = 0.9
 @export var step_drop: float = 0.014
+@export var step_sway_x: float = 0.007
+@export var step_pitch_deg: float = 0.35
 @export var step_scale_walk: float = 1.0
-@export var step_scale_tac_sprint: float = 2.2
+@export var step_scale_tac_sprint: float = 2.15
+
+@export_group("Locomotion Inertia")
+@export var accel_pitch_deg: float = 1.25
+@export var strafe_accel_roll_deg: float = 1.5
+@export var slide_roll_deg: float = -4.2
+@export var dive_pitch_deg: float = -5.5
 
 ## --- Inputs other systems feed each frame (0..1 unless noted) ---
 var lean_input: float = 0.0 # -1 = left, +1 = right
 var is_crouching: bool = false
+var is_sliding: bool = false
+var is_diving: bool = false
+var is_prone: bool = false
+var bob_scale: float = 1.0
 var sprint_fatigue: float = 0.0
 var suppression: float = 0.0 # decays on its own
 var hold_breath: float = 0.0 # 1 = holding breath in ADS
@@ -88,14 +100,21 @@ var _aim: Vector2 = Vector2.ZERO # accumulated aim (pitch, yaw) degrees, unwrapp
 var _last_raw: Vector2 = Vector2.ZERO
 var _have_aim: bool = false
 var _chase: Spring3D
-var _step: Spring3D # x = roll deg, y = drop m
+var _step: Spring3D # (pitch deg, yaw deg, roll deg)
+var _step_pos: Spring3D # (sway X m, drop Y m, z m)
 var _noise_breath: FastNoiseLite
 var _noise_jitter: FastNoiseLite
 var _t: float = 0.0
+var _breath_phase: float = 0.0
 var _landing: float = 0.0
 var _lean_smooth: float = 0.0
 var _lean_limit: float = 1.0
 var _last_view: Vector2 = Vector2.ZERO
+var _prev_vel: Vector3 = Vector3.ZERO
+var _have_vel: bool = false
+var _local_accel: Vector3 = Vector3.ZERO
+var _slide_roll_smooth: float = 0.0
+var _dive_pitch_smooth: float = 0.0
 
 
 func _ready() -> void:
@@ -135,10 +154,15 @@ func setup(p_body: CharacterBody3D, p_collarbone: Node3D, p_camera: Camera3D = n
 	if body != null:
 		lean_cast.add_exception(body)
 	_chase = Spring3D.new(inertia_stiffness, inertia_damping)
-	_step = Spring3D.new(190.0, 17.0)
+	_step = Spring3D.new(185.0, 16.5)
+	_step_pos = Spring3D.new(150.0, 15.0)
 	_noise_breath = _make_noise(1337)
 	_noise_jitter = _make_noise(7331)
 	_have_aim = false
+	_have_vel = false
+	_local_accel = Vector3.ZERO
+	_slide_roll_smooth = 0.0
+	_dive_pitch_smooth = 0.0
 
 
 func _child_pivot(parent: Node3D, n: String) -> Node3D:
@@ -170,13 +194,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## Footstep impulse. side: -1 left foot, +1 right foot. tac_sprint_t 0..1
-## blends the 1.0x (walk) -> 2.2x (tac sprint) scale; `scale` multiplies on top.
+## blends the 1.0x (walk) -> 2.15x (tac sprint) scale; `scale` multiplies on top.
 func footstep(side: float, tac_sprint_t: float = 0.0, scale: float = 1.0) -> void:
 	if _step == null:
 		return
-	var k: float = lerpf(step_scale_walk, step_scale_tac_sprint, clampf(tac_sprint_t, 0.0, 1.0)) * scale
-	# Left foot (+side = -1) rolls +0.9 deg, right foot -0.9 deg; both drop 14 mm.
-	_step.kick(Vector3(-signf(side) * step_roll_deg * k, -step_drop * k, 0.0))
+	var ads_damp: float = lerpf(1.0, 0.38, clampf(ads_weight, 0.0, 1.0))
+	var k: float = lerpf(step_scale_walk, step_scale_tac_sprint, clampf(tac_sprint_t, 0.0, 1.0)) * scale * bob_scale * ads_damp
+	if k <= 0.001:
+		return
+	# Left foot (side = -1) rolls +0.9 deg, right foot -0.9 deg; heel-strike dips Y & nods pitch.
+	_step.kick(Vector3(-step_pitch_deg * k, 0.0, -signf(side) * step_roll_deg * k))
+	if _step_pos != null:
+		_step_pos.kick(Vector3(signf(side) * step_sway_x * k, -step_drop * k, 0.0))
 
 
 ## Landing shake: impact 0..1 (scaled impact speed).
@@ -258,9 +287,27 @@ func _update_inertia(delta: float, on: float) -> void:
 	if off.x != p.x - _aim.x or off.y != p.y - _aim.y:
 		_chase.position = Vector3(_aim.x + off.x, _aim.y + off.y, 0.0)
 	off *= on
-	var s: Vector3 = _step.update(delta) * on
-	inertia_pivot.rotation = Vector3(deg_to_rad(off.x), deg_to_rad(off.y), deg_to_rad(s.x))
-	inertia_pivot.position = Vector3(0.0, s.y, 0.0)
+	if body != null:
+		var vel: Vector3 = body.velocity
+		if not _have_vel or (vel - _prev_vel).length() > 18.0:
+			_have_vel = true
+			_prev_vel = vel
+			_local_accel = Vector3.ZERO
+		else:
+			var raw_acc: Vector3 = body.global_basis.inverse() * ((vel - _prev_vel) / delta)
+			_prev_vel = vel
+			_local_accel = _local_accel.lerp(raw_acc, 1.0 - exp(-11.0 * delta))
+	else:
+		_local_accel = Vector3.ZERO
+	var accel_damp: float = bob_scale * lerpf(1.0, 0.4, clampf(ads_weight, 0.0, 1.0)) * on
+	_slide_roll_smooth = lerpf(_slide_roll_smooth, slide_roll_deg if is_sliding else 0.0, 1.0 - exp(-12.0 * delta))
+	_dive_pitch_smooth = lerpf(_dive_pitch_smooth, dive_pitch_deg if is_diving else 0.0, 1.0 - exp(-12.0 * delta))
+	var loc_pitch_deg: float = clampf(-_local_accel.z / 20.0, -1.0, 1.0) * accel_pitch_deg * accel_damp + _dive_pitch_smooth * on
+	var loc_roll_deg: float = clampf(-_local_accel.x / 20.0, -1.0, 1.0) * strafe_accel_roll_deg * accel_damp + _slide_roll_smooth * on
+	var s_rot: Vector3 = _step.update(delta) * on
+	var s_pos: Vector3 = (_step_pos.update(delta) if _step_pos != null else Vector3.ZERO) * on
+	inertia_pivot.rotation = Vector3(deg_to_rad(off.x + s_rot.x + loc_pitch_deg), deg_to_rad(off.y), deg_to_rad(s_rot.z + loc_roll_deg))
+	inertia_pivot.position = s_pos
 
 
 func _update_noise(delta: float, on: float) -> void:
@@ -270,7 +317,11 @@ func _update_noise(delta: float, on: float) -> void:
 	var hold: float = clampf(hold_breath, 0.0, 1.0)
 	var breath_amp: float = noise_rot_min_deg * (1.0 - 0.5 * hold) * lerpf(1.0, 0.6, ads_weight)
 	var jitter_amp: float = (noise_rot_max_deg - noise_rot_min_deg) * lerpf(0.12, 1.0, stress) * (1.0 - hold_breath_jitter_cut * hold)
-	var tb: float = _t * breath_hz
+	if is_prone and body != null and Vector2(body.velocity.x, body.velocity.z).length() < 0.25:
+		breath_amp *= 0.55
+		jitter_amp *= 0.55
+	_breath_phase += delta * lerpf(breath_hz, breath_hz * 2.35, clampf(sprint_fatigue, 0.0, 1.0))
+	var tb: float = _breath_phase
 	var tj: float = _t * jitter_hz
 	var rot := Vector3(
 		_noise_breath.get_noise_2d(tb, 0.0) * breath_amp + _noise_jitter.get_noise_2d(tj, 0.0) * jitter_amp,

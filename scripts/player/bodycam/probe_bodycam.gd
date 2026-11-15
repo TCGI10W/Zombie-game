@@ -83,17 +83,17 @@ func _run() -> void:
 		str(cam.get_path()))
 	check("weapon chain", aim.recoil_pivot != null and aim.recoil_pivot.get_parent() == feel and aim.model != null, "")
 
-	# Ground accel 24 m/s^2: 0 -> ~2.4 m/s in 0.1 s
+	# Ground accel 17.5 m/s^2: 0 -> ~1.75 m/s in 0.1 s
 	await spawn(Vector3(60, 0.2, 8))
 	Input.action_press("move_forward")
 	await f(6)
 	var v01: float = hs()
-	check("ground accel ~24", v01 > 1.8 and v01 < 3.0, "%.2f m/s after 0.1s" % v01)
+	check("ground accel ~17.5", v01 > 1.3 and v01 < 2.2, "%.2f m/s after 0.1s" % v01)
 	await f(60)
 	Input.action_release("move_forward")
 	await f(6)
 	var v_after: float = hs()
-	check("ground decel ~32", v_after < 3.2, "%.2f m/s 0.1s after release" % v_after)
+	check("ground decel ~22", v_after < 2.6, "%.2f m/s 0.1s after release" % v_after)
 	await f(30)
 
 	# Footstep asymmetric roll into the inertia pivot
@@ -200,7 +200,15 @@ func _run() -> void:
 
 	# Tuning
 	var tn := BodycamMovementTuning.new()
-	check("yaw sens tuning", tn.yaw_multiplier(BodycamMovementTuning.LookState.TAC_SPRINT) == 0.82 and tn.yaw_multiplier_for(false, true) == 0.65, "")
+	check("yaw sens tuning", tn.yaw_multiplier(BodycamMovementTuning.LookState.TAC_SPRINT) == 0.82 \
+		and tn.yaw_multiplier(BodycamMovementTuning.LookState.PRONE) == 0.72 \
+		and tn.yaw_multiplier(BodycamMovementTuning.LookState.DIVE) == 0.48 \
+		and tn.yaw_multiplier_for(false, true) == 0.65 \
+		and tn.yaw_multiplier_for(false, false, true, false) == 0.72 \
+		and tn.yaw_multiplier_for(false, false, true, true) == 0.48, "")
+	check("directional gait tuning", absf(tn.directional_multiplier(Vector2(1.0, 0.0), false) - 0.84) < 0.01 \
+		and absf(tn.directional_multiplier(Vector2(0.0, 1.0), false) - 0.70) < 0.01 \
+		and tn.directional_multiplier(Vector2(1.0, -1.0), true) < 0.95, "")
 
 	# Full body: real survivor model under the player
 	var model_ps := load("res://assets/models/player_survivor.glb") as PackedScene

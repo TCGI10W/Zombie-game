@@ -20,37 +20,44 @@ signal landed(impact_speed: float)
 const FragGrenadeScript := preload("res://scripts/player/frag_grenade.gd")
 
 const MOUSE_SENS := 0.0022
-const GRAVITY := 13.5
-const JUMP_VEL := 4.6
+const GRAVITY := 17.8
+const JUMP_VEL := 4.15
 const STAND_HEAD := 1.65
 const CROUCH_HEAD := 0.92
-const SLIDE_HEAD := 0.92
-# Tactical movement tuning (mirrors scripts/player/tactical_movement/PlayerMovement.gd).
-# Speeds are multiples of the walk speed so character, stat and weapon speed
-# modifiers still apply: walk 4.8 -> sprint 6.8, tac sprint 8.4, crouch 2.6.
-const SPRINT_MULT := 6.8 / 4.8
-const TAC_MULT := 8.4 / 4.8
-const CROUCH_MULT := 2.6 / 4.8
-const SLIDE_MIN_MULT := 6.2 / 4.8
+const CROUCH_SPRINT_HEAD := 1.04
+const SLIDE_HEAD := 0.78
+const PRONE_HEAD := 0.42
+# Realistic human movement tuning (MW4 x BF6 x Bodycam convergence).
+# Speeds remain multiples of walk speed (~4.20 m/s) so character, stat and
+# weapon speed modifiers still apply: sprint ~6.38, tac ~7.81, crouch ~2.18,
+# crouch-sprint ~4.12, prone ~1.18.
+const SPRINT_MULT := 1.52
+const TAC_MULT := 1.86
+const CROUCH_MULT := 0.52
+const CROUCH_SPRINT_MULT := 0.98
+const PRONE_MULT := 0.28
+const SLIDE_MIN_MULT := 1.26
 const SPRINT_MAX_ANGLE_DEG := 45.0
-# Ground accel / decel now come from bodycam_tuning (24 / 32 m/s^2; were 42 / 38).
-const AIR_ACCEL := 10.0
-const AIR_SPEED_CAP := 0.76
+# Ground accel / decel / directional gait live in bodycam_tuning.
+const AIR_CONTROL_ACCEL := 2.6
 const COYOTE_TIME := 0.12
 const JUMP_BUFFER_TIME := 0.12
 const TAC_DURATION := 2.4
 const TAC_RECHARGE := 3.5
-const SLIDE_BOOST := 1.8
-const SLIDE_MAX_SPEED := 11.5
-const SLIDE_DECAY_TIME := 0.85
+const SLIDE_BOOST := 0.45
+const SLIDE_MAX_SPEED := 9.2
+const SLIDE_DECAY_TIME := 0.72
 const STAND_CAPSULE := 1.80
 const CROUCH_CAPSULE := 1.00
+const CROUCH_SPRINT_CAPSULE := 1.15
+const SLIDE_CAPSULE := 0.90
+const PRONE_CAPSULE := 0.80
 const CROUCH_LERP_SPEED := 12.0
-const CANCEL_RECOVER_SPEED := 26.0
-const SPRINT_FOV_ADD := 5.0
-const TAC_FOV_ADD := 10.0
-const STRAFE_ROLL_DEG := 1.6
-const SLIDE_ROLL_DEG := -4.5
+const PRONE_LERP_SPEED := 7.5
+const CANCEL_RECOVER_SPEED := 14.5
+const SPRINT_FOV_ADD := 3.5
+const TAC_FOV_ADD := 6.5
+const SLIDE_FOV_ADD := 4.5
 const LAND_DIP_Y := 0.08
 const LAND_PITCH_DEG := 2.2
 const LAND_IMPACT_REF := 7.0
@@ -67,7 +74,7 @@ var base_max_hp: float = 130.0
 var max_hp: float = 130.0
 var hp: float = 130.0
 var overshield: float = 0.0
-var base_move_speed: float = 4.8
+var base_move_speed: float = 4.2
 var regen_delay_timer: float = 0.0
 var is_dead: bool = false
 var team_id: int = 0
@@ -76,7 +83,11 @@ var last_fire_msec: int = 0
 
 
 func head_y() -> float:
-	return 1.38 if (is_crouching or is_sliding) else 1.62
+	if is_prone or is_diving or is_downed:
+		return 0.48
+	if is_crouching or is_sliding:
+		return 1.26 if is_crouch_sprinting else 1.18
+	return 1.62
 
 # Last stand: with a Second Wind charge, lethal damage knocks you down instead
 # of killing you, and you get back up a few seconds later.
@@ -265,6 +276,9 @@ var _post_fire_settle: float = 0.0
 var _coyote_t: float = 0.0
 var _jump_buf_t: float = 0.0
 var is_tac_sprinting: bool = false
+var is_crouch_sprinting: bool = false
+var is_prone: bool = false
+var is_diving: bool = false
 var tac_sprint_t: float = 0.0
 var tac_stamina: float = 1.0
 var _last_sprint_tap_s: float = -99.0
@@ -287,6 +301,20 @@ var _mantle_apex: Vector3 = Vector3.ZERO
 var _mantle_end: Vector3 = Vector3.ZERO
 var _mantle_vault: bool = false # low obstacle: hop over; otherwise climb up
 var _mantle_rise: float = 1.0
+var _mantle_entry_speed: float = 0.0
+var _dive_timer: float = 0.0
+var _dive_dir: Vector3 = Vector3.ZERO
+var _dive_speed: float = 0.0
+var _crouch_hold_t: float = 0.0
+var _crouch_hold_consumed: bool = false
+var _crouch_was_crouching_on_press: bool = false
+var _takeoff_h_speed: float = 0.0
+var _jump_fatigue_t: float = 0.0
+var _jump_chain: int = 0
+var _land_slow_t: float = 0.0
+var _land_slow_mult: float = 1.0
+var _stance_trans_t: float = 0.0
+var _exertion_breath_cd: float = 0.0
 var _inspect_t: float = -1.0
 var _inspect_click2: bool = false
 var _wall_tuck_t: float = 0.0
@@ -350,7 +378,7 @@ func _ready() -> void:
 		base_max_hp = 100.0
 		max_hp = 100.0
 		hp = 100.0
-	base_move_speed = float(cdata["move_speed"]) * 0.742 # ~4.8 m/s walk for the average operator
+	base_move_speed = float(cdata["move_speed"]) * 0.656 # ~4.20 m/s realistic combat walk pace
 
 	for w_id in GameState.WEAPONS:
 		mag_ammo[w_id] = 0
@@ -602,7 +630,7 @@ func _build_bodycam_lens() -> void:
 func _update_bodycam(_delta: float) -> void:
 	if bodycam_rig == null or bodycam_feel == null:
 		return
-	var can_lean: bool = not (is_dead or is_downed or is_monster_form or is_sliding or is_sprinting or is_tac_sprinting or _input_blocked())
+	var can_lean: bool = not (is_dead or is_downed or is_monster_form or is_sliding or is_diving or is_prone or is_crouch_sprinting or is_sprinting or is_tac_sprinting or _input_blocked())
 	var lean_in: float = 0.0
 	if can_lean and InputMap.has_action("lean_left") and InputMap.has_action("lean_right"):
 		lean_in = Input.get_action_strength("lean_right") - Input.get_action_strength("lean_left")
@@ -610,9 +638,16 @@ func _update_bodycam(_delta: float) -> void:
 	bodycam_rig.enabled = not is_dead
 	bodycam_rig.ads_weight = aim_ctrl.ads_weight
 	bodycam_rig.hold_breath = aim_ctrl.hold_breath_weight
+	bodycam_rig.bob_scale = GameState.viewmodel_bob
+	bodycam_rig.is_sliding = is_sliding
+	bodycam_rig.is_diving = is_diving
+	bodycam_rig.is_prone = is_prone
 	bodycam_rig.sprint_fatigue = clampf(maxf(maxf(1.0 - stamina, tac_sprint_t * 0.55), fear * 0.6), 0.0, 1.0)
 	if InputMap.has_action("weapon_stance") and Input.is_action_just_pressed("weapon_stance") and not _input_blocked() and not is_monster_form:
 		bodycam_feel.toggle_stance()
+	var w_cfg := get_weapon_cfg(get_current_weapon_id())
+	var w_mult: float = 1.0 if is_monster_form else float(w_cfg.get("move_mult", 1.0))
+	bodycam_feel.weapon_mass = 1.0 / clampf(w_mult, 0.82, 1.08)
 	bodycam_feel.enabled = not is_monster_form and not is_dead
 	bodycam_feel.ads_alpha = aim_ctrl.ads_weight
 
@@ -649,7 +684,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# x0.55 in ADS from the aim controller; the ADS sensitivity setting (default 0.85) scales around it
 		var ads_scale: float = lerpf(1.0, GameState.ads_sens_mult / 0.85, ads_t) * aim_ctrl.get_look_sensitivity_multiplier()
 		var sens := MOUSE_SENS * GameState.mouse_sens_mult * zoom_scale * ads_scale
-		rotate_y(-event.relative.x * sens * bodycam_tuning.yaw_multiplier_for(is_tac_sprinting, is_sliding))
+		rotate_y(-event.relative.x * sens * bodycam_tuning.yaw_multiplier_for(is_tac_sprinting, is_sliding, is_prone, is_diving))
 		var dy: float = -event.relative.y if GameState.invert_y else event.relative.y
 		head_pivot.rotation.x = clampf(head_pivot.rotation.x - dy * sens, deg_to_rad(-86.0), deg_to_rad(86.0))
 
@@ -675,7 +710,7 @@ func _physics_process(delta: float) -> void:
 	_handle_combat_inputs(delta)
 	_animate_viewmodels(delta)
 	_update_tac_laser()
-	var ct := 1.0 if is_downed else (0.85 if is_sliding else (0.72 if is_crouching else 0.0))
+	var ct := 1.85 if (is_prone or is_diving or is_downed) else (0.90 if is_sliding else (0.58 if is_crouch_sprinting else (0.78 if is_crouching else 0.0)))
 	HitboxRig.update_local_player(_player_hb, ct, not is_dead)
 	# Hold breath: Shift while aiming (sprint is blocked in ADS)
 	aim_ctrl.set_aiming(is_ads and not is_monster_form)
@@ -929,14 +964,18 @@ func _update_timers(delta: float) -> void:
 func _handle_movement(delta: float) -> void:
 	if _mantle_active:
 		_mantle_t = minf(1.0, _mantle_t + delta / maxf(0.12, _mantle_dur))
-		var u: float = smoothstep(0.0, 1.0, _mantle_t) if not _mantle_vault else 1.0 - pow(1.0 - _mantle_t, 2.0)
+		var s: float = smoothstep(0.0, 1.0, _mantle_t)
+		var u: float = clampf(s + 0.08 * sin(s * TAU), 0.0, 1.0) if not _mantle_vault else 1.0 - pow(1.0 - _mantle_t, 2.0)
 		var omt: float = 1.0 - u
 		global_position = _mantle_start * (omt * omt) + _mantle_apex * (2.0 * omt * u) + _mantle_end * (u * u)
 		velocity = Vector3.ZERO
 		is_sprinting = false
+		is_crouch_sprinting = false
 		_set_tac(false)
 		is_crouching = false
 		is_sliding = false
+		is_prone = false
+		is_diving = false
 		sprint_t = move_toward(sprint_t, 0.0, delta * 10.0)
 		tac_sprint_t = move_toward(tac_sprint_t, 0.0, delta * 10.0)
 		head_height = lerpf(head_height, STAND_HEAD, clampf(12.0 * delta, 0.0, 1.0))
@@ -949,14 +988,28 @@ func _handle_movement(delta: float) -> void:
 			var m_fwd: Vector3 = Vector3(_mantle_end.x - _mantle_start.x, 0.0, _mantle_end.z - _mantle_start.z)
 			if m_fwd.length_squared() > 0.001:
 				m_fwd = m_fwd.normalized()
-			velocity = m_fwd * (3.6 if _mantle_vault else 2.2)
-			# Feet hit the top: a small landing settle on the head spring
+			var exit_spd: float = clampf(_mantle_entry_speed * 0.72, 3.0, 5.2) if _mantle_vault else 2.2
+			velocity = m_fwd * exit_spd
+			# Feet hit the top: landing settle on bodycam rig and head spring
 			cam_spring_vel.y -= 0.6 if _mantle_vault else 0.35
+			if bodycam_rig != null:
+				bodycam_rig.add_landing(0.28 if _mantle_vault else 0.18)
+			if bodycam_feel != null:
+				bodycam_feel.on_landed(2.8 if _mantle_vault else 1.8)
 			GameState.play_sfx("player_step_1", -5.0, 0.75)
 		was_on_floor = true
 		return
 
 	_move_clock += delta
+	_jump_fatigue_t = maxf(0.0, _jump_fatigue_t - delta)
+	if _jump_fatigue_t <= 0.0:
+		_jump_chain = 0
+	_land_slow_t = maxf(0.0, _land_slow_t - delta)
+	if _land_slow_t <= 0.0:
+		_land_slow_mult = 1.0
+	_stance_trans_t = maxf(0.0, _stance_trans_t - delta)
+	_exertion_breath_cd = maxf(0.0, _exertion_breath_cd - delta)
+
 	var on_floor := is_on_floor()
 	var blocked := _input_blocked()
 	var inp := Vector2.ZERO if blocked else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
@@ -972,6 +1025,8 @@ func _handle_movement(delta: float) -> void:
 		walk_speed *= 1.15
 	var sprint_speed := walk_speed * SPRINT_MULT
 	var crouch_speed := walk_speed * CROUCH_MULT
+	var crouch_sprint_speed := walk_speed * CROUCH_SPRINT_MULT
+	var prone_speed := walk_speed * PRONE_MULT
 
 	# --- Coyote time & jump input buffer ---
 	_coyote_t = COYOTE_TIME if on_floor else maxf(0.0, _coyote_t - delta)
@@ -983,8 +1038,10 @@ func _handle_movement(delta: float) -> void:
 	if not Input.is_action_pressed("crouch"):
 		_crouch_block_release = false
 
-	# --- Sprint & Tactical Sprint (double-tap: 2.4 s burst, 3.5 s recharge) ---
+	# --- Sprint, Tactical Sprint & BF6 Crouch-Sprint ---
 	var was_sprinting := is_sprinting
+	var was_crouch_sprinting := is_crouch_sprinting
+	var was_tac := is_tac_sprinting
 	var fwd_ok := _sprint_dir_ok(inp)
 	if is_tac_sprinting:
 		_tac_left -= delta
@@ -1010,7 +1067,7 @@ func _handle_movement(delta: float) -> void:
 				_last_sprint_tap_s = _move_clock
 		if not fwd_ok:
 			_sprint_latched = false
-		elif GameState.sprint_mode == 2 and tac_ready and not Input.is_action_pressed("fire") and not is_ads and not is_reloading and not is_crouching and not is_sliding:
+		elif GameState.sprint_mode == 2 and tac_ready and not Input.is_action_pressed("fire") and not is_ads and not is_reloading and not is_crouching and not is_sliding and not is_prone and not is_diving:
 			tac_request = true
 
 	var sprint_held: bool = false
@@ -1022,14 +1079,47 @@ func _handle_movement(delta: float) -> void:
 		else:
 			sprint_held = inp.y < -0.35
 
+	var aiming_now: bool = is_ads or (GameState.ads_mode == 0 and Input.is_action_pressed("aim")) or (GameState.ads_mode == 1 and Input.is_action_just_pressed("aim"))
+	if not blocked and Input.is_action_just_pressed("aim"):
+		_sprint_latched = false
+	# Explicit sprint press while prone pushes up to sprint/crouch-sprint (auto-sprint W keeps crawling).
+	if is_prone and not is_diving and not blocked and not is_monster_form and not is_downed:
+		if Input.is_action_just_pressed("sprint") and fwd_ok and not aiming_now and not Input.is_action_pressed("fire"):
+			if _can_stand_up():
+				is_prone = false
+				is_crouching = false
+				_stance_trans_t = 0.28
+			elif _can_crouch_up():
+				is_prone = false
+				is_crouching = true
+				_stance_trans_t = 0.24
+
 	var want_sprint := sprint_held and fwd_ok and not Input.is_action_pressed("fire") \
-		and not (is_ads and ads_t > 0.25) and knife_timer <= 0.0 and not is_sliding and not is_monster_form and not is_downed
+		and not aiming_now and knife_timer <= 0.0 and not is_sliding and not is_diving \
+		and not is_prone and not is_monster_form and not is_downed
 	if winded and stamina >= 0.35:
 		winded = false
-	is_sprinting = want_sprint and not winded and stamina > 0.0
-	if is_sprinting:
-		if _can_stand_up():
+	var can_sprint := want_sprint and not winded and stamina > 0.0
+	var explicit_crouch_sprint: bool = (GameState.sprint_mode != 2) or Input.is_action_pressed("sprint") or _sprint_latched
+	if can_sprint and is_crouching:
+		if tac_request and _can_stand_up() and not is_reloading:
 			is_crouching = false
+			is_crouch_sprinting = false
+			is_sprinting = true
+			_set_tac(true)
+		elif explicit_crouch_sprint or not _can_stand_up():
+			is_sprinting = false
+			is_crouch_sprinting = true
+			_set_tac(false)
+		else:
+			is_sprinting = false
+			is_crouch_sprinting = false
+			_set_tac(false)
+	else:
+		is_crouch_sprinting = false
+		is_sprinting = can_sprint
+
+	if is_sprinting:
 		if tac_request and not is_reloading:
 			_set_tac(true)
 		if is_tac_sprinting:
@@ -1044,76 +1134,178 @@ func _handle_movement(delta: float) -> void:
 			is_sprinting = false
 			_set_tac(false)
 			_sprint_latched = false
+	elif is_crouch_sprinting:
+		_set_tac(false)
+		stamina -= delta * 0.55 / stamina_duration() * (1.0 + 0.7 * fear)
+		stamina_regen_delay = 0.65
+		if stamina <= 0.0:
+			stamina = 0.0
+			winded = true
+			is_crouch_sprinting = false
+			_sprint_latched = false
 	else:
 		_set_tac(false)
 		stamina_regen_delay -= delta
 		if stamina_regen_delay <= 0.0:
 			stamina = minf(1.0, stamina + delta / stamina_recover_time())
-	if was_sprinting and not is_sprinting:
-		sprint_out = 0.16 / dex_mult()
+	if (was_sprinting and not is_sprinting and not is_crouch_sprinting) or (was_crouch_sprinting and not is_crouch_sprinting and not is_sprinting):
+		var mass_scale_out: float = 1.0 / clampf(weapon_mult, 0.82, 1.08)
+		sprint_out = maxf(sprint_out, (0.20 if was_tac else 0.14) * mass_scale_out / dex_mult())
 
-	# --- Crouch / Slide / Slide-Cancel ---
+	# --- Prone / Combat Dive / Crouch / Slide / Slide-Cancel ---
 	if not blocked and not is_monster_form and not is_downed:
+		if InputMap.has_action("prone") and Input.is_action_just_pressed("prone"):
+			if not is_diving:
+				if (is_sprinting or is_sliding) and on_floor and not is_prone:
+					var dive_v := Vector3(velocity.x, 0.0, velocity.z)
+					if dive_v.length() < walk_speed:
+						dive_v = (wish if wish != Vector3.ZERO else -global_basis.z) * walk_speed
+					_start_dive(dive_v, dive_v.length())
+				elif is_prone:
+					if _can_stand_up():
+						is_prone = false
+						is_crouching = false
+						_stance_trans_t = 0.28
+					elif _can_crouch_up():
+						is_prone = false
+						is_crouching = true
+						_stance_trans_t = 0.24
+				else:
+					is_sliding = false
+					is_sprinting = false
+					is_crouch_sprinting = false
+					_set_tac(false)
+					is_crouching = false
+					is_prone = true
+					_stance_trans_t = 0.32
+					GameState.play_sfx("slide", -11.0, 0.72)
+					if bodycam_rig != null:
+						bodycam_rig.add_landing(0.24)
+
 		if Input.is_action_just_pressed("crouch"):
 			var flat_v := Vector3(velocity.x, 0.0, velocity.z)
-			if on_floor and slide_cd <= 0.0 and not is_sliding and flat_v.length() > walk_speed * SLIDE_MIN_MULT:
+			if on_floor and slide_cd <= 0.0 and not is_sliding and not is_diving and not is_prone and flat_v.length() > walk_speed * SLIDE_MIN_MULT:
 				_start_slide(flat_v, flat_v.length(), crouch_speed)
 				if GameState.is_horror_mode() and is_inside_tree():
 					ZombieEnemy.broadcast_sound(get_tree(), global_position, 12.5, true, "slide")
-			elif not is_sliding:
+			elif is_prone and not is_diving:
+				if _can_crouch_up():
+					is_prone = false
+					is_crouching = true
+					_crouch_hold_consumed = true
+					_crouch_was_crouching_on_press = false
+					_stance_trans_t = 0.24
+			elif not is_sliding and not is_diving:
 				if GameState.crouch_mode == 0:
-					if is_crouching and _can_stand_up():
-						is_crouching = false
-					else:
+					_crouch_hold_t = 0.0
+					_crouch_hold_consumed = false
+					_crouch_was_crouching_on_press = is_crouching
+					if not is_crouching:
 						is_crouching = true
-		if GameState.crouch_mode == 1 and not is_sliding:
+						_set_tac(false)
+		if GameState.crouch_mode == 0 and not is_sliding and not is_diving:
+			if Input.is_action_pressed("crouch"):
+				_crouch_hold_t += delta
+				if not _crouch_hold_consumed and _crouch_hold_t >= 0.28 and on_floor and not is_prone:
+					_crouch_hold_consumed = true
+					is_crouching = false
+					is_crouch_sprinting = false
+					is_sprinting = false
+					_set_tac(false)
+					is_prone = true
+					_stance_trans_t = 0.32
+					GameState.play_sfx("slide", -11.0, 0.72)
+					if bodycam_rig != null:
+						bodycam_rig.add_landing(0.22)
+			elif Input.is_action_just_released("crouch"):
+				if _crouch_was_crouching_on_press and not _crouch_hold_consumed and not is_prone and _can_stand_up():
+					is_crouching = false
+					is_crouch_sprinting = false
+		if GameState.crouch_mode == 1 and not is_sliding and not is_diving and not is_prone:
 			var want_c: bool = Input.is_action_pressed("crouch") and not _crouch_block_release
 			if want_c:
 				is_crouching = true
 			elif is_crouching and _can_stand_up():
 				is_crouching = false
+				is_crouch_sprinting = false
 		# Slide cancel via ADS or Sprint after brief commit
 		if is_sliding and slide_timer > 0.16 and (Input.is_action_just_pressed("aim") or Input.is_action_just_pressed("sprint")):
 			_slide_cancel()
 
-	# --- Ledge mantle / vault (only when you press Space at a ledge) or coyote-buffered jump ---
-	if not blocked and not is_downed:
-		var jump_want: bool = _jump_buf_t > 0.0 or (not on_floor and Input.is_action_pressed("jump") and inp.y < -0.25 and velocity.y > -4.5)
-		if jump_want and _try_start_mantle(wish):
+	# --- Ledge mantle / vault (only when you press Space at a ledge), stance rise, or coyote-buffered jump ---
+	if not blocked and not is_downed and not is_diving:
+		if _jump_buf_t > 0.0 and is_prone:
 			_jump_buf_t = 0.0
 			_coyote_t = 0.0
-			return
-		if _jump_buf_t > 0.0 and is_sliding and on_floor:
-			# Slide-cancel: jump pops you back up to stand/sprint instead of jumping
-			_slide_cancel()
-		elif _jump_buf_t > 0.0 and _coyote_t > 0.0:
-			_jump_buf_t = 0.0
-			_coyote_t = 0.0
-			if is_crouching and not is_sliding and _can_stand_up():
+			if _can_stand_up():
+				is_prone = false
 				is_crouching = false
-			else:
-				velocity.y = JUMP_VEL * (1.42 if _od_has_mutator("low_grav") else 1.0)
-				if GameState.is_horror_mode() and is_inside_tree():
-					ZombieEnemy.broadcast_sound(get_tree(), global_position, 11.0, true, "jump")
-				vm_vel.y -= 0.32
-				cam_spring_vel.y -= 0.25
-				if is_sliding:
-					is_sliding = false
+				_stance_trans_t = 0.28
+			elif _can_crouch_up():
+				is_prone = false
+				is_crouching = true
+				_stance_trans_t = 0.24
+		else:
+			var jump_want: bool = _jump_buf_t > 0.0 or (not on_floor and Input.is_action_pressed("jump") and inp.y < -0.25 and velocity.y > -4.5)
+			if not is_prone and jump_want and _try_start_mantle(wish):
+				_jump_buf_t = 0.0
+				_coyote_t = 0.0
+				return
+			if _jump_buf_t > 0.0 and is_sliding and on_floor:
+				# Slide-cancel: jump pops you back up to stand instead of launching horizontally
+				_slide_cancel()
+			elif _jump_buf_t > 0.0 and _coyote_t > 0.0:
+				_jump_buf_t = 0.0
+				_coyote_t = 0.0
+				if is_crouching and not is_sliding and not is_crouch_sprinting and _can_stand_up():
 					is_crouching = false
-					slide_cd = 0.35
+				elif not is_crouching or _can_stand_up():
+					_jump_chain = mini(4, _jump_chain + 1) if _jump_fatigue_t > 0.0 else 1
+					_jump_fatigue_t = 1.15
+					var fatigue_mult: float = 1.0 - 0.14 * float(_jump_chain - 1)
+					velocity.y = JUMP_VEL * fatigue_mult * (1.42 if _od_has_mutator("low_grav") else 1.0)
+					_takeoff_h_speed = maxf(Vector2(velocity.x, velocity.z).length(), walk_speed * 0.65)
+					stamina = maxf(0.0, stamina - 0.08)
+					stamina_regen_delay = maxf(stamina_regen_delay, 0.5)
+					is_crouch_sprinting = false
+					is_crouching = false
+					if GameState.is_horror_mode() and is_inside_tree():
+						ZombieEnemy.broadcast_sound(get_tree(), global_position, 11.0, true, "jump")
+					vm_vel.y -= 0.32
+					cam_spring_vel.y -= 0.25
+					if is_sliding:
+						is_sliding = false
+						is_crouching = false
+						slide_cd = 0.45
 
 	if not on_floor:
+		if was_on_floor and velocity.y <= 0.5:
+			_takeoff_h_speed = maxf(Vector2(velocity.x, velocity.z).length(), walk_speed * 0.55)
 		velocity.y -= GRAVITY * (0.52 if _od_has_mutator("low_grav") else 1.0) * delta
 		air_grace = 0.2
 	else:
 		air_grace = maxf(0.0, air_grace - delta)
 
-	if is_sliding:
-		# Slide: +1.8 m/s on entry, downhill feeds it up to SLIDE_MAX_SPEED,
-		# flat ground bleeds it into a crouch over SLIDE_DECAY_TIME.
+	if is_diving:
+		_dive_timer += delta
+		if wish != Vector3.ZERO and not on_floor:
+			_dive_dir = _dive_dir.slerp(wish, clampf(0.45 * delta, 0.0, 1.0)).normalized()
+		if not on_floor:
+			_dive_speed = maxf(prone_speed, _dive_speed - 1.8 * delta)
+		elif _dive_timer > 0.14:
+			_dive_speed = move_toward(_dive_speed, prone_speed, 16.0 * delta)
+		velocity.x = _dive_dir.x * _dive_speed
+		velocity.z = _dive_dir.z * _dive_speed
+		if (on_floor and _dive_timer > 0.22 and _dive_speed <= prone_speed + 0.35) or _dive_timer >= 0.95:
+			is_diving = false
+			is_prone = true
+			sprint_out = maxf(sprint_out, 0.22 / dex_mult())
+			_stance_trans_t = 0.30
+	elif is_sliding:
+		# Realistic knee-slide: mild +0.45 m/s entry tuck, downhill momentum, flat decay over 0.72 s.
 		slide_timer += delta
 		if wish != Vector3.ZERO:
-			slide_dir = slide_dir.slerp(wish, clampf(1.2 * delta, 0.0, 1.0)).normalized()
+			slide_dir = slide_dir.slerp(wish, clampf(0.9 * delta, 0.0, 1.0)).normalized()
 		if on_floor:
 			var n := get_floor_normal()
 			var slope_sin := Vector2(n.x, n.z).length()
@@ -1131,7 +1323,7 @@ func _handle_movement(delta: float) -> void:
 				var uphill := GRAVITY * slope_sin * -align if align < -0.25 else 0.0
 				slide_speed -= (_slide_decay_rate + uphill) * delta
 		else:
-			slide_speed -= _slide_decay_rate * 0.15 * delta # sliding off a ledge barely slows you
+			slide_speed -= _slide_decay_rate * 0.25 * delta # sliding off a ledge loses some air speed
 		velocity.x = slide_dir.x * slide_speed
 		velocity.z = slide_dir.z * slide_speed
 		bob_phase += delta * 2.0
@@ -1156,31 +1348,38 @@ func _handle_movement(delta: float) -> void:
 			is_sliding = false
 			is_crouching = true # the slide settles into a crouch
 			_crouch_block_release = Input.is_action_pressed("crouch") and GameState.crouch_mode == 0
-			slide_cd = 0.28 if GameState.is_overdrive() else 0.45
+			slide_cd = 0.28 if GameState.is_overdrive() else 0.55
 	else:
 		var speed := walk_speed
 		if is_monster_form:
 			speed = base_move_speed * speed_mult() * 1.45
 		elif is_sprinting:
 			speed = sprint_speed
+		elif is_crouch_sprinting:
+			speed = crouch_sprint_speed
+		elif is_prone:
+			speed = prone_speed
 		elif is_crouching:
 			speed = crouch_speed
 		elif is_ads:
 			speed = walk_speed * 0.62
 		if is_downed:
 			speed = walk_speed * 0.24 # dragging yourself along the ground
+		if not is_monster_form and not is_downed:
+			speed *= bodycam_tuning.directional_multiplier(inp, is_sprinting or is_crouch_sprinting)
+		if _land_slow_t > 0.0:
+			speed *= _land_slow_mult
+		var mass_scale := 1.0 / clampf(weapon_mult, 0.82, 1.08)
 		if on_floor:
 			var hv := Vector3(velocity.x, 0.0, velocity.z)
-			if wish != Vector3.ZERO:
-				hv = hv.move_toward(wish * speed, bodycam_tuning.ground_accel * delta)
-			else:
-				hv = hv.move_toward(Vector3.ZERO, bodycam_tuning.ground_decel * delta)
+			var target_hv := wish * speed if wish != Vector3.ZERO else Vector3.ZERO
+			hv = bodycam_tuning.step_ground_velocity(hv, target_hv, wish != Vector3.ZERO, delta, is_sprinting or is_crouch_sprinting, mass_scale)
 			velocity.x = hv.x
 			velocity.z = hv.z
 		else:
 			_air_accelerate(wish, walk_speed, delta)
 
-	if on_floor and velocity.y <= 0.5:
+	if on_floor and velocity.y <= 0.5 and not is_diving:
 		var stepped_h: float = StepHelper.try_step_up(self, Vector3(velocity.x, 0.0, velocity.z), delta, 0.34)
 		if stepped_h > 0.0:
 			land_dip = clampf(land_dip + stepped_h * 0.72, 0.0, 0.26)
@@ -1191,21 +1390,29 @@ func _handle_movement(delta: float) -> void:
 		# Hitting a wall or a zombie eats the momentum
 		var real := get_real_velocity()
 		slide_speed = minf(slide_speed, Vector3(real.x, 0.0, real.z).length() + 0.5)
+	elif is_diving:
+		var real_d := get_real_velocity()
+		_dive_speed = minf(_dive_speed, Vector3(real_d.x, 0.0, real_d.z).length() + 0.3)
 
-	# Landing dip + thud (scaled by impact speed)
+	# Landing dip, knee-compression slow, & thud (scaled by impact speed)
 	var now_floor := is_on_floor()
+	var hard_land_impact := false
 	if now_floor and not was_on_floor:
 		var impact := maxf(fall_speed, 0.0)
 		landed.emit(impact)
 		var k := clampf(impact / LAND_IMPACT_REF, 0.0, 1.0)
 		land_dip = maxf(land_dip, LAND_DIP_Y * k)
 		_land_pitch = maxf(_land_pitch, k)
+		if impact > 2.8 and not is_sliding and not is_diving:
+			_land_slow_t = maxf(_land_slow_t, lerpf(0.14, 0.30, k))
+			_land_slow_mult = minf(_land_slow_mult, lerpf(0.78, 0.56, k))
 		# Gun drop + muzzle dip come from the bodycam feel springs, shake from the rig
 		if bodycam_feel != null:
 			bodycam_feel.on_landed(impact)
 		if bodycam_rig != null:
 			bodycam_rig.add_landing(k)
 		if impact > 3.0:
+			hard_land_impact = impact > 5.0
 			cam_spring_vel.y -= clampf(impact * 0.09, 0.2, 1.1)
 			GameState.play_sfx("player_step_1", -6.0, 0.8)
 			footstep_triggered.emit(clampf(impact / LAND_IMPACT_REF, 0.3, 1.5))
@@ -1214,41 +1421,70 @@ func _handle_movement(delta: float) -> void:
 	was_on_floor = now_floor
 	_land_pitch = lerpf(_land_pitch, 0.0, 1.0 - exp(-9.0 * delta))
 
-	# Footsteps & view bob
+	# Subtle exertion breathing cue when winded or after a heavy impact
+	if not is_dead and not is_monster_form and not is_downed:
+		if (winded or stamina < 0.18 or hard_land_impact) and _exertion_breath_cd <= 0.0:
+			_exertion_breath_cd = 2.1 if winded else 1.6
+			GameState.play_sfx("breath_panic", -15.0 if winded else -17.0, randf_range(0.92, 1.05))
+
+	# Footsteps & realistic human stride cadence
 	var h_speed := Vector2(velocity.x, velocity.z).length()
-	if now_floor and h_speed > 1.0 and not is_sliding:
+	if now_floor and h_speed > 0.7 and not is_sliding and not is_diving:
 		bob_phase += delta * h_speed * 1.55
 		step_dist += h_speed * delta
-		var stride := 2.3 if is_sprinting else 1.75
+		var stride := 1.48 if is_sprinting else (1.18 if is_crouch_sprinting else (0.95 if is_crouching else (0.72 if is_prone else 1.24)))
 		if step_dist >= stride:
 			step_dist = 0.0
 			step_index += 1
 			var side := 1.0 if step_index % 2 == 0 else -1.0
-			var hard := 1.6 if is_sprinting else (0.6 if is_crouching else 1.0)
-			vm_vel.y -= 0.09 * hard
-			vm_rot_vel.z += 0.35 * side * hard
-			cam_spring_vel.y -= 0.16 * hard
+			var stance_scale := 0.35 if is_prone else (0.75 if is_crouch_sprinting else (0.55 if is_crouching else 1.0))
+			var hard := 1.55 if is_sprinting else stance_scale
+			vm_vel.y -= 0.08 * hard
+			vm_rot_vel.z += 0.28 * side * hard
+			cam_spring_vel.y -= 0.12 * hard
 			if bodycam_rig != null:
-				# Asymmetric step roll (left +0.9, right -0.9 deg), 1.0x walk -> 2.2x tac sprint
-				bodycam_rig.footstep(-side, tac_sprint_t, 0.6 if is_crouching else 1.0)
-			footstep_triggered.emit(clampf(h_speed / maxf(sprint_speed, 0.1), 0.2, 1.3) * (0.5 if is_crouching else 1.0))
-			var vol := -13.0 if is_crouching else (-8.0 if is_sprinting else -11.0)
+				bodycam_rig.footstep(-side, tac_sprint_t, stance_scale)
+			if bodycam_feel != null:
+				bodycam_feel.on_footstep(side, (1.25 if is_sprinting else stance_scale) * GameState.viewmodel_bob)
+			footstep_triggered.emit(clampf(h_speed / maxf(sprint_speed, 0.1), 0.2, 1.3) * stance_scale)
+			var vol := -16.0 if is_prone else (-10.5 if is_crouch_sprinting else (-13.0 if is_crouching else (-8.0 if is_sprinting else -11.0)))
 			GameState.play_sfx("player_step_1" if step_index % 2 == 0 else "player_step_2", vol, randf_range(0.9, 1.1))
 			if GameState.is_horror_mode() and is_inside_tree():
-				var step_rad := 1.8 if is_crouching else (14.5 if is_sprinting else 6.5)
+				var step_rad := 1.0 if is_prone else (4.2 if is_crouch_sprinting else (1.8 if is_crouching else (14.5 if is_sprinting else 6.5)))
 				ZombieEnemy.broadcast_sound(get_tree(), global_position, step_rad, is_sprinting, "step")
 
-	# Head height & collision capsule for crouch / slide (interpolated)
-	if not (is_crouching or is_sliding or is_downed) and capsule.height < STAND_CAPSULE - 0.02 and not _can_stand_up():
-		is_crouching = true # no room to stand up yet
-	var low := is_crouching or is_sliding or is_downed
-	var target_h := SLIDE_HEAD if is_sliding else (CROUCH_HEAD if is_crouching else STAND_HEAD)
+	# Head height & collision capsule across standing / crouch-sprint / crouch / slide / prone
+	if not (is_crouching or is_sliding or is_prone or is_diving or is_downed):
+		if capsule.height < STAND_CAPSULE - 0.02 and not _can_stand_up():
+			is_crouching = true # no room to stand up yet
+	elif is_crouching and not is_prone and not is_diving and not is_downed:
+		if capsule.height < CROUCH_CAPSULE - 0.02 and not _can_crouch_up():
+			is_prone = true
+			is_crouching = false
+	if is_crouch_sprinting and not (is_crouching or is_sliding):
+		is_crouch_sprinting = false
+
+	var target_h := STAND_HEAD
+	var cap_target := STAND_CAPSULE
 	if is_downed:
 		target_h = 0.42
-	var head_speed := CANCEL_RECOVER_SPEED if _cancel_recover_t > 0.0 else CROUCH_LERP_SPEED
-	head_height = lerpf(head_height, target_h, 1.0 - exp(-head_speed * delta))
-	var cap_target := CROUCH_CAPSULE if low else STAND_CAPSULE
-	var cap_h := lerpf(capsule.height, cap_target, 1.0 - exp(-CROUCH_LERP_SPEED * delta))
+		cap_target = PRONE_CAPSULE
+	elif is_prone or is_diving:
+		target_h = PRONE_HEAD
+		cap_target = PRONE_CAPSULE
+	elif is_sliding:
+		target_h = SLIDE_HEAD
+		cap_target = SLIDE_CAPSULE
+	elif is_crouch_sprinting:
+		target_h = CROUCH_SPRINT_HEAD
+		cap_target = CROUCH_SPRINT_CAPSULE
+	elif is_crouching:
+		target_h = CROUCH_HEAD
+		cap_target = CROUCH_CAPSULE
+
+	var trans_speed := CANCEL_RECOVER_SPEED if _cancel_recover_t > 0.0 else (PRONE_LERP_SPEED if (is_prone or is_diving or _stance_trans_t > 0.0) else CROUCH_LERP_SPEED)
+	head_height = lerpf(head_height, target_h, 1.0 - exp(-trans_speed * delta))
+	var cap_h := lerpf(capsule.height, cap_target, 1.0 - exp(-trans_speed * delta))
 	capsule.height = cap_target if absf(cap_h - cap_target) < 0.002 else cap_h
 	col_shape.position.y = capsule.height * 0.5
 	land_dip = lerpf(land_dip, 0.0, clampf(9.0 * delta, 0.0, 1.0))
@@ -1261,12 +1497,14 @@ func _handle_movement(delta: float) -> void:
 	var target_fov := base_fov
 	if is_monster_form:
 		target_fov = 92.0
-	elif is_sliding:
-		target_fov = base_fov + 8.0
+	elif is_sliding or is_diving:
+		target_fov = base_fov + SLIDE_FOV_ADD
 	elif is_tac_sprinting:
 		target_fov = base_fov + TAC_FOV_ADD
 	elif is_sprinting:
 		target_fov = base_fov + SPRINT_FOV_ADD
+	elif is_crouch_sprinting:
+		target_fov = base_fov + 2.0
 	var ads_fov: float = cfg.get("ads_fov", 60.0)
 	var opt_k := String(gun_model.get_meta("optic_kind", "")) if is_instance_valid(gun_model) else ""
 	if opt_k == "acog":
@@ -1298,44 +1536,78 @@ func _set_tac(on: bool) -> void:
 	tac_sprint_changed.emit(on)
 
 
-## Source-style air acceleration: the wish speed is capped only for the
-## "how much more speed" test, which is what makes air strafing work.
-func _air_accelerate(wish: Vector3, wish_speed: float, delta: float) -> void:
+## Realistic ballistic air control: slight trajectory adjustment capped at takeoff
+## speed so players cannot accelerate mid-air via bunny-hop strafing.
+func _air_accelerate(wish: Vector3, walk_speed: float, delta: float) -> void:
 	if wish == Vector3.ZERO:
 		return
-	var current := Vector3(velocity.x, 0.0, velocity.z).dot(wish)
-	var add_speed := minf(wish_speed, AIR_SPEED_CAP) - current
-	if add_speed <= 0.0:
-		return
-	var accel_speed := minf(AIR_ACCEL * wish_speed * delta, add_speed)
-	velocity.x += wish.x * accel_speed
-	velocity.z += wish.z * accel_speed
+	var hv := Vector3(velocity.x, 0.0, velocity.z)
+	var cap: float = maxf(_takeoff_h_speed, walk_speed * 0.65)
+	hv += wish * (AIR_CONTROL_ACCEL * delta)
+	if hv.length() > cap:
+		hv = hv.normalized() * cap
+	velocity.x = hv.x
+	velocity.z = hv.z
 
 
 func _slide_cancel() -> void:
 	is_sliding = false
-	slide_cd = 0.25
+	slide_cd = 0.45
 	_jump_buf_t = 0.0
 	_cancel_recover_t = 0.25
 	_crouch_block_release = Input.is_action_pressed("crouch")
 	is_crouching = not _can_stand_up()
+	is_crouch_sprinting = false
 	cam_spring_vel.y += 0.3 # crisp pop back up
 
 
 func _start_slide(dir: Vector3, entry_speed: float, crouch_speed: float) -> void:
 	is_sliding = true
 	is_sprinting = false
+	is_crouch_sprinting = false
+	is_prone = false
+	is_diving = false
 	_set_tac(false)
 	is_crouching = false
 	_slide_shock_fired = false
 	slide_timer = 0.0
 	slide_dir = Vector3(dir.x, 0.0, dir.z).normalized()
-	slide_speed = entry_speed + SLIDE_BOOST
+	slide_speed = minf(entry_speed + SLIDE_BOOST, SLIDE_MAX_SPEED)
 	if GameState.is_overdrive():
-		slide_speed *= 1.18 + 0.08 * float(mini(3, od_mut_stacks("shock_slide")))
+		slide_speed = minf(slide_speed * (1.14 + 0.06 * float(mini(3, od_mut_stacks("shock_slide")))), SLIDE_MAX_SPEED * 1.15)
 	_slide_on_flat = false
 	_slide_decay_rate = maxf(slide_speed - crouch_speed, 0.0) / SLIDE_DECAY_TIME
+	stamina = maxf(0.0, stamina - 0.10)
+	stamina_regen_delay = maxf(stamina_regen_delay, 0.55)
+	if bodycam_rig != null:
+		bodycam_rig.add_landing(0.18)
 	GameState.play_sfx("slide", -4.0, randf_range(0.95, 1.05))
+
+
+func _start_dive(dir: Vector3, entry_speed: float) -> void:
+	is_diving = true
+	is_prone = true
+	is_sliding = false
+	is_sprinting = false
+	is_crouch_sprinting = false
+	_set_tac(false)
+	is_crouching = false
+	is_ads = false
+	_ads_latched = false
+	is_reloading = false
+	_inspect_t = -1.0
+	_dive_timer = 0.0
+	slide_cd = 0.75
+	_dive_dir = Vector3(dir.x, 0.0, dir.z).normalized()
+	_dive_speed = clampf(entry_speed * 1.06, 5.2, 8.2)
+	velocity.y = maxf(velocity.y, 2.35)
+	stamina = maxf(0.0, stamina - 0.16)
+	stamina_regen_delay = maxf(stamina_regen_delay, 0.85)
+	if bodycam_rig != null:
+		bodycam_rig.add_landing(0.35)
+	GameState.play_sfx("slide", -6.0, 0.82)
+	if GameState.is_horror_mode() and is_inside_tree():
+		ZombieEnemy.broadcast_sound(get_tree(), global_position, 10.5, true, "dive")
 
 
 func _ease_ads() -> float:
@@ -1402,7 +1674,7 @@ func _handle_combat_inputs(delta: float) -> void:
 	var w_cfg := get_weapon_cfg(w_id)
 
 	# --- Aim down sights (Hold or Toggle) ---
-	var can_ads: bool = not is_sprinting and swap_state == 0 and knife_timer <= 0.0 \
+	var can_ads: bool = not is_sprinting and not is_diving and swap_state == 0 and knife_timer <= 0.0 \
 		and not (is_reloading and w_cfg["reload_type"] == "mag") and not _mantle_active
 	if not can_ads:
 		_ads_latched = false
@@ -1417,7 +1689,7 @@ func _handle_combat_inputs(delta: float) -> void:
 	aim_ctrl.ads_time = 1.0 / maxf(ads_speed, 0.01)
 
 	# --- Weapon Inspect [I] ---
-	if Input.is_action_just_pressed("inspect_weapon") and not is_reloading and not is_sprinting and not is_ads and knife_timer <= 0.0 and swap_state == 0 and grenade_anim_t < 0.0 and not _mantle_active:
+	if Input.is_action_just_pressed("inspect_weapon") and not is_reloading and not is_sprinting and not is_diving and not is_ads and knife_timer <= 0.0 and swap_state == 0 and grenade_anim_t < 0.0 and not _mantle_active:
 		if _inspect_t >= 0.0:
 			_inspect_t = -1.0
 		else:
@@ -1470,7 +1742,7 @@ func _handle_combat_inputs(delta: float) -> void:
 
 
 func _can_shoot() -> bool:
-	return not is_sprinting and sprint_out <= 0.0 and swap_state == 0 and knife_timer <= 0.0 and fire_cooldown <= 0.0 and grenade_anim_t < 0.0
+	return not is_sprinting and not is_diving and sprint_out <= 0.0 and swap_state == 0 and knife_timer <= 0.0 and fire_cooldown <= 0.0 and grenade_anim_t < 0.0
 
 
 func current_spread_deg() -> float:
@@ -1479,7 +1751,9 @@ func current_spread_deg() -> float:
 	aim_ctrl.base_spread_deg = float(cfg["spread_deg"])
 	aim_ctrl.ads_spread_deg = float(cfg["ads_spread_deg"])
 	var ads_e := _ease_ads()
-	var sp: float = aim_ctrl.compute_spread_deg(velocity, is_on_floor(), is_crouching, ads_e)
+	var sp: float = aim_ctrl.compute_spread_deg(velocity, is_on_floor(), is_crouching or is_prone, ads_e)
+	if is_prone:
+		sp *= lerpf(0.65, 0.55, ads_e)
 	return sp + bloom * lerpf(1.0, 0.25, ads_e) + fear * lerpf(1.6, 0.9, ads_e) # shaking hands
 
 
@@ -1583,7 +1857,8 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 
 	# Recoil
 	# Camera recoil pattern + viewmodel kick springs (WeaponAimController)
-	aim_ctrl.camera_recoil_scale = lerpf(1.0, 0.6, _ease_ads()) * (0.75 if is_crouching else 1.0)
+	var stance_recoil := 0.62 if is_prone else (0.75 if is_crouching else 1.0)
+	aim_ctrl.camera_recoil_scale = lerpf(1.0, 0.6, _ease_ads()) * stance_recoil
 	aim_ctrl.fire()
 	_post_fire_settle = 0.16
 
@@ -2300,8 +2575,13 @@ func _enter_monster_form() -> void:
 	is_monster_form = true
 	is_reloading = false
 	is_ads = false
+	is_sprinting = false
+	_set_tac(false)
+	is_crouch_sprinting = false
 	is_sliding = false
 	is_crouching = false
+	is_prone = false
+	is_diving = false
 	monster_timer = monster_duration
 	monster_cd = monster_cd_max
 	gun_rig.visible = false
@@ -2711,8 +2991,12 @@ func _go_down(self_revive: bool = true) -> void:
 	if is_monster_form:
 		_exit_monster_form()
 	is_sprinting = false
+	_set_tac(false)
+	is_crouch_sprinting = false
 	is_sliding = false
 	is_crouching = false
+	is_prone = false
+	is_diving = false
 	hp = 0.0
 	add_camera_shake(0.5)
 	hurt_roll = deg_to_rad(18.0)
@@ -3175,11 +3459,13 @@ func _animate_viewmodels(delta: float) -> void:
 	# View recoil settles smoothly back to aim center after burst ends
 	_post_fire_settle = maxf(0.0, _post_fire_settle - delta)
 
-	var move_amt := clampf(Vector2(velocity.x, velocity.z).length() / 6.0, 0.0, 1.4) if is_on_floor() and not is_sliding else 0.0
+	var vm_h_speed := Vector2(velocity.x, velocity.z).length()
+	var move_amt := clampf(vm_h_speed / 5.0, 0.0, 1.35) if is_on_floor() and not is_sliding and not is_diving else 0.0
 	var bob_scale: float = GameState.viewmodel_bob
 	var bob_amp := (1.0 - ads_e) * move_amt * bob_scale
-	var bob_x := cos(bob_phase * 0.5) * 0.014 * bob_amp
-	var bob_y := absf(sin(bob_phase)) * 0.018 * bob_amp
+	# BodycamWeaponFeel carries physical step weight/sway; keep only a light residual oscillation here.
+	var bob_x := cos(bob_phase * 0.5) * 0.004 * bob_amp
+	var bob_y := absf(sin(bob_phase)) * 0.005 * bob_amp
 
 	var lib_ok := ViewmodelAnimLib.is_ready()
 	var cam_anim_pos := Vector3.ZERO
@@ -3210,9 +3496,24 @@ func _animate_viewmodels(delta: float) -> void:
 		target_pos += Vector3(-0.07, 0.075 + sin(bob_phase) * 0.010 * bob_scale, 0.03) * tac_w
 		target_rot += Vector3(0.44 + cos(bob_phase * 2.0) * 0.04 * bob_scale, 0.36, -0.34) * tac_w
 
+	# Crouch-sprint: low-ready tuck behind cover
+	if is_crouch_sprinting:
+		var cs_w: float = (1.0 - ads_e) * clampf(vm_h_speed / 4.0, 0.0, 1.0)
+		target_pos += Vector3(-0.04, -0.045, 0.04) * cs_w
+		target_rot += Vector3(-0.22, 0.48, 0.24) * cs_w
+
 	# Sliding tilt
 	if is_sliding:
-		target_rot.z += 0.25
+		target_rot.z += 0.25 * (1.0 - ads_e)
+
+	# Combat Dive / Prone crawl poses
+	if is_diving:
+		target_pos += Vector3(0.02, -0.09, 0.07)
+		target_rot += Vector3(-0.42, 0.22, -0.35)
+	elif is_prone:
+		var crawl_w: float = clampf(vm_h_speed / 1.1, 0.0, 1.0) * (1.0 - ads_e)
+		target_pos += Vector3(-0.025, -0.035, 0.02) * crawl_w
+		target_rot += Vector3(-0.14, 0.35, 0.22 + sin(bob_phase * 0.5) * 0.05 * bob_scale) * crawl_w
 
 	# Wall tuck (high ready, 0.92 -> 0.35 m) lives on the bodycam feel pivot.
 	_wall_tuck_t = bodycam_feel.tuck_factor if bodycam_feel != null else 0.0
@@ -3322,10 +3623,8 @@ func _animate_viewmodels(delta: float) -> void:
 	if is_monster_form:
 		monster_claw_rig.position = Vector3(bob_x * 1.4, -0.18 - bob_y * 1.2, -0.36)
 
-	# Camera: recoil, strafe lean, hurt roll, subtle step bob, shake
+	# Camera: recoil, hurt roll, spring / clip deltas, shake (BodycamCameraRig handles locomotion tilt & step bob)
 	hurt_roll = lerpf(hurt_roll, 0.0, clampf(7.0 * delta, 0.0, 1.0))
-	var lean := -strafe_input * deg_to_rad(STRAFE_ROLL_DEG) + (deg_to_rad(SLIDE_ROLL_DEG) if is_sliding else 0.0)
-	lean += sin(bob_phase * 0.5) * deg_to_rad(0.45) * move_amt * (1.0 - ads_e)
 	var roll_k := 1.0 - exp(-(CANCEL_RECOVER_SPEED if _cancel_recover_t > 0.0 else 10.0) * delta)
 	# camera.rotation.x/y also carry aim_ctrl's recoil pattern + scope breath (applied as deltas),
 	# so the clip / landing / hit-punch offsets are applied as deltas too and reported to aim_ctrl
@@ -3343,17 +3642,16 @@ func _animate_viewmodels(delta: float) -> void:
 	camera.rotation.y += cam_extra_d.y
 	aim_ctrl.notify_scripted_view_delta(rad_to_deg(cam_extra_d.x), -rad_to_deg(cam_extra_d.y))
 	# hit_punch (incoming-fire camera punch) is added on top, outside the roll lerp, so it can't drift.
-	camera.rotation.z = lerpf(camera.rotation.z - _hit_punch_roll_applied, lean + hurt_roll + cam_spring.x * 0.5 + cam_anim_rot.z, roll_k) + hit_punch.z
+	camera.rotation.z = lerpf(camera.rotation.z - _hit_punch_roll_applied, hurt_roll + cam_spring.x * 0.5 + cam_anim_rot.z, roll_k) + hit_punch.z
 	_hit_punch_roll_applied = hit_punch.z
-	var cam_bob := Vector3(cos(bob_phase * 0.5) * 0.022, absf(sin(bob_phase)) * 0.024, 0.0) * move_amt * (1.0 - ads_e) * bob_scale
-
+	var cam_off := Vector3.ZERO
 	if camera_shake > 0.0:
 		camera_shake = maxf(0.0, camera_shake - delta * 1.8)
-		cam_bob += Vector3(randf_range(-0.06, 0.06), randf_range(-0.06, 0.06), 0.0) * camera_shake
+		cam_off += Vector3(randf_range(-0.06, 0.06), randf_range(-0.06, 0.06), 0.0) * camera_shake
 	# Footfalls and landings jolt the head on a spring
 	cam_spring_vel += (-cam_spring * 150.0 - cam_spring_vel * 15.0) * delta
 	cam_spring += cam_spring_vel * delta
-	camera.position = cam_bob + Vector3(cam_spring.x * 0.3, cam_spring.y * 0.35, 0.0) + cam_anim_pos
+	camera.position = cam_off + Vector3(cam_spring.x * 0.3, cam_spring.y * 0.35, 0.0) + cam_anim_pos
 
 
 # camera.rotation.x/y must only hold the temporary offsets (aim_ctrl recoil +
@@ -3795,6 +4093,22 @@ func _reset_for_respawn(pos: Vector3, invuln: float) -> void:
 	ads_t = 0.0
 	is_sprinting = false
 	is_tac_sprinting = false
+	is_crouch_sprinting = false
+	is_prone = false
+	is_diving = false
+	_dive_timer = 0.0
+	_dive_speed = 0.0
+	_crouch_hold_t = 0.0
+	_crouch_hold_consumed = false
+	_crouch_was_crouching_on_press = false
+	_takeoff_h_speed = 0.0
+	_jump_fatigue_t = 0.0
+	_jump_chain = 0
+	_land_slow_t = 0.0
+	_land_slow_mult = 1.0
+	_stance_trans_t = 0.0
+	_exertion_breath_cd = 0.0
+	_mantle_entry_speed = 0.0
 	_tac_left = 0.0
 	_tac_recharge_t = 0.0
 	_cancel_recover_t = 0.0
@@ -4118,24 +4432,34 @@ func _exit_tree() -> void:
 		tac_laser_dot.queue_free()
 
 
-func _can_stand_up() -> bool:
-	if not is_inside_tree() or get_world_3d() == null:
+func _can_fit_height(target_capsule_h: float) -> bool:
+	if not is_inside_tree() or get_world_3d() == null or capsule == null:
 		return true
-	# Cylinder (r 0.36) filling the space between crouch and stand height
+	var gap: float = target_capsule_h - capsule.height - 0.02
+	if gap <= 0.02:
+		return true
 	if _ceiling_shape == null:
 		_ceiling_shape = CylinderShape3D.new()
 		_ceiling_shape.radius = 0.36
-		_ceiling_shape.height = STAND_CAPSULE - CROUCH_CAPSULE - 0.02
+	_ceiling_shape.height = gap
 	var q := PhysicsShapeQueryParameters3D.new()
 	q.shape = _ceiling_shape
-	q.transform = Transform3D(Basis(), global_position + Vector3(0.0, CROUCH_CAPSULE + _ceiling_shape.height * 0.5, 0.0))
+	q.transform = Transform3D(Basis(), global_position + Vector3(0.0, capsule.height + gap * 0.5, 0.0))
 	q.collision_mask = 1 | 16
 	q.exclude = [get_rid()]
 	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
 
 
+func _can_stand_up() -> bool:
+	return _can_fit_height(STAND_CAPSULE)
+
+
+func _can_crouch_up() -> bool:
+	return _can_fit_height(CROUCH_CAPSULE)
+
+
 func _try_start_mantle(wish: Vector3) -> bool:
-	if _mantle_active or is_monster_form or is_downed or not is_inside_tree() or get_world_3d() == null:
+	if _mantle_active or is_diving or is_monster_form or is_downed or not is_inside_tree() or get_world_3d() == null:
 		return false
 	var fwd := wish if wish.length_squared() > 0.04 else -global_basis.z
 	fwd.y = 0.0
@@ -4173,7 +4497,7 @@ func _try_start_mantle(wish: Vector3) -> bool:
 
 	var top_y: float = (top_hit["position"] as Vector3).y
 	var rise: float = top_y - feet.y
-	if rise < 0.6 or rise > 1.85:
+	if rise < 0.52 or rise > 1.85:
 		return false
 
 	# Headroom check at landing spot (checks world + window blockers)
@@ -4192,20 +4516,28 @@ func _try_start_mantle(wish: Vector3) -> bool:
 	_mantle_t = 0.0
 	_mantle_rise = rise
 	_mantle_vault = rise < 1.15
+	_mantle_entry_speed = Vector2(velocity.x, velocity.z).length()
 	_mantle_start = feet
 	_mantle_end = land_pos
 	if _mantle_vault:
-		# Hop over in an arc
-		_mantle_dur = 0.42
+		# Hop over in an arc; faster approach carries through quicker
+		_mantle_dur = lerpf(0.36, 0.44, clampf((rise - 0.52) / 0.63, 0.0, 1.0))
+		if _mantle_entry_speed > 5.0:
+			_mantle_dur *= 0.88
 		_mantle_apex = _mantle_start.lerp(_mantle_end, 0.5) + Vector3(0.0, rise * 0.75 + 0.18, 0.0)
 	else:
-		# Climb: straight up the wall first, then over the edge
-		_mantle_dur = lerpf(0.55, 0.72, clampf((rise - 1.15) / 0.7, 0.0, 1.0))
+		# Climb: chest haul then leg-over onto the ledge
+		_mantle_dur = lerpf(0.60, 0.80, clampf((rise - 1.15) / 0.7, 0.0, 1.0))
 		_mantle_apex = _mantle_start.lerp(_mantle_end, 0.12) + Vector3(0.0, rise * 1.05 + 0.12, 0.0)
+	stamina = maxf(0.0, stamina - (0.09 if _mantle_vault else 0.18))
+	stamina_regen_delay = maxf(stamina_regen_delay, 0.65)
 	is_reloading = false
 	_inspect_t = -1.0
 	is_sliding = false
+	is_diving = false
+	is_prone = false
 	is_crouching = false
+	is_crouch_sprinting = false
 	is_sprinting = false
 	_set_tac(false)
 	vm_vel.y -= 0.45

@@ -53,6 +53,8 @@ signal stance_changed(canted: bool)
 @export_group("Movement Springs")
 @export var strafe_roll_deg: float = 4.2
 @export var strafe_shift: float = 0.016
+@export var surge_shift_z: float = 0.012
+@export var surge_pitch_deg: float = 1.8
 ## Lateral acceleration (m/s^2) that gives the full strafe pose.
 @export var strafe_accel_ref: float = 24.0
 @export var jump_float: float = 0.022
@@ -68,6 +70,7 @@ signal stance_changed(canted: bool)
 var ads_alpha: float = 0.0
 var canted: bool = false
 var enabled: bool = true
+var weapon_mass: float = 1.0
 ## Optional: returns the muzzle Transform3D in world space (laser origin).
 var muzzle_provider: Callable
 
@@ -126,9 +129,18 @@ func on_landed(impact_speed: float) -> void:
 	var k: float = clampf(impact_speed / maxf(land_impact_ref, 0.01), 0.0, 1.0)
 	if k <= 0.02:
 		return
-	var m: float = lerpf(1.0, ads_movement_scale, ads_alpha)
+	var m: float = lerpf(1.0, ads_movement_scale, ads_alpha) * clampf(weapon_mass, 0.75, 1.35)
 	move_pos_spring.kick(Vector3(0.0, -land_drop * k * m, 0.0))
 	move_rot_spring.kick(Vector3(-land_dip_deg * k * m, 0.0, 0.0))
+
+
+## Subtle physical weapon weight transfer per footfall.
+func on_footstep(side: float, intensity: float = 1.0) -> void:
+	var m: float = lerpf(1.0, ads_movement_scale, ads_alpha) * clampf(weapon_mass, 0.75, 1.35) * intensity
+	if m <= 0.001:
+		return
+	move_pos_spring.kick(Vector3(0.0028 * signf(side) * m, -0.0075 * m, 0.002 * m))
+	move_rot_spring.kick(Vector3(-0.75 * m, 0.35 * signf(side) * m, -1.1 * signf(side) * m))
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -191,7 +203,7 @@ func _update_free_aim(delta: float) -> Vector3:
 	# Teleports / respawns are not mouse turns.
 	if d.length() > 30.0:
 		d = Vector2.ZERO
-	var w: float = free_aim_weight * (1.0 - clampf(ads_alpha, 0.0, 1.0))
+	var w: float = free_aim_weight * clampf(weapon_mass, 0.85, 1.25) * (1.0 - clampf(ads_alpha, 0.0, 1.0))
 	var p: Vector3 = free_aim_recenter.position + Vector3(d.x, d.y, 0.0) * w
 	p.x = clampf(p.x, -free_aim_max_pitch_deg, free_aim_max_pitch_deg)
 	p.y = clampf(p.y, -free_aim_max_yaw_deg, free_aim_max_yaw_deg)
@@ -204,17 +216,24 @@ func _update_free_aim(delta: float) -> Vector3:
 
 func _update_move_springs(delta: float) -> void:
 	var v: Vector3 = body.velocity if body != null else Vector3.ZERO
-	var a: Vector3 = (v - _prev_vel) / delta
-	_prev_vel = v
+	var a: Vector3 = Vector3.ZERO
+	if (v - _prev_vel).length() > 18.0:
+		_prev_vel = v
+		_accel_s = Vector3.ZERO
+	else:
+		a = (v - _prev_vel) / delta
+		_prev_vel = v
 	var local_a: Vector3 = body.global_basis.inverse() * a if body != null else a
 	_accel_s = _accel_s.lerp(local_a, 1.0 - exp(-14.0 * delta))
 	var m: float = lerpf(1.0, ads_movement_scale, ads_alpha)
-	var s: float = clampf(_accel_s.x / maxf(strafe_accel_ref, 0.01), -1.0, 1.0) * m
+	var mass: float = clampf(weapon_mass, 0.75, 1.35)
+	var s: float = clampf(_accel_s.x / maxf(strafe_accel_ref, 0.01), -1.0, 1.0) * m * mass
+	var sz: float = clampf(_accel_s.z / maxf(strafe_accel_ref, 0.01), -1.0, 1.0) * m * mass
 	var air: float = 0.0
 	if body != null and not body.is_on_floor():
-		air = clampf(0.4 + body.velocity.y / 4.6, 0.0, 1.0)
-	move_pos_spring.target = Vector3(-strafe_shift * s, jump_float * air * m, 0.0)
-	move_rot_spring.target = Vector3(0.0, 0.0, strafe_roll_deg * s)
+		air = clampf(0.4 + body.velocity.y / 4.15, 0.0, 1.0)
+	move_pos_spring.target = Vector3(-strafe_shift * s, jump_float * air * m, -sz * surge_shift_z)
+	move_rot_spring.target = Vector3(-sz * surge_pitch_deg, 0.0, strafe_roll_deg * s)
 	move_pos_spring.update(delta)
 	move_rot_spring.update(delta)
 

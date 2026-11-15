@@ -674,6 +674,7 @@ func _setup_input_map() -> void:
 	_bind_keys("weapon_2", [KEY_2])
 	_bind_keys("pause", [KEY_ESCAPE])
 	_bind_keys("crouch", [KEY_C, KEY_CTRL])
+	_bind_keys("prone", [KEY_ALT])
 	_bind_keys("melee", [KEY_V])
 	_bind_keys("grenade", [KEY_G])
 	_bind_keys("tactical", [KEY_4])
@@ -703,7 +704,7 @@ func _setup_input_map() -> void:
 # ---------------------------------------------------------------------------
 const REBINDABLE := [
 	["move_forward", "MOVE FORWARD"], ["move_back", "MOVE BACK"], ["move_left", "MOVE LEFT"], ["move_right", "MOVE RIGHT"],
-	["jump", "JUMP"], ["sprint", "SPRINT"], ["crouch", "CROUCH / SLIDE"], ["fire", "SHOOT"], ["aim", "AIM"],
+	["jump", "JUMP"], ["sprint", "SPRINT"], ["crouch", "CROUCH / SLIDE"], ["prone", "PRONE / COMBAT DIVE"], ["fire", "SHOOT"], ["aim", "AIM"],
 	["reload", "RELOAD"], ["interact", "INTERACT / BUY"], ["melee", "KNIFE"], ["grenade", "LETHAL GRENADE"], ["tactical", "TACTICAL (FLASH / SMOKE)"],
 	["skill_1", "SKILL 1"], ["skill_2", "SKILL 2 (ULTIMATE)"], ["weapon_1", "WEAPON 1"], ["weapon_2", "WEAPON 2"],
 	["throw_c4", "C4 (TAP / HOLD)"], ["place_mine", "PLACE MINE"], ["borrowed_skill", "RELIC SKILL 1"], ["borrowed_skill_2", "RELIC SKILL 2"],

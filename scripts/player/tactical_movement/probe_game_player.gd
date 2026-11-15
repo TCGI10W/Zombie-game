@@ -46,7 +46,7 @@ func rel(a: String) -> void:
 
 
 func rel_all() -> void:
-	for a: String in ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch"]:
+	for a: String in ["move_forward", "move_back", "move_left", "move_right", "sprint", "jump", "crouch", "prone"]:
 		Input.action_release(a)
 
 
@@ -86,14 +86,14 @@ func _run() -> void:
 	press("move_forward")
 	await f(60)
 	var walk := hs()
-	check("walk speed", walk > 4.0 and walk < 5.6, "%.3f (base %.2f)" % [walk, walk_base])
+	check("walk speed", walk > 3.6 and walk < 4.7, "%.3f (base %.2f)" % [walk, walk_base])
 	check("footsteps fire", steps > 0, str(steps))
 	press("sprint")
 	await f(45)
-	check("sprint = walk*6.8/4.8", absf(hs() / walk - 6.8 / 4.8) < 0.02 and b("is_sprinting"), "%.3f" % hs())
+	check("sprint = walk*1.52", absf(hs() / walk - 1.52) < 0.02 and b("is_sprinting"), "%.3f" % hs())
 	var cam := p.get("camera") as Camera3D
 	var base_fov := float(p.get("base_fov"))
-	check("sprint fov +5", absf(cam.fov - base_fov - 5.0) < 0.3, "%.2f base %.1f" % [cam.fov, base_fov])
+	check("sprint fov +3.5", absf(cam.fov - base_fov - 3.5) < 0.3, "%.2f base %.1f" % [cam.fov, base_fov])
 	press("move_right")
 	await f(5)
 	check("sprint at 45 deg", b("is_sprinting"), "")
@@ -107,13 +107,13 @@ func _run() -> void:
 	await f(10)
 	p.set("stamina", 1.0)
 	rel("sprint"); await f(2); press("sprint"); await f(2); rel("sprint"); await f(2); press("sprint")
-	await f(30)
-	check("tac sprint = walk*8.4/4.8", b("is_tac_sprinting") and absf(hs() / walk - 1.75) < 0.02 and tac_events == [true], "%.3f %s fov %.1f" % [hs(), str(tac_events), cam.fov])
+	await f(35)
+	check("tac sprint = walk*1.86", b("is_tac_sprinting") and absf(hs() / walk - 1.86) < 0.02 and tac_events == [true], "%.3f %s fov %.1f" % [hs(), str(tac_events), cam.fov])
 	var t := 0
 	while b("is_tac_sprinting") and t < 400:
 		await f(1)
 		t += 1
-	check("tac lasts 2.4s", absf((t + 31) / 60.0 - 2.4) < 0.08 and b("is_sprinting") and tac_events == [true, false], "%.2fs" % ((t + 31) / 60.0))
+	check("tac lasts 2.4s", absf((t + 36) / 60.0 - 2.4) < 0.08 and b("is_sprinting") and tac_events == [true, false], "%.2fs" % ((t + 36) / 60.0))
 	rel("sprint"); await f(2); press("sprint"); await f(2); rel("sprint"); await f(2); press("sprint")
 	await f(5)
 	check("tac recharging", not b("is_tac_sprinting") and b("is_sprinting"), "")
@@ -126,12 +126,12 @@ func _run() -> void:
 	var pre := hs()
 	press("crouch")
 	await f(2)
-	check("slide entry +1.8", b("is_sliding") and absf(hs() - (pre + 1.8)) < 0.2, "%.2f -> %.2f" % [pre, hs()])
+	check("slide entry +0.45", b("is_sliding") and absf(hs() - minf(pre + 0.45, 9.2)) < 0.25, "%.2f -> %.2f" % [pre, hs()])
 	t = 2
 	while b("is_sliding") and t < 300:
 		await f(1)
 		t += 1
-	check("slide decays into crouch ~0.85s", b("is_crouching") and absf(t / 60.0 - 0.85) < 0.07 and absf(hs() - walk * 2.6 / 4.8) < 0.15, "%.2fs %.2f" % [t / 60.0, hs()])
+	check("slide decays into crouch ~0.72s", b("is_crouching") and absf(t / 60.0 - 0.72) < 0.08 and absf(hs() - walk * 0.52) < 0.15, "%.2fs %.2f" % [t / 60.0, hs()])
 
 	# slide cancel
 	await spawn(Vector3(0, 0, 14))
@@ -158,15 +158,18 @@ func _run() -> void:
 		await f(1)
 		t += 1
 		max_s = maxf(max_s, hs())
-	check("downhill slide gains to 11.5", max_s > 10.5 and max_s <= 11.52, "max %.2f end z %.1f" % [max_s, p.global_position.z])
+	check("downhill slide gains toward 9.2", max_s > 8.0 and max_s <= 9.25, "max %.2f end z %.1f" % [max_s, p.global_position.z])
 
-	# mantle by sprinting into the ledge
+	# mantle by sprinting into the ledge and pressing jump
 	await spawn(Vector3(10, 0, 0))
 	press("move_forward"); press("sprint")
 	t = 0
-	while not b("_mantle_active") and t < 120:
+	while not b("_mantle_active") and t < 150:
+		if p.global_position.z < -3.2:
+			press("jump")
 		await f(1)
 		t += 1
+	rel("jump")
 	var mt := 0
 	while b("_mantle_active") and mt < 120:
 		await f(1)
@@ -222,6 +225,125 @@ func _run() -> void:
 		await f(1)
 	await f(30)
 	check("stands after ceiling", not b("is_crouching") and cap_h() > 1.75, "h %.2f crouching %s can_stand %s z %.2f" % [cap_h(), b("is_crouching"), p.call("_can_stand_up"), p.global_position.z])
+
+	# directional gait (forward > strafe ~0.84 > backpedal ~0.70)
+	await spawn(Vector3(0, 0, 14))
+	press("move_right")
+	await f(40)
+	var strafe_s := hs()
+	rel("move_right")
+	await f(20)
+	press("move_back")
+	await f(40)
+	var back_s := hs()
+	check("directional gait strafe & backpedal", strafe_s < walk * 0.88 and strafe_s > walk * 0.78 and back_s < strafe_s * 0.90 and back_s > walk * 0.64,
+		"walk %.2f strafe %.2f back %.2f" % [walk, strafe_s, back_s])
+
+	# pivot-plant reversal braking
+	await spawn(Vector3(0, 0, 14))
+	press("move_forward"); press("sprint")
+	await f(45)
+	rel("move_forward"); rel("sprint")
+	press("move_back")
+	await f(14)
+	check("pivot-plant reversal braking", -p.velocity.z < 0.5, "vz after 0.23s = %.2f" % p.velocity.z)
+
+	# realistic jump height + consecutive fatigue + ballistic air control + landing slow
+	await spawn(Vector3(0, 0, 14))
+	press("jump"); await f(2); rel("jump")
+	var peak_y := 0.0
+	while not p.is_on_floor():
+		await f(1)
+		peak_y = maxf(peak_y, p.global_position.y)
+	check("realistic jump height ~0.48m", peak_y > 0.42 and peak_y < 0.56, "peak %.3f" % peak_y)
+
+	await spawn(Vector3(0, 0, 14))
+	press("jump"); await f(2); var vy1 := p.velocity.y; rel("jump")
+	while not p.is_on_floor():
+		await f(1)
+	await f(2)
+	press("jump"); await f(2); var vy2 := p.velocity.y; rel("jump")
+	check("consecutive jump fatigue", vy1 > 3.5 and vy2 < vy1 * 0.90, "vy1 %.2f -> vy2 %.2f" % [vy1, vy2])
+
+	await spawn(Vector3(0, 0, 14))
+	press("move_forward"); press("sprint")
+	await f(45)
+	var takeoff_s := hs()
+	press("jump"); await f(2); rel("jump")
+	rel("sprint"); press("move_right")
+	var peak_air_s := takeoff_s
+	while not p.is_on_floor():
+		await f(1)
+		peak_air_s = maxf(peak_air_s, hs())
+	check("ballistic air control no speed gain", peak_air_s <= takeoff_s + 0.1, "takeoff %.2f peak %.2f" % [takeoff_s, peak_air_s])
+
+	await spawn(Vector3(0, 0, 14))
+	press("move_forward")
+	await f(35)
+	land_events.clear()
+	press("jump"); await f(2); rel("jump")
+	while land_events.size() == 0:
+		await f(1)
+	await f(3)
+	var slow_s := hs()
+	await f(24)
+	var rec_s := hs()
+	check("landing knee compression slow then recovers", slow_s < walk * 0.92 and rec_s > slow_s + 0.25, "slow %.2f -> rec %.2f" % [slow_s, rec_s])
+
+	# BF6 crouch-sprint (hold crouch + sprint in crouch_mode=1)
+	await spawn(Vector3(0, 0, 14))
+	press("crouch"); press("move_forward"); press("sprint")
+	await f(45)
+	check("BF6 crouch-sprint", b("is_crouch_sprinting") and not b("is_sprinting") and cap_h() > 1.05 and cap_h() < 1.25 and absf(hs() - walk * 0.98) < 0.2,
+		"cs %s h %.2f spd %.2f" % [b("is_crouch_sprinting"), cap_h(), hs()])
+
+	# Prone: dedicated action + crawl speed + spread reduction + hold-crouch-to-prone + ceiling block
+	await spawn(Vector3(0, 0, 14))
+	var stand_sp := float(p.call("current_spread_deg"))
+	press("prone"); await f(2); rel("prone")
+	await f(40)
+	var head_node := p.get("head_pivot") as Node3D
+	var prone_sp := float(p.call("current_spread_deg"))
+	press("move_forward")
+	await f(45)
+	var crawl_s := hs()
+	check("prone stance, crawl & spread", b("is_prone") and cap_h() < 0.85 and head_node.position.y < 0.50 and absf(crawl_s - walk * 0.28) < 0.15 and prone_sp < stand_sp * 0.72,
+		"h %.2f head %.2f spd %.2f sp %.2f/%.2f" % [cap_h(), head_node.position.y, crawl_s, prone_sp, stand_sp])
+
+	# Hold-crouch to prone under toggle crouch (crouch_mode == 0)
+	root.get_node("GameState").set("crouch_mode", 0)
+	await spawn(Vector3(0, 0, 14))
+	press("crouch")
+	await f(22)
+	rel("crouch")
+	await f(20)
+	check("hold crouch enters prone in toggle mode", b("is_prone") and cap_h() < 0.85, "prone %s h %.2f" % [b("is_prone"), cap_h()])
+
+	# Ceiling blocks rising to stand from prone (rises only to crouch under 1.4m ceiling)
+	await spawn(Vector3(-25, 0, -5))
+	press("prone"); await f(2); rel("prone")
+	await f(25)
+	press("jump"); await f(2); rel("jump")
+	await f(30)
+	check("ceiling caps prone rise at crouch", not b("is_prone") and b("is_crouching") and cap_h() < 1.05, "prone %s crouch %s h %.2f" % [b("is_prone"), b("is_crouching"), cap_h()])
+	root.get_node("GameState").set("crouch_mode", 1)
+
+	# Combat dive -> prone + level camera horizon
+	await spawn(Vector3(0, 0, 14))
+	press("move_forward"); press("sprint")
+	await f(45)
+	press("prone"); await f(2); rel("prone")
+	rel("move_forward"); rel("sprint")
+	await f(3)
+	var diving_started := b("is_diving") and p.velocity.y > 0.5
+	t = 0
+	while b("is_diving") and t < 75:
+		await f(1)
+		t += 1
+	await f(60)
+	var roll_err := rad_to_deg(asin(clampf(cam.global_basis.x.y, -1.0, 1.0)))
+	check("combat dive -> prone & level horizon", diving_started and not b("is_diving") and b("is_prone") and p.is_on_floor() and absf(roll_err) < 0.7 and absf(cam.rotation.z) < 0.02,
+		"dived %s prone %s roll %.3f" % [diving_started, b("is_prone"), roll_err])
 
 	rel_all()
 	print("RESULT fails=%d" % fails)

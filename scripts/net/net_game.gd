@@ -317,6 +317,8 @@ func _send_state() -> void:
 		f |= 16
 	if player.flashlight_lit():
 		f |= 32
+	if player.is_prone or player.is_diving:
+		f |= 64
 	b.put_u8(f)
 	b.put_u8(int(clampf(player.hp / maxf(1.0, player.max_hp), 0.0, 1.0) * 255.0))
 	b.put_u8(maxi(0, weapon_keys.find(player.get_current_weapon_id())))
@@ -351,7 +353,7 @@ func _r_state(data: PackedByteArray) -> void:
 		var pk_idx := clampi(b.get_u8(), 0, PERK_LIST.size() - 1)
 		av.field_perk = PERK_LIST[pk_idx]
 	av.apply_state(t, pos, yaw, {"pitch": pitch, "downed": (f & 1) != 0, "dead": (f & 2) != 0,
-		"extracted": (f & 4) != 0, "crouch": (f & 8) != 0, "self_revive": (f & 16) != 0, "light": (f & 32) != 0, "hp": hp,
+		"extracted": (f & 4) != 0, "crouch": (f & 8) != 0, "self_revive": (f & 16) != 0, "light": (f & 32) != 0, "prone": (f & 64) != 0, "hp": hp,
 		"weapon": weapon_keys[widx] if widx < weapon_keys.size() else "pistol", "points": pts, "bleed": bleed})
 
 
