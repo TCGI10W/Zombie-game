@@ -204,9 +204,73 @@ static func map_banner(map_id: String) -> ImageTexture:
 				_fill_disc(img, gx, 30, 4, Color(1.0, 0.80, 0.50, 0.95))
 			_fill_rect(img, 0, 72, W, 30, Color(0.06, 0.07, 0.09))
 			_fill_rect(img, 0, 74, W, 2, Color(0.30, 0.22, 0.12, 0.6))
+		"killhouse":
+			accent = Color(0.95, 0.72, 0.22)
+			_fill_grad(img, Color(0.08, 0.09, 0.11), Color(0.22, 0.20, 0.16), Color(0.08, 0.08, 0.09), 0.64)
+			# Plywood shoot-house bays & central observation tower
+			_fill_rect(img, 36, 46, 48, 24, Color(0.56, 0.42, 0.24))
+			_fill_rect(img, 108, 22, 24, 48, Color(0.26, 0.28, 0.30))
+			_fill_rect(img, 102, 20, 36, 6, Color(0.95, 0.72, 0.22))
+			_fill_rect(img, 152, 46, 52, 24, Color(0.50, 0.38, 0.22))
+			_fill_rect(img, 86, 54, 18, 16, Color(0.22, 0.24, 0.26))
+			for lx in [60, 120, 178]:
+				_fill_disc(img, lx, 16, 16, Color(1.0, 0.80, 0.38, 0.34), true)
+			_fill_rect(img, 0, 70, W, 32, Color(0.14, 0.14, 0.15))
+		"scrapyard":
+			accent = Color(0.88, 0.46, 0.20)
+			_fill_grad(img, Color(0.20, 0.16, 0.14), Color(0.68, 0.42, 0.22), Color(0.26, 0.18, 0.12), 0.62)
+			_fill_disc(img, 54, 34, 24, Color(1.0, 0.68, 0.30, 0.32), true)
+			# Cut fuselage sections + scrap crane boom + shipping containers
+			_fill_rect(img, 42, 48, 42, 22, Color(0.58, 0.56, 0.52))
+			_fill_rect(img, 102, 42, 44, 28, Color(0.52, 0.52, 0.50))
+			_draw_line(img, 168, 20, 144, 70, Color(0.76, 0.52, 0.16), 2)
+			_draw_line(img, 168, 20, 212, 34, Color(0.76, 0.52, 0.16), 2)
+			_fill_rect(img, 172, 52, 40, 18, Color(0.62, 0.24, 0.12))
+			_fill_rect(img, 0, 70, W, 32, Color(0.28, 0.20, 0.14))
+		"crossfire":
+			accent = Color(0.92, 0.64, 0.28)
+			_fill_grad(img, Color(0.22, 0.32, 0.44), Color(0.86, 0.68, 0.44), Color(0.46, 0.36, 0.24), 0.62)
+			# Desert boulevard blocks + skybridge overpass + minarets
+			_fill_rect(img, 24, 26, 48, 44, Color(0.68, 0.58, 0.44))
+			_fill_rect(img, 168, 22, 48, 48, Color(0.62, 0.52, 0.40))
+			_fill_rect(img, 70, 36, 100, 10, Color(0.54, 0.46, 0.36))
+			_fill_rect(img, 84, 56, 72, 14, Color(0.26, 0.24, 0.22))
+			_fill_rect(img, 0, 70, W, 32, Color(0.32, 0.28, 0.24))
+		"terminal":
+			accent = Color(0.35, 0.85, 1.00)
+			_fill_grad(img, Color(0.08, 0.16, 0.28), Color(0.42, 0.58, 0.72), Color(0.18, 0.22, 0.28), 0.60)
+			# Glass concourse arch & parked airliner silhouette
+			_fill_rect(img, 26, 24, 188, 36, Color(0.18, 0.30, 0.42))
+			for gx in range(34, 210, 18):
+				_fill_rect(img, gx, 26, 10, 32, Color(0.35, 0.85, 1.0, 0.35))
+			_fill_rect(img, 134, 52, 68, 12, Color(0.82, 0.86, 0.90))
+			_draw_line(img, 196, 52, 206, 36, Color(0.20, 0.52, 0.85), 4)
+			_fill_rect(img, 0, 68, W, 34, Color(0.22, 0.26, 0.30))
+		"highway":
+			accent = Color(0.30, 0.82, 0.72)
+			_fill_grad(img, Color(0.07, 0.12, 0.18), Color(0.24, 0.46, 0.44), Color(0.10, 0.14, 0.16), 0.60)
+			# Multi-tier elevated overpass + support columns + shipping yard
+			_fill_rect(img, 0, 36, W, 10, Color(0.30, 0.34, 0.38))
+			for px in [38, 92, 148, 202]:
+				_fill_rect(img, px - 5, 46, 10, 26, Color(0.22, 0.25, 0.28))
+			_fill_rect(img, 54, 56, 30, 16, Color(0.16, 0.46, 0.48))
+			_fill_rect(img, 112, 54, 26, 18, Color(0.68, 0.34, 0.14))
+			_fill_rect(img, 0, 72, W, 30, Color(0.14, 0.16, 0.18))
+		"airbase":
+			accent = Color(1.00, 0.48, 0.16)
+			_fill_grad(img, Color(0.10, 0.08, 0.14), Color(0.66, 0.34, 0.16), Color(0.22, 0.15, 0.10), 0.62)
+			_fill_disc(img, 120, 48, 34, Color(1.0, 0.56, 0.18, 0.36), true)
+			# Twin blast hangars + central ATC tower + runway lights
+			_fill_rect(img, 24, 44, 58, 26, Color(0.24, 0.26, 0.28))
+			_fill_rect(img, 158, 44, 58, 26, Color(0.24, 0.26, 0.28))
+			_fill_rect(img, 112, 18, 16, 52, Color(0.32, 0.34, 0.36))
+			_fill_rect(img, 106, 18, 28, 7, Color(0.35, 0.85, 1.0, 0.72))
+			_fill_rect(img, 0, 70, W, 32, Color(0.18, 0.17, 0.16))
+			for lx in range(20, W - 16, 20):
+				_fill_rect(img, lx, 82, 8, 2, Color(1.0, 0.72, 0.25, 0.85))
 		_: # "random"
 			accent = Color(0.45, 0.90, 1.0)
-			var ids := ["nacht", "dockyard", "black_site", "quarry"]
+			var ids := ["killhouse", "crossfire", "terminal", "airbase"]
 			var slice_w := W / 4
 			for i in range(4):
 				var sub := map_banner(ids[i]).get_image()
@@ -622,6 +686,57 @@ static func build_map_diorama(root: Node3D, map_id: String, pvp_mode: String, te
 			for sz in [-1.0, 1.0]:
 				_hbox(root, Vector3(18.0 * k, 3.6 * k, 0.3 * k), Vector3(0, 1.8 * k + 0.03, sz * 21.85 * k), conc)
 				_hcyl(root, 0.03, 0.05, Vector3(0, 8.0 * k, sz * 10.5 * k), _holo_emissive(Color(1.0, 0.48, 0.10), 2.4))
+		"killhouse":
+			_hbox(root, Vector3(2.15, 0.05, 1.85), Vector3(0, 0, 0), _holo_mat("concrete", Color(0.28, 0.28, 0.30), 0.78, 0.1))
+			var ply := _holo_mat("wood", Color(0.72, 0.54, 0.30), 0.68, 0.05)
+			for sx in [-0.62, 0.62]:
+				_hbox(root, Vector3(0.55, 0.22, 1.10), Vector3(sx, 0.13, 0), ply)
+			_hbox(root, Vector3(0.40, 0.36, 0.40), Vector3(0, 0.20, 0), steel)
+			_hbox(root, Vector3(0.44, 0.04, 0.44), Vector3(0, 0.39, 0), _holo_emissive(accent, 1.3))
+			for sz in [-0.66, 0.66]:
+				_hbox(root, Vector3(1.50, 0.12, 0.14), Vector3(0, 0.08, sz), conc)
+		"scrapyard":
+			_hbox(root, Vector3(2.25, 0.05, 1.90), Vector3(0, 0, 0), _holo_mat("dirt", Color(0.40, 0.30, 0.22), 0.85, 0.05))
+			var fuse := _holo_mat("panzer_steel", Color(0.68, 0.68, 0.64), 0.42, 0.65)
+			var rust := _holo_mat("rusted_metal", Color(0.70, 0.34, 0.18), 0.6, 0.45)
+			_hcyl(root, 0.16, 0.85, Vector3(-0.35, 0.18, 0.08), fuse, Vector3(0, 0.2, PI * 0.5))
+			_hcyl(root, 0.15, 0.72, Vector3(0.32, 0.17, -0.14), fuse, Vector3(0, -0.4, PI * 0.5))
+			_hbox(root, Vector3(0.52, 0.22, 0.28), Vector3(0, 0.13, -0.62), conc)
+			_hbox(root, Vector3(0.42, 0.18, 0.22), Vector3(-0.70, 0.11, 0.52), rust)
+			_hbox(root, Vector3(0.10, 0.48, 0.10), Vector3(0.74, 0.26, 0.44), rust)
+		"crossfire":
+			_hbox(root, Vector3(2.35, 0.05, 1.78), Vector3(0, 0, 0), _holo_mat("sand", Color(0.62, 0.52, 0.38), 0.85, 0.05))
+			_hbox(root, Vector3(2.35, 0.06, 0.36), Vector3(0, 0.02, 0), _holo_mat("asphalt", Color(0.28, 0.28, 0.30), 0.75, 0.1))
+			var adobe := _holo_mat("concrete", Color(0.76, 0.66, 0.50), 0.8, 0.05)
+			for sz in [-0.54, 0.54]:
+				_hbox(root, Vector3(0.68, 0.30, 0.42), Vector3(-0.56, 0.17, sz), adobe)
+				_hbox(root, Vector3(0.68, 0.34, 0.42), Vector3(0.56, 0.19, sz), adobe)
+			_hbox(root, Vector3(0.28, 0.10, 0.96), Vector3(0, 0.26, 0), steel)
+		"terminal":
+			_hbox(root, Vector3(2.38, 0.05, 1.80), Vector3(0, 0, 0), _holo_mat("asphalt", Color(0.26, 0.30, 0.36), 0.65, 0.2))
+			var glass_m := _holo_emissive(Color(0.35, 0.85, 1.0), 0.9)
+			_hbox(root, Vector3(1.60, 0.32, 0.62), Vector3(0, 0.18, -0.44), conc)
+			_hbox(root, Vector3(1.56, 0.12, 0.66), Vector3(0, 0.22, -0.44), glass_m)
+			_hcyl(root, 0.13, 0.96, Vector3(0.34, 0.16, 0.42), _holo_mat("panzer_steel", Color(0.84, 0.88, 0.92), 0.3, 0.7), Vector3(0, 0.35, PI * 0.5))
+			_hbox(root, Vector3(0.72, 0.04, 0.18), Vector3(0.32, 0.14, 0.42), steel, 0.35)
+		"highway":
+			_hbox(root, Vector3(2.48, 0.05, 1.82), Vector3(0, 0, 0), _holo_mat("asphalt", Color(0.24, 0.28, 0.30), 0.75, 0.1))
+			# Elevated East-West Highway Overpass Deck
+			_hbox(root, Vector3(2.44, 0.08, 0.52), Vector3(0, 0.28, 0), conc)
+			for px in [-0.90, -0.30, 0.30, 0.90]:
+				_hbox(root, Vector3(0.10, 0.26, 0.42), Vector3(px, 0.14, 0), conc)
+			for sz in [-0.56, 0.56]:
+				_hbox(root, Vector3(0.56, 0.18, 0.32), Vector3(-0.62, 0.11, sz), _holo_mat("rusted_metal", Color(0.20, 0.54, 0.52), 0.5, 0.5))
+				_hbox(root, Vector3(0.46, 0.22, 0.32), Vector3(0.62, 0.13, sz), steel)
+		"airbase":
+			_hbox(root, Vector3(2.56, 0.05, 1.88), Vector3(0, 0, 0), _holo_mat("asphalt", Color(0.28, 0.27, 0.25), 0.75, 0.1))
+			# Runway strip, twin blast hangars & central ATC tower
+			_hbox(root, Vector3(2.46, 0.02, 0.34), Vector3(0, 0.03, 0.58), _holo_emissive(Color(1.0, 0.58, 0.18), 0.75))
+			for sx in [-0.72, 0.72]:
+				_hbox(root, Vector3(0.64, 0.26, 0.56), Vector3(sx, 0.15, -0.36), conc)
+			_hbox(root, Vector3(0.20, 0.52, 0.20), Vector3(0, 0.28, -0.54), steel)
+			_hbox(root, Vector3(0.28, 0.08, 0.28), Vector3(0, 0.56, -0.54), _holo_emissive(Color(0.35, 0.85, 1.0), 1.6))
+			_hbox(root, Vector3(0.48, 0.18, 0.38), Vector3(0, 0.11, 0.02), conc)
 
 	# Team Spawn Beacons for selected Team Preset (2, 4, or 6 teams)
 	var team_count := clampi(team_preset, 2, 6)

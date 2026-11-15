@@ -8,17 +8,32 @@ extends BunkerArena
 # <= 1.0m low cover, obstacle-free 4x4 spawn courtyards per sector (96 slots),
 # solid perimeter boundaries, and zero visual rail collisions.
 
+const VALID_MAPS: Array[String] = [
+	"dockyard", "black_site", "quarry", "substation",
+	"killhouse", "scrapyard", "crossfire", "terminal", "highway", "airbase",
+]
+
+const EXTERNAL_BUILDERS: Dictionary = {
+	"killhouse": "res://scripts/world/maps/map_killhouse.gd",
+	"scrapyard": "res://scripts/world/maps/map_scrapyard.gd",
+	"crossfire": "res://scripts/world/maps/map_crossfire.gd",
+	"terminal": "res://scripts/world/maps/map_terminal.gd",
+	"highway": "res://scripts/world/maps/map_highway.gd",
+	"airbase": "res://scripts/world/maps/map_airbase.gd",
+}
+
 var map_id: String = "dockyard"
 var _bounds: Rect2 = Rect2(Vector2(-42.0, -36.0), Vector2(84.0, 72.0))
 var _spawn_centers: Dictionary = {}
 var _spawn_y: Dictionary = {}
+var _sector_zones: Dictionary = {}
 var _hotspots: Array[Vector3] = []
 var _objectives_snd: Array = []
 var _objectives_dom: Array = []
 
 
 func _init(p_map_id: String = "dockyard") -> void:
-	map_id = p_map_id if p_map_id in ["dockyard", "black_site", "quarry", "substation"] else "dockyard"
+	map_id = p_map_id if p_map_id in VALID_MAPS else "dockyard"
 
 
 func _ready() -> void:
@@ -28,15 +43,20 @@ func _ready() -> void:
 	nav_region.name = "NavRegion"
 	add_child(nav_region)
 
-	match map_id:
-		"dockyard":
-			_build_dockyard()
-		"black_site":
-			_build_black_site()
-		"quarry":
-			_build_quarry()
-		"substation":
-			_build_substation()
+	if EXTERNAL_BUILDERS.has(map_id):
+		var script_res: Script = load(String(EXTERNAL_BUILDERS[map_id])) as Script
+		var builder = script_res.new()
+		builder.call("build", self)
+	else:
+		match map_id:
+			"dockyard":
+				_build_dockyard()
+			"black_site":
+				_build_black_site()
+			"quarry":
+				_build_quarry()
+			"substation":
+				_build_substation()
 
 	for zk in zone_polys.keys():
 		zones_open[zk] = true
@@ -57,6 +77,12 @@ func get_map_title() -> String:
 		"black_site": return "SUB-ZERO BLACK SITE"
 		"quarry": return "SUNSCORCH REFINERY"
 		"substation": return "GRIDLOCK SUBSTATION"
+		"killhouse": return "KILLHOUSE SHOOT RANGE"
+		"scrapyard": return "BONEYARD SCRAPYARD"
+		"crossfire": return "KARKAND CROSSFIRE"
+		"terminal": return "METRO TERMINAL"
+		"highway": return "SIEGE INTERCHANGE"
+		"airbase": return "FIRESTORM AIRBASE"
 	return "OUTPOST NACHT-7"
 
 
@@ -65,6 +91,8 @@ func get_map_bounds() -> Rect2:
 
 
 func get_pvp_sector_zones() -> Dictionary:
+	if not _sector_zones.is_empty():
+		return _sector_zones
 	match map_id:
 		"dockyard":
 			return {
@@ -127,7 +155,7 @@ func get_pvp_hotspots() -> Array[Vector3]:
 
 
 func is_point_in_playable_bounds(pos: Vector3, _allow_locked: bool = false) -> bool:
-	return pos.y >= -1.5 and pos.y <= 15.0 and _bounds.grow(-0.55).has_point(Vector2(pos.x, pos.z))
+	return pos.y >= -2.4 and pos.y <= 16.0 and _bounds.grow(-0.55).has_point(Vector2(pos.x, pos.z))
 
 
 func get_safe_respawn_point(from_pos: Vector3) -> Vector3:
@@ -1024,18 +1052,148 @@ func _dress_substation(node: Node) -> void:
 		_dress_substation(c)
 
 
-# The pit floor (-1.2 m) and the catwalk (+4.2 m) sit outside the default bake
-# height window, so this map bakes with a taller box.
+func setup_grid_zones(xs: Array[float], zs: Array[float], defs: Array) -> void:
+	_setup_grid_zones(xs, zs, defs)
+
+
+func build_map_environment(sky_top: Color, sky_hor: Color, g_bot: Color, g_hor: Color,
+		amb_col: Color, amb_e: float, sun_col: Color, sun_e: float, sun_rot: Vector3,
+		exposure: float = 1.06) -> void:
+	_build_map_environment(sky_top, sky_hor, g_bot, g_hor, amb_col, amb_e, sun_col, sun_e, sun_rot, exposure)
+
+
+func make_painted_metal(col: Color, rough: float = 0.48, metallic: float = 0.42) -> Material:
+	return _make_painted_metal(col, rough, metallic)
+
+
+func load_and_dress_glb(glb_path: String, node_name: String, mat_map: Dictionary,
+		metal_names: Array = [], wood_names: Array = []) -> Node3D:
+	var packed := load(glb_path) as PackedScene
+	if packed == null:
+		push_error("PvpMapArena: missing GLB " + glb_path)
+		var mb: Rect2 = get_map_bounds()
+		_add_static_box(Vector3(mb.get_center().x, -0.3, mb.get_center().y), Vector3(mb.size.x, 0.6, mb.size.y), m_conc)
+		return null
+	var geo := packed.instantiate() as Node3D
+	geo.name = node_name
+	add_child(geo)
+	dress_glb_scene(geo, mat_map, metal_names, wood_names)
+	return geo
+
+
+func dress_glb_scene(node: Node, mat_map: Dictionary, metal_names: Array = [], wood_names: Array = []) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var surf := "concrete"
+		if mi.mesh != null:
+			for i in range(mi.mesh.get_surface_count()):
+				var src: Material = mi.mesh.surface_get_material(i)
+				var mname: String = src.resource_name if src != null else ""
+				if mat_map.has(mname) and mat_map[mname] != null:
+					mi.set_surface_override_material(i, mat_map[mname] as Material)
+				if mname in metal_names:
+					surf = "metal"
+				elif mname in wood_names:
+					surf = "wood"
+		mi.set_meta("surface", surf)
+	if node is StaticBody3D:
+		var sb := node as StaticBody3D
+		sb.collision_layer = 1 | HitboxRig.BALLISTIC_WORLD_LAYER
+		var p := sb.get_parent()
+		sb.set_meta("surface", String(p.get_meta("surface")) if (p != null and p.has_meta("surface")) else "concrete")
+	for c in node.get_children():
+		dress_glb_scene(c, mat_map, metal_names, wood_names)
+
+
+func add_exterior_plane(sz: Vector2, mat: Material, y_pos: float = -0.45) -> void:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = sz
+	mi.mesh = pm
+	mi.material_override = mat
+	mi.position = Vector3(_bounds.get_center().x, y_pos, _bounds.get_center().y)
+	add_child(mi)
+
+
+func add_vista_skyline(bounds: Rect2, count: int, seed_val: int, mat_a: Material, mat_b: Material) -> void:
+	# Invisible high boundary clip outside perimeter walls so players/grenades stay strictly in-bounds
+	var x0: float = bounds.position.x
+	var x1: float = bounds.position.x + bounds.size.x
+	var z0: float = bounds.position.y
+	var z1: float = bounds.position.y + bounds.size.y
+	var cx: float = (x0 + x1) * 0.5
+	var cz: float = (z0 + z1) * 0.5
+	var inv_h: float = 18.0
+	_add_invisible_collider(Vector3(cx, inv_h * 0.5, z0 - 0.4), Vector3(bounds.size.x + 2.0, inv_h, 0.8), 0.0)
+	_add_invisible_collider(Vector3(cx, inv_h * 0.5, z1 + 0.4), Vector3(bounds.size.x + 2.0, inv_h, 0.8), 0.0)
+	_add_invisible_collider(Vector3(x0 - 0.4, inv_h * 0.5, cz), Vector3(0.8, inv_h, bounds.size.y + 2.0), 0.0)
+	_add_invisible_collider(Vector3(x1 + 0.4, inv_h * 0.5, cz), Vector3(0.8, inv_h, bounds.size.y + 2.0), 0.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var rx: float = bounds.size.x * 0.5 + 26.0
+	var rz: float = bounds.size.y * 0.5 + 26.0
+	for i in range(count):
+		var a: float = (float(i) / maxf(1.0, float(count))) * TAU + rng.randf_range(-0.12, 0.12)
+		var dist: float = rng.randf_range(1.05, 1.48)
+		var px: float = cx + cos(a) * rx * dist
+		var pz: float = cz + sin(a) * rz * dist
+		var w: float = rng.randf_range(14.0, 32.0)
+		var d: float = rng.randf_range(12.0, 28.0)
+		var h: float = rng.randf_range(10.0, 34.0)
+		_add_visual_box(Vector3(px, h * 0.5 - 0.5, pz), Vector3(w, h, d),
+			mat_a if (i % 2 == 0) else mat_b, Vector3(0.0, rng.randf_range(-0.25, 0.25), 0.0))
+
+
+func add_spot(pos: Vector3, col: Color, energy: float = 4.5, spot_range: float = 16.0, angle_deg: float = 60.0) -> void:
+	var sl := SpotLight3D.new()
+	sl.light_color = col
+	sl.light_energy = energy
+	sl.spot_range = spot_range
+	sl.spot_angle = angle_deg
+	sl.spot_attenuation = 0.8
+	sl.shadow_enabled = true
+	sl.position = pos
+	sl.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	add_child(sl)
+
+
+func add_omni(pos: Vector3, col: Color, energy: float = 2.0, omni_range: float = 12.0) -> void:
+	var ol := OmniLight3D.new()
+	ol.light_color = col
+	ol.light_energy = energy
+	ol.omni_range = omni_range
+	ol.position = pos
+	add_child(ol)
+
+
+func add_post_light(pos: Vector3, col: Color, energy: float = 2.0, spot_range: float = 16.0, yaw_deg: float = 0.0) -> void:
+	_post_light(pos, col, energy, spot_range, yaw_deg)
+
+
+func add_cover_barrel(pos: Vector3) -> void:
+	_barrel(pos)
+
+
+func place_prop_glb(prop_name: String, pos: Vector3, rot_deg: float = 0.0,
+		size: Vector3 = Vector3.ZERO, offset: Vector3 = Vector3.ZERO) -> void:
+	_prop(prop_name, pos, rot_deg, size, offset)
+
+
+# The pit floor (-1.5 m) and upper catwalks/decks (+4.2 m) sit outside the default bake
+# height window, so new arenas bake with an expanded Y window.
 func _bake_navigation() -> void:
-	if map_id != "substation":
+	if map_id != "substation" and not EXTERNAL_BUILDERS.has(map_id):
 		super._bake_navigation()
 		return
+	var mb: Rect2 = get_map_bounds()
+	var area: float = mb.size.x * mb.size.y
+	var csize: float = 0.22 if area > 11000.0 else 0.16
 	if is_inside_tree() and get_world_3d() != null:
 		var nmap := get_world_3d().navigation_map
-		NavigationServer3D.map_set_cell_size(nmap, 0.15)
+		NavigationServer3D.map_set_cell_size(nmap, csize)
 		NavigationServer3D.map_set_cell_height(nmap, 0.15)
 	var nav_mesh := NavigationMesh.new()
-	nav_mesh.cell_size = 0.15
+	nav_mesh.cell_size = csize
 	nav_mesh.cell_height = 0.15
 	nav_mesh.agent_radius = 0.45
 	nav_mesh.agent_height = 1.95
@@ -1044,10 +1202,9 @@ func _bake_navigation() -> void:
 	nav_mesh.region_min_size = 12.0
 	nav_mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
 	nav_mesh.geometry_collision_mask = 1 | 16
-	var mb: Rect2 = get_map_bounds()
 	nav_mesh.filter_baking_aabb = AABB(
-		Vector3(mb.position.x - 1.0, -1.7, mb.position.y - 1.0),
-		Vector3(mb.size.x + 2.0, 8.5, mb.size.y + 2.0)
+		Vector3(mb.position.x - 1.5, -2.6, mb.position.y - 1.5),
+		Vector3(mb.size.x + 3.0, 11.8, mb.size.y + 3.0)
 	)
 	var source := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nav_mesh, source, self)

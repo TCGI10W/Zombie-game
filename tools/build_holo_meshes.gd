@@ -25,6 +25,12 @@ func _init() -> void:
 		"black_site": _black_site(),
 		"quarry": _quarry(),
 		"substation": _substation(),
+		"killhouse": _killhouse(),
+		"scrapyard": _scrapyard(),
+		"crossfire": _crossfire(),
+		"terminal": _terminal(),
+		"highway": _highway(),
+		"airbase": _airbase(),
 	}
 	for id in maps.keys():
 		var prims: Array = maps[id]
@@ -218,4 +224,101 @@ func _substation() -> Array:
 	for sz in [-1.0, 1.0]:
 		out.append(_box(Vector3(18.0 * K, 3.6 * K, 0.3 * K), Vector3(0, 1.8 * K + 0.03, sz * 21.85 * K)))
 		out.append(_cyl(0.03, 0.05, Vector3(0, 8.0 * K, sz * 10.5 * K)))
+	return out
+
+
+func _killhouse() -> Array:
+	var out: Array = [
+		_box(Vector3(2.30, 0.05, 1.95), Vector3(0, 0, 0)),
+		_box(Vector3(0.96, 0.03, 0.84), Vector3(0, 0.035, 0)),
+		_box(Vector3(0.28, 0.14, 0.28), Vector3(0, 0.18, 0)),
+		_box(Vector3(0.26, 0.03, 0.10), Vector3(-0.27, 0.10, -0.18), Vector3(0, 0, deg_to_rad(18.0))),
+		_box(Vector3(0.26, 0.03, 0.10), Vector3(0.27, 0.10, 0.18), Vector3(0, 0, deg_to_rad(-18.0))),
+		_box(Vector3(0.94, 0.14, 0.03), Vector3(0, 0.10, -0.41)),
+		_box(Vector3(0.94, 0.14, 0.03), Vector3(0, 0.10, 0.41)),
+		_box(Vector3(0.03, 0.14, 0.78), Vector3(-0.47, 0.10, 0)),
+		_box(Vector3(0.03, 0.14, 0.78), Vector3(0.47, 0.10, 0)),
+		_box(Vector3(0.26, 0.11, 0.11), Vector3(-0.30, 0.08, -0.50)),
+		_box(Vector3(0.26, 0.11, 0.11), Vector3(0.30, 0.08, 0.50)),
+		_box(Vector3(0.26, 0.11, 0.12), Vector3(0.76, 0.08, -0.66)),
+		_box(Vector3(0.26, 0.11, 0.12), Vector3(-0.76, 0.08, 0.66)),
+	]
+	return out
+
+
+func _scrapyard() -> Array:
+	var out: Array = [
+		_box(Vector3(2.36, 0.05, 1.98), Vector3(0, 0, 0)),
+		_cyl(0.08, 0.54, Vector3(-0.04, 0.10, -0.17), Vector3(0, deg_to_rad(-10.0), PI * 0.5)),
+		_cyl(0.08, 0.54, Vector3(0.04, 0.10, 0.17), Vector3(0, deg_to_rad(10.0), PI * 0.5)),
+		_box(Vector3(0.56, 0.18, 0.14), Vector3(0, 0.14, -0.46)),
+		_box(Vector3(0.22, 0.16, 0.62), Vector3(0.62, 0.10, 0)),
+		_cyl(0.045, 0.18, Vector3(-0.62, 0.07, -0.15), Vector3(PI * 0.5, 0, 0)),
+		_cyl(0.045, 0.18, Vector3(-0.62, 0.07, 0.15), Vector3(PI * 0.5, 0, 0)),
+		_box(Vector3(0.28, 0.11, 0.22), Vector3(0.78, 0.08, -0.68)),
+		_box(Vector3(0.28, 0.11, 0.22), Vector3(-0.78, 0.08, 0.68)),
+	]
+	return out
+
+
+func _crossfire() -> Array:
+	var out: Array = [
+		_box(Vector3(2.40, 0.05, 1.84), Vector3(0, 0, 0)),
+		_box(Vector3(0.56, 0.03, 0.50), Vector3(0, 0.04, 0)),
+		_cyl(0.05, 0.18, Vector3(0, 0.12, 0)),
+		_box(Vector3(0.36, 0.24, 0.34), Vector3(-0.42, 0.14, -0.34)),
+		_box(Vector3(0.36, 0.24, 0.34), Vector3(0.42, 0.14, 0.34)),
+		_box(Vector3(0.62, 0.14, 0.16), Vector3(0.12, 0.10, -0.49)),
+		_box(Vector3(0.62, 0.13, 0.16), Vector3(-0.12, 0.09, 0.49)),
+		_box(Vector3(0.08, 0.09, 0.18), Vector3(-0.70, 0.07, 0.03)),
+		_box(Vector3(0.08, 0.09, 0.18), Vector3(0.70, 0.07, -0.03)),
+		_box(Vector3(0.36, 0.12, 0.28), Vector3(0.74, 0.08, -0.58)),
+		_box(Vector3(0.36, 0.12, 0.28), Vector3(-0.74, 0.08, 0.58)),
+	]
+	return out
+
+
+func _terminal() -> Array:
+	var out: Array = [
+		_box(Vector3(2.42, 0.05, 1.84), Vector3(0, 0, 0)),
+		_box(Vector3(1.30, 0.20, 0.22), Vector3(0, 0.12, -0.45)),
+		_box(Vector3(1.30, 0.20, 0.22), Vector3(0, 0.12, 0.45)),
+		_box(Vector3(0.30, 0.20, 0.72), Vector3(-0.50, 0.12, 0)),
+		_box(Vector3(0.30, 0.20, 0.72), Vector3(0.50, 0.12, 0)),
+		_box(Vector3(0.42, 0.08, 0.09), Vector3(0, 0.07, -0.11)),
+		_box(Vector3(0.42, 0.08, 0.09), Vector3(0, 0.07, 0.11)),
+		_box(Vector3(0.18, 0.09, 0.28), Vector3(0.84, 0.07, -0.58)),
+		_box(Vector3(0.18, 0.09, 0.28), Vector3(-0.84, 0.07, 0.58)),
+	]
+	return out
+
+
+func _highway() -> Array:
+	var out: Array = [
+		_box(Vector3(2.46, 0.05, 1.80), Vector3(0, 0, 0)),
+		_box(Vector3(1.06, 0.05, 0.26), Vector3(0, 0.16, 0)),
+		_box(Vector3(0.24, 0.04, 0.22), Vector3(-0.62, 0.09, 0), Vector3(0, 0, deg_to_rad(18.0))),
+		_box(Vector3(0.24, 0.04, 0.22), Vector3(0.62, 0.09, 0), Vector3(0, 0, deg_to_rad(-18.0))),
+		_box(Vector3(0.26, 0.22, 0.22), Vector3(-0.60, 0.13, -0.40)),
+		_box(Vector3(0.24, 0.14, 0.24), Vector3(0.55, 0.10, 0.42)),
+		_box(Vector3(0.44, 0.04, 0.22), Vector3(0, 0.04, 0.42)),
+		_box(Vector3(0.46, 0.10, 0.34), Vector3(0.76, 0.08, -0.54)),
+		_box(Vector3(0.46, 0.10, 0.34), Vector3(-0.76, 0.08, 0.54)),
+	]
+	return out
+
+
+func _airbase() -> Array:
+	var out: Array = [
+		_box(Vector3(2.48, 0.05, 1.84), Vector3(0, 0, 0)),
+		_box(Vector3(1.80, 0.02, 0.34), Vector3(0, 0.03, 0)),
+		_cyl(0.14, 0.26, Vector3(-0.34, 0.12, 0), Vector3(0, 0, PI * 0.5)),
+		_cyl(0.14, 0.26, Vector3(0.34, 0.12, 0), Vector3(0, 0, PI * 0.5)),
+		_box(Vector3(0.26, 0.24, 0.16), Vector3(0, 0.14, -0.34)),
+		_box(Vector3(0.28, 0.10, 0.28), Vector3(0.72, 0.08, -0.45)),
+		_cyl(0.06, 0.16, Vector3(-0.36, 0.11, -0.58)),
+		_cyl(0.06, 0.16, Vector3(0.36, 0.11, -0.58)),
+		_box(Vector3(0.68, 0.03, 0.16), Vector3(0, 0.03, 0.36)),
+		_box(Vector3(0.40, 0.10, 0.28), Vector3(-0.74, 0.08, 0.56)),
+	]
 	return out

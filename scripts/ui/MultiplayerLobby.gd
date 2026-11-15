@@ -77,6 +77,42 @@ const MAP_LAYOUTS := {
 		"markers": [Vector2(8, 4), Vector2(26, 5), Vector2(16, 13)],
 		"water": 16.0,
 	},
+	"killhouse": {
+		"buildings": [Rect2(5, 3, 7, 5), Rect2(14, 7, 4, 6), Rect2(20, 3, 7, 5), Rect2(5, 12, 7, 5), Rect2(20, 12, 7, 5)],
+		"roads": [Rect2(0, 9, 32, 2), Rect2(15, 0, 2, 20)],
+		"markers": [Vector2(8, 10), Vector2(16, 10), Vector2(24, 10)],
+		"water": -1.0,
+	},
+	"scrapyard": {
+		"buildings": [Rect2(4, 3, 7, 4), Rect2(21, 3, 7, 4), Rect2(11, 7, 10, 6), Rect2(4, 13, 7, 4), Rect2(21, 13, 7, 4)],
+		"roads": [Rect2(9, 0, 2, 20), Rect2(21, 0, 2, 20), Rect2(0, 9, 32, 2)],
+		"markers": [Vector2(7, 10), Vector2(16, 10), Vector2(25, 10)],
+		"water": -1.0,
+	},
+	"crossfire": {
+		"buildings": [Rect2(2, 2, 9, 6), Rect2(21, 2, 9, 6), Rect2(2, 12, 9, 6), Rect2(21, 12, 9, 6), Rect2(14, 7, 4, 6)],
+		"roads": [Rect2(0, 8, 32, 4), Rect2(12, 0, 2, 20), Rect2(18, 0, 2, 20)],
+		"markers": [Vector2(6, 10), Vector2(16, 10), Vector2(26, 10)],
+		"water": -1.0,
+	},
+	"terminal": {
+		"buildings": [Rect2(3, 2, 26, 5), Rect2(6, 12, 8, 5), Rect2(19, 11, 9, 4)],
+		"roads": [Rect2(0, 8, 32, 3), Rect2(14, 7, 2, 13)],
+		"markers": [Vector2(8, 9), Vector2(16, 9), Vector2(24, 9)],
+		"water": -1.0,
+	},
+	"highway": {
+		"buildings": [Rect2(4, 2, 7, 4), Rect2(21, 2, 7, 4), Rect2(4, 14, 7, 4), Rect2(21, 14, 7, 4), Rect2(13, 7, 6, 6)],
+		"roads": [Rect2(0, 8, 32, 4), Rect2(15, 0, 2, 20)],
+		"markers": [Vector2(6, 10), Vector2(16, 10), Vector2(26, 10)],
+		"water": -1.0,
+	},
+	"airbase": {
+		"buildings": [Rect2(3, 2, 8, 5), Rect2(13, 2, 6, 4), Rect2(21, 2, 8, 5), Rect2(12, 8, 8, 4), Rect2(4, 14, 6, 4), Rect2(22, 14, 6, 4)],
+		"roads": [Rect2(0, 12, 32, 3), Rect2(15, 6, 2, 14)],
+		"markers": [Vector2(7, 13), Vector2(16, 10), Vector2(25, 13)],
+		"water": -1.0,
+	},
 }
 
 @export var deploy_enabled: bool = true
@@ -1183,7 +1219,7 @@ func _fill_custom_panel() -> void:
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	br.add_child(count)
 	var plus := _mini_button("+", func() -> void:
-		_custom_bots = mini(11, _custom_bots + 1)
+		_custom_bots = mini(31, _custom_bots + 1)
 		_fill_custom_panel())
 	plus.custom_minimum_size = Vector2(44, 38)
 	br.add_child(plus)

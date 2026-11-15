@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="MapData" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/tactical_menu/MapData.gd" id="1_map"]
+[ext_resource type="Mesh" path="res://resources/maps/holo_highway.res" id="2_mesh"]
+[ext_resource type="Texture2D" path="res://assets/ui/blueprints/bp_highway.png" id="3_bp"]
+
+[resource]
+script = ExtResource("1_map")
+map_id = "highway"
+map_name = "INTERCHANGE // 10"
+scene_path = "res://scenes/game.tscn"
+location_coords = "35.6892° N, 51.3890° E // RING ROAD"
+weather_time = "01:30 HRS // FLOODLIT NIGHT"
+minimap_blueprint = ExtResource("3_bp")
+holo_mesh = ExtResource("2_mesh")
+engagement_profile = Vector3(25, 42, 33)
+objective_points = Array[Vector3]([Vector3(-0.56, 0.20, -0.40), Vector3(0, 0.22, 0), Vector3(0.55, 0.12, 0.42), Vector3(0, 0.07, 0.42), Vector3(0, 0.09, -0.52)])
+lore = "32-player nocturnal expressway interchange. Control the +4.0m concrete highway viaduct, pillbox underpass, 2-story civic overlook, gas station forecourt, and sunken construction pit."

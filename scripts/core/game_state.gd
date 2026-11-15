@@ -1237,32 +1237,76 @@ const PVP_MODES := {
 	"snd": {"name": "SEARCH & DESTROY", "short": "S&D", "tag": "NO RESPAWN", "icon": "bolt", "desc": "1 life per round. Plant or defuse C4 at Site A or B across 2, 4, or 6 squads."},
 	"dom": {"name": "DOMINATION", "short": "DOMINATION", "tag": "3 FLAGS", "icon": "flag", "desc": "Capture & hold Objectives A, B, and C to earn +1 pt per flag every 2s to 150."},
 }
-const PVP_MAP_ORDER: Array[String] = ["nacht", "dockyard", "black_site", "quarry", "substation"]
+const PVP_MAP_ORDER: Array[String] = [
+	"nacht", "dockyard", "black_site", "quarry", "substation",
+	"killhouse", "scrapyard", "crossfire", "terminal", "highway", "airbase",
+]
 const PVP_MAPS := {
 	"nacht": {
-		"id": "nacht", "name": "OUTPOST NACHT-7", "short": "NACHT-7", "tag": "LARGE · 6 SECTORS", "combat": "12v12 · MID-RANGE",
+		"id": "nacht", "name": "OUTPOST NACHT-7", "short": "NACHT-7", "tag": "LARGE · 6 SECTORS", "combat": "16v16 · MID-RANGE",
+		"size_tier": "LARGE", "players": "16v16 · 32P",
 		"icon": "compass", "accent": Color(0.95, 0.42, 0.28),
 		"desc": "Fortified 6-sector town around a central memorial plaza.",
 	},
 	"dockyard": {
-		"id": "dockyard", "name": "IRONCLAD DOCKYARD", "short": "DOCKYARD", "tag": "FAST · CQC PORT", "combat": "6v6 · CQB",
+		"id": "dockyard", "name": "IRONCLAD DOCKYARD", "short": "DOCKYARD", "tag": "SMALL · CQC PORT", "combat": "6v6–16P · CQB",
+		"size_tier": "SMALL", "players": "6v6–16P",
 		"icon": "chopper", "accent": Color(0.28, 0.78, 1.00),
 		"desc": "Symmetric 3-lane container terminal, crane hub & coastal helipad.",
 	},
 	"black_site": {
-		"id": "black_site", "name": "SUB-ZERO BLACK SITE", "short": "BLACK SITE", "tag": "MEDIUM · ARCTIC LAB", "combat": "8v8 · MID-RANGE",
+		"id": "black_site", "name": "SUB-ZERO BLACK SITE", "short": "BLACK SITE", "tag": "MEDIUM · ARCTIC LAB", "combat": "8v8–24P · MID-RANGE",
+		"size_tier": "MEDIUM", "players": "8v8–24P",
 		"icon": "snow", "accent": Color(0.48, 0.94, 1.00),
 		"desc": "Polar cryo-facility & raised missile silo rotunda with 4 breach lanes.",
 	},
 	"quarry": {
-		"id": "quarry", "name": "SUNSCORCH REFINERY", "short": "REFINERY", "tag": "OPEN · DESERT BASIN", "combat": "12v12 · LONG-RANGE",
+		"id": "quarry", "name": "SUNSCORCH REFINERY", "short": "REFINERY", "tag": "LARGE · DESERT BASIN", "combat": "16v16 · LONG-RANGE",
+		"size_tier": "LARGE", "players": "16v16 · 32P",
 		"icon": "flame", "accent": Color(1.00, 0.68, 0.22),
 		"desc": "Canyon oil refinery with long sightlines, trenches & cracking towers.",
 	},
 	"substation": {
-		"id": "substation", "name": "GRIDLOCK SUBSTATION", "short": "SUBSTATION", "tag": "MEDIUM · 3-LANE NIGHT", "combat": "8v8 · CQB / MID",
+		"id": "substation", "name": "GRIDLOCK SUBSTATION", "short": "SUBSTATION", "tag": "MEDIUM · 3-LANE NIGHT", "combat": "8v8–24P · CQB / MID",
+		"size_tier": "MEDIUM", "players": "8v8–24P",
 		"icon": "bolt", "accent": Color(1.00, 0.48, 0.10),
 		"desc": "Rain-soaked power substation: sunken cargo pit & sniper catwalk, server bunker, fuel depot.",
+	},
+	"killhouse": {
+		"id": "killhouse", "name": "KILLHOUSE SHOOT RANGE", "short": "KILLHOUSE", "tag": "SMALL · 6v6 CQB", "combat": "6v6–16P · CQB",
+		"size_tier": "SMALL", "players": "6v6–16P",
+		"icon": "bolt", "accent": Color(0.95, 0.72, 0.20),
+		"desc": "SAS live-fire shoot house with plywood breach rooms, +3.2m tower & container flanks.",
+	},
+	"scrapyard": {
+		"id": "scrapyard", "name": "BONEYARD SCRAPYARD", "short": "BONEYARD", "tag": "SMALL · 6v6 SALVAGE", "combat": "6v6–16P · CQB",
+		"size_tier": "SMALL", "players": "6v6–16P",
+		"icon": "flame", "accent": Color(0.96, 0.46, 0.24),
+		"desc": "High-desert aircraft boneyard with twin hollow cargo fuselages, hangar catwalk & fuel dump.",
+	},
+	"crossfire": {
+		"id": "crossfire", "name": "KARKAND CROSSFIRE", "short": "CROSSFIRE", "tag": "MEDIUM · URBAN BLVD", "combat": "10v10–24P · MID",
+		"size_tier": "MEDIUM", "players": "10v10–24P",
+		"icon": "compass", "accent": Color(1.00, 0.62, 0.28),
+		"desc": "Dusk war-torn boulevard, two 2-story apartments, vaulted bazaar & crash monument plaza.",
+	},
+	"terminal": {
+		"id": "terminal", "name": "METRO TERMINAL", "short": "TERMINAL", "tag": "MEDIUM · TRANSIT HUB", "combat": "10v10–24P · CQB/MID",
+		"size_tier": "MEDIUM", "players": "10v10–24P",
+		"icon": "chopper", "accent": Color(0.32, 0.78, 1.00),
+		"desc": "Airport concourse over a sunken twin-track subway pit with walkable railcars & airside tarmac.",
+	},
+	"highway": {
+		"id": "highway", "name": "SIEGE INTERCHANGE", "short": "INTERCHANGE", "tag": "LARGE · 32P NIGHT", "combat": "16v16 · 32P ALL-RANGE",
+		"size_tier": "LARGE", "players": "16v16 · 32P",
+		"icon": "bolt", "accent": Color(0.42, 0.74, 1.00),
+		"desc": "Floodlit 32-player highway overpass, pillbox underpass, 2F civic overlook & sunken pit.",
+	},
+	"airbase": {
+		"id": "airbase", "name": "FIRESTORM AIRBASE", "short": "AIRBASE", "tag": "LARGE · 32P AIRFIELD", "combat": "16v16 · 32P OPEN",
+		"size_tier": "LARGE", "players": "16v16 · 32P",
+		"icon": "snow", "accent": Color(1.00, 0.78, 0.26),
+		"desc": "Sunlit 16v16 desert airfield: twin arched hangars, +4.0m ATC tower, radar hill & trenches.",
 	},
 }
 const PVP_TEAMS := [

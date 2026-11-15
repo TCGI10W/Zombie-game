@@ -207,7 +207,7 @@ func _set_bots_f(x: float) -> void:
 
 
 func _range_bots() -> Vector3:
-	return Vector3(0, 22 if bool(lobby.MODES[lobby.mode_id]["teams"]) else 11, 1)
+	return Vector3(0, 31 if bool(lobby.MODES[lobby.mode_id]["teams"]) else 15, 1)
 
 
 func _step_bots(d: int) -> void:
@@ -234,12 +234,12 @@ func _range_diff() -> Vector3:
 func _set_bot_total(n: int) -> void:
 	var teams: bool = bool(lobby.MODES[lobby.mode_id]["teams"])
 	if teams:
-		n = clampi(n, 0, 22)
-		var fr: int = mini(11, int(n / 2.0))
+		n = clampi(n, 0, 31)
+		var fr: int = mini(15, int(n / 2.0))
 		lobby.friendly_bots = fr
-		lobby.enemy_bots = mini(11, n - fr)
+		lobby.enemy_bots = mini(16, n - fr)
 	else:
-		lobby.enemy_bots = clampi(n, 0, 11)
+		lobby.enemy_bots = clampi(n, 0, 15)
 	lobby.refresh_all()
 
 
