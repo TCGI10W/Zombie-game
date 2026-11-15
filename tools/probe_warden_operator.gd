@@ -70,14 +70,18 @@ func _run() -> void:
 			tris += idx.size() / 3
 			var m := mi.mesh.surface_get_material(s)
 			if m != null:
-				mats[String(m.resource_name)] = true
+				var mn := String(m.resource_name)
+				if not mn.begins_with("MAT_Visor"):
+					mats[mn] = true
 	check("all meshes skinned", unskinned.is_empty(), str(unskinned))
-	check("separate head meshes", names.has("Head_Balaclava") and names.has("Helmet") and names.has("Helmet_Headset") and names.has("Face_Glasses"), str(names))
+	check("separate head meshes", names.has("Head_Balaclava") and names.has("Helmet") and names.has("Helmet_Headset") and names.has("Face_Mask"), str(names))
 	check("triangle budget 40-60k", tris >= 30000 and tris <= 60000, str(tris))
 	check("two atlas materials", mats.has("Cloth") and mats.has("Armor") and mats.size() == 2, str(mats.keys()))
 	var tex_ok := true
 	for n in meshes:
 		var mi := n as MeshInstance3D
+		if String(mi.name) == "Face_Mask":
+			continue
 		var bm := mi.mesh.surface_get_material(0) as BaseMaterial3D
 		if bm == null or bm.albedo_texture == null or bm.normal_texture == null:
 			tex_ok = false
@@ -99,7 +103,13 @@ func _run() -> void:
 		var mi := n as MeshInstance3D
 		if mi.get_surface_override_material(0) != null:
 			tinted += 1
-	check("camo tint applies", tinted == meshes.size(), "%d/%d" % [tinted, meshes.size()])
+	check("camo tint applies", tinted == meshes.size() - 1, "%d/%d (mask untinted)" % [tinted, meshes.size()])
+	var fm := inst.find_child("Face_Mask", true, false) as MeshInstance3D
+	check("built-in visor shown with native mask", fm != null and fm.visible)
+	tactical_skin.call("apply_operator_appearance", inst, {"skin": "warden_field", "camo": "desert", "mask": "oni_fang"})
+	check("built-in visor hidden under a picked mask", fm != null and not fm.visible and inst.find_child("CustomFaceGear", true, false) != null)
+	tactical_skin.call("apply_operator_appearance", inst, {"skin": "warden_field", "camo": "desert", "mask": "native"})
+	check("built-in visor back with native mask", fm != null and fm.visible)
 	var rig = ZombieRigScript.new()
 	var bound: bool = rig.bind(proxies)
 	check("zombie rig binds", bound)
@@ -122,7 +132,7 @@ func _run() -> void:
 	var body_ok := true
 	for n in meshes:
 		var mi := n as MeshInstance3D
-		var is_head := String(mi.name) in ["Head_Balaclava", "Helmet", "Helmet_Headset", "Face_Glasses"]
+		var is_head := String(mi.name) in ["Head_Balaclava", "Helmet", "Helmet_Headset", "Face_Mask"]
 		var on_head: bool = mi.layers == 1 << (head_layer - 1)
 		if is_head and not on_head:
 			head_ok = false

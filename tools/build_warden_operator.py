@@ -1,24 +1,36 @@
-"""Build the WARDEN operator: an original, fully procedural modern
-special-forces character for Dead Protocol (Godot 4.7).
+"""Build the WARDEN operator (v2, realistic pass) for Dead Protocol (Godot 4.7).
+v1 (fully procedural, fab549c) is kept as tools/build_warden_operator_v1.py ->
+godot_characters/operator_warden_v1.glb.
 
-Everything is generated here (no imported assets):
-  * 1.80 m body (combat shirt, pants, gloved hands) from a skin-modifier
-    skeleton graph, with modelled cloth folds, cuffs and seams;
+  * body: the CC0 realistic male sculpt from Blender's "Human Base Meshes"
+    bundle (tools/scans/_humanbase, git-ignored; see HBM_URL), scaled to
+    1.79 m and swung into the rig's 39 deg A-pose. It is not exported: it is
+    the cloth collider, the skin-weight source and the form for the
+    balaclava and the gloves (the sculpt's own hands; finger joints are
+    measured on them);
+  * combat shirt + pants cut from the body and draped with a Blender cloth
+    sim (pinned collar/hem/cuffs/boot tops, extra fabric at elbows, knees and
+    boot blousing), decimated to the game mesh and baked high->low (normal,
+    AO, colour) into the "Cloth" atlas;
+  * materials use CC0 photo scans from Poly Haven (tools/scans/<asset>,
+    git-ignored; credits in assets/textures/CREDITS_CC0.md) box-projected at
+    real-world size, layered with camo, stitching, edge wear and grime;
   * layered gear: plate carrier with MOLLE rows, triple mag shingle, admin
-    pouch, radio + antenna, belt rig with drop holster, knee pads, boots with
-    lugged tread, helmet with rails, NVG shroud and headset, balaclava and
-    ballistic glasses;
-  * two shared 2048 texture atlases ("Cloth", "Armor"), baked in Cycles from
-    procedural PBR shaders (weave, cordura, rubber, metal, dirt, edge wear,
-    AO);
+    pouch, radio + antenna, belt rig with drop holster, knee pads, boots,
+    helmet with rails, NVG shroud and headset;
+  * no face: a closed knit balaclava plus the project's own
+    assets/models/masks/mask_ballistic_visor.glb as a smoked ballistic
+    visor ("Face_Mask", hidden when the player picks another mask);
   * the 53-bone Godot SkeletonProfileHumanoid ``Op_Armature`` (same names and
     hierarchy as tools/build_mw_operators.py), A-pose, -Y forward;
-  * head pieces kept as separate meshes whose names contain "head"/"helmet"/
-    "face" so the bodycam layer can hide them in first person.
+  * head pieces are separate meshes named head/helmet/face so the bodycam
+    layer hides them in first person.
 
 Usage (from the project folder):
     "D:\\blender.exe" -b --factory-startup -P tools/build_warden_operator.py
     options after "--":  --tex 2048  --samples 16  --no-bake  --previews
+                         --geo-test (quick Workbench turnaround, no bake/export)
+                         --cloth-frames 60  --base-level 1
 """
 import math
 import os
@@ -27,12 +39,13 @@ import sys
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 OUT_GLB = os.path.join(REPO, "godot_characters", "operator_warden.glb")
 TEX_DIR = os.path.join(os.environ.get("TEMP", "/tmp"), "warden_bake")
 PREVIEW_DIR = os.path.join(REPO, "docs", "warden_previews")
+SCAN_DIR = os.path.join(REPO, "tools", "scans")      # CC0 photo scans + base sculpt (git-ignored)
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 
@@ -293,49 +306,9 @@ def lerp(a, b, t):
 # Body: shirt + pants (one mesh, "Cloth" atlas)
 # ----------------------------------------------------------------------------
 def build_body():
-    nodes, edges = [], []
-    torso = chain(nodes, edges, [
-        (V(0, 0.012, 0.905), (0.150, 0.110)),
-        (V(0, 0.012, 0.955), (0.172, 0.122)),
-        (V(0, 0.016, 1.010), (0.168, 0.118)),
-        (V(0, 0.018, 1.075), (0.158, 0.114)),
-        (V(0, 0.016, 1.150), (0.178, 0.120)),
-        (V(0, 0.010, 1.240), (0.200, 0.126)),
-        (V(0, 0.006, 1.330), (0.208, 0.124)),
-        (V(0, 0.010, 1.420), (0.212, 0.114)),
-        (V(0, 0.014, 1.472), (0.120, 0.082)),
-        (V(0, 0.010, 1.515), (0.074, 0.074)),
-        (V(0, 0.008, 1.555), (0.070, 0.072)),
-    ])
-    pelvis, shoulder_line = torso[1], torso[7]
-    for sx in (1, -1):
-        s = "Left" if sx > 0 else "Right"
-        ua, el, wr = J[s + "UpperArm"], J[s + "LowerArm"], J[s + "Hand"]
-        arm = chain(nodes, edges, [
-            (V(sx * 0.150, 0.012, 1.448), (0.078, 0.074)),
-            (lerp(ua, el, 0.06) + V(sx * 0.012, 0, 0.004), (0.086, 0.080)),
-            (lerp(ua, el, 0.38), (0.076, 0.073)),
-            (lerp(ua, el, 0.78), (0.066, 0.063)),
-            (el, (0.061, 0.059)),
-            (lerp(el, wr, 0.30), (0.062, 0.056)),
-            (lerp(el, wr, 0.70), (0.050, 0.043)),
-            (lerp(el, wr, 0.93), (0.045, 0.037)),
-        ])
-        edges.append((shoulder_line, arm[0]))
-        hip, kn, an = J[s + "UpperLeg"], J[s + "LowerLeg"], J[s + "Foot"]
-        leg = chain(nodes, edges, [
-            (hip + V(sx * 0.005, 0, -0.03), (0.098, 0.100)),
-            (lerp(hip, kn, 0.30), (0.088, 0.092)),
-            (lerp(hip, kn, 0.65), (0.074, 0.078)),
-            (lerp(hip, kn, 0.95), (0.064, 0.066)),
-            (lerp(kn, an, 0.15), (0.060, 0.064)),
-            (lerp(kn, an, 0.40) + V(0, 0.008, 0), (0.062, 0.068)),
-            (lerp(kn, an, 0.62), (0.055, 0.058)),
-            (lerp(kn, an, 0.72), (0.058, 0.060)),     # blousing over the boot
-        ])
-        edges.append((pelvis, leg[0]))
-    body = skin_object("Operator_Body", nodes, edges, subdiv=2)
-    return body
+    """Posed, scaled realistic sculpt (see load_base_human). Not exported: it
+    is the cloth-sim collider, the skin-weight source and the balaclava form."""
+    return load_base_human(BASE_LEVEL)
 
 
 # ----------------------------------------------------------------------------
@@ -487,8 +460,9 @@ def band(name, w, z0, z1, off, thick, th0=-math.pi, th1=math.pi, nu=48, nv=3,
 # ----------------------------------------------------------------------------
 # Head: balaclava, ballistic glasses
 # ----------------------------------------------------------------------------
-HEAD_C = V(0.0, 0.004, 1.680)
-HEAD_R = V(0.079, 0.100, 0.112)
+HEAD_C = V(0.0, -0.050, 1.680)       # fitted to the scaled base sculpt's skull
+HEAD_R = V(0.085, 0.113, 0.112)
+EYE_Z = 1.676
 
 
 def _g(x, s):
@@ -536,7 +510,7 @@ def build_balaclava():
 def build_glasses():
     rows = []
     for j in range(4):
-        z = HEAD_C.z + lerp(-0.004, 0.034, j / 3)
+        z = EYE_Z + lerp(-0.020, 0.024, j / 3)
         row = []
         for i in range(21):
             u = lerp(-1.05, 1.05, i / 20)
@@ -548,16 +522,16 @@ def build_glasses():
         rows.append(row)
     parts = [grid_obj("Face_Glasses", rows, thick=0.0025, offset=0.0)]
     for sx in (1, -1):
-        parts.append(cyl("Face_Glasses_arm", V(sx * 0.083, HEAD_C.y - 0.045, HEAD_C.z + 0.018),
-                         V(sx * 0.084, HEAD_C.y + 0.045, HEAD_C.z + 0.010), 0.0032, segs=6))
+        parts.append(cyl("Face_Glasses_arm", V(sx * (HEAD_R.x + 0.006), HEAD_C.y - 0.045, EYE_Z + 0.012),
+                         V(sx * (HEAD_R.x + 0.007), HEAD_C.y + 0.045, EYE_Z + 0.006), 0.0032, segs=6))
     return parts
 
 
 # ----------------------------------------------------------------------------
 # Helmet (high-cut shell, side rails, NVG shroud, counterweight) + headset
 # ----------------------------------------------------------------------------
-HELM_C = V(0.0, 0.010, 1.698)
-HELM_R = V(0.112, 0.130, 0.126)
+HELM_C = V(0.0, -0.046, 1.698)
+HELM_R = V(0.114, 0.136, 0.126)
 
 
 def helm_point(th, el, off=0.0):
@@ -628,7 +602,7 @@ def build_helmet():
         hs.append(rbox("Headset_Grille", c + V(sx * 0.021, 0, 0), (0.004, 0.040, 0.032), bevel=0.0015))
     c = V(HEAD_R.x + 0.03, HEAD_C.y - 0.02, ear_z - 0.01)
     pts = [c, c + V(-0.004, -0.045, -0.018), c + V(-0.025, -0.085, -0.035),
-           V(0.025, HEAD_C.y - 0.112, HEAD_C.z - 0.058)]
+           V(0.032, HEAD_C.y - 0.152, HEAD_C.z - 0.064)]
     for a, b in zip(pts[:-1], pts[1:]):
         hs.append(cyl("Headset_Boom", a, b, 0.004, segs=8))
     hs.append(cyl("Headset_Mic", pts[-1] + V(0.010, 0, 0), pts[-1] - V(0.018, 0, 0), 0.010, segs=12, bevel=0.003))
@@ -973,18 +947,505 @@ def add_folds(body):
 
 
 # ----------------------------------------------------------------------------
+# Cloth simulation (real drape / compression folds)
+# ----------------------------------------------------------------------------
+def vgroup(obj, name, fn):
+    g = obj.vertex_groups.get(name) or obj.vertex_groups.new(name=name)
+    for v in obj.data.vertices:
+        w = fn(v.co)
+        if w > 0.0:
+            g.add([v.index], min(1.0, w), "REPLACE")
+    return g
+
+
+def cloth_settle(garments, collider, frames=40, quality=7):
+    """Drop every garment onto the collider body under gravity. Each entry is
+    (obj, pin_fn, grow_fn, params): pin_fn weights stay put (seams held by the
+    belt, collar, cuffs, boots), grow_fn weights get extra fabric (negative
+    shrink) so it buckles against the body into compression folds."""
+    sc = bpy.context.scene
+    cm = collider.modifiers.new("Collision", "COLLISION")
+    collider.collision.thickness_outer = 0.0035
+    collider.collision.cloth_friction = 8.0
+    collider.collision.damping = 0.6
+    for obj, pin_fn, grow_fn, prm in garments:
+        vgroup(obj, "pin", pin_fn)
+        vgroup(obj, "grow", grow_fn)
+        m = obj.modifiers.new("Cloth", "CLOTH")
+        s = m.settings
+        s.quality = quality
+        m.collision_settings.collision_quality = 5
+        s.mass = prm.get("mass", 0.35)
+        s.air_damping = 1.0
+        s.tension_stiffness = s.compression_stiffness = prm.get("stiff", 25.0)
+        s.shear_stiffness = prm.get("shear", 12.0)
+        s.bending_stiffness = prm.get("bend", 0.9)
+        s.tension_damping = s.compression_damping = 5.0
+        s.vertex_group_mass = "pin"
+        s.pin_stiffness = 1.0
+        s.shrink_min = 0.0
+        s.shrink_max = -prm.get("grow", 0.12)
+        s.vertex_group_shrink = "grow"
+        c = m.collision_settings
+        c.use_collision = True
+        c.distance_min = 0.003
+        c.collision_quality = 4
+        c.use_self_collision = prm.get("self", False)
+        c.self_distance_min = 0.002
+        m.point_cache.frame_start = 1
+        m.point_cache.frame_end = frames
+    sc.frame_start, sc.frame_end = 1, frames
+    for f in range(1, frames + 1):
+        sc.frame_set(f)
+        if f % 10 == 0:
+            print(f"  cloth frame {f}/{frames}")
+    for obj, *_ in garments:
+        dg = bpy.context.evaluated_depsgraph_get()
+        me = bpy.data.meshes.new_from_object(obj.evaluated_get(dg))
+        old = obj.data
+        obj.modifiers.clear()
+        obj.data = me
+        bpy.data.meshes.remove(old)
+    collider.modifiers.remove(cm)
+    sc.frame_set(1)
+
+
+# ----------------------------------------------------------------------------
+# Realistic base body (Blender "Human Base Meshes" bundle, CC0) + garments
+# ----------------------------------------------------------------------------
+HBM_BLEND = os.path.join(SCAN_DIR, "_humanbase", "human-base-meshes-bundle-v1.4.1", "human_base_meshes_bundle.blend")
+HBM_URL = "https://download.blender.org/demo/asset-bundles/human-base-meshes/human-base-meshes-bundle-v1.4.1.zip"
+BASE_SCALE = 1.064                         # 1.684 m sculpt -> head top on our HeadTop
+BASE_SHOULDER = V(0.182, 0.010, 1.330)     # measured on the sculpt (its own units)
+BASE_WRIST = V(0.378, -0.068, 0.872)
+BASE_LEVEL = _arg("--base-level", 1)
+UNIFORM_TRIS = (8500, 6500)
+GLOVE_TRIS = 1800                # game-mesh budget for shirt, pants       # multires level of the sculpt used for the body
+CLOTH_FRAMES = _arg("--cloth-frames", 60)
+CLOTH_SUBDIV = _arg("--cloth-subdiv", 0)   # >0 = finer but noisier folds
+
+
+def smooth01(x):
+    x = max(0.0, min(1.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def load_base_human(level):
+    """Realistic male sculpt, multires applied at `level`, scaled to our height
+    and with both arms swung up into the rig's A-pose (linear blend around the
+    shoulder, so the deltoid/armpit stretch smoothly)."""
+    if not os.path.exists(HBM_BLEND):
+        raise SystemExit(f"Missing {HBM_BLEND}\nDownload and unzip {HBM_URL} into tools/scans/_humanbase/")
+    with bpy.data.libraries.load(HBM_BLEND, link=False) as (src, dst):
+        dst.objects = ["GEO-body_male_realistic"]
+    o = link(dst.objects[0])
+    o.name = "Base_Body"
+    o.parent = None
+    o.matrix_world = Matrix.Identity(4)
+    for m in list(o.modifiers):
+        if m.type == "MULTIRES" and level > 0:
+            m.levels = level
+            activate(o)
+            bpy.ops.object.modifier_apply(modifier=m.name)
+        else:
+            o.modifiers.remove(m)
+    o.data.materials.clear()
+    s = BASE_SCALE
+    for v in o.data.vertices:
+        v.co = v.co * s
+    for sx in (1, -1):
+        side = "Left" if sx > 0 else "Right"
+        S0 = V(BASE_SHOULDER.x * sx, BASE_SHOULDER.y, BASE_SHOULDER.z) * s
+        W0 = V(BASE_WRIST.x * sx, BASE_WRIST.y, BASE_WRIST.z) * s
+        S1, W1 = J[side + "UpperArm"], J[side + "Hand"]
+        d0, d1 = (W0 - S0), (W1 - S1)
+        rot = d0.normalized().rotation_difference(d1.normalized())
+        stretch = d1.length / d0.length
+        a0 = d0.normalized()
+        for v in o.data.vertices:
+            p = v.co.copy()
+            if p.x * sx < 0.09:
+                continue
+            q = p - S0
+            along = q.dot(a0)
+            radial = (q - a0 * along).length
+            w = smooth01((along + 0.02) / 0.09) * smooth01((0.12 - radial) / 0.05)
+            if along > 0.22 and p.x * sx > 0.235 and p.z > 0.65:     # whole forearm + hand (thumb!), not the feet
+                w = 1.0
+            if w <= 0.0:
+                continue
+            k = (stretch - 1.0) * smooth01(along / d0.length)
+            target = S1 + rot @ (q + a0 * along * k)
+            v.co = p.lerp(target, w)
+    o.data.update()
+    return o
+
+
+def region_copy(src, name, keep):
+    """Copy of `src` keeping only the faces whose every vertex passes keep(p)."""
+    bm = bmesh.new()
+    bm.from_mesh(src.data)
+    kill = [f for f in bm.faces if not all(keep(v.co) for v in f.verts)]
+    bmesh.ops.delete(bm, geom=kill, context="FACES")
+    loose = [v for v in bm.verts if not v.link_faces]
+    bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    return mesh_from_bm(name, bm)
+
+
+def arm_coord(p, side):
+    """(t along shoulder->wrist 0..1, distance from that segment)."""
+    return seg_closest(p, J[side + "UpperArm"], J[side + "Hand"])
+
+
+def leg_t(p):
+    return (J["LeftUpperLeg"].z - p.z) / (J["LeftUpperLeg"].z - J["LeftFoot"].z)
+
+
+def is_arm(p):
+    t, d = arm_coord(p, "Left" if p.x > 0 else "Right")
+    return abs(p.x) > 0.17 and d < 0.10 and t > 0.05
+
+
+def wrist_cut(p):
+    """Hand + wrist (the gloves cover them)."""
+    t, d = arm_coord(p, "Left" if p.x > 0 else "Right")
+    return abs(p.x) > 0.30 and t > 0.93
+
+
+def offset_shell(obj, off_fn):
+    me = obj.data
+    me.update()
+    for v in me.vertices:
+        v.co = v.co + v.normal * off_fn(v.co)
+    me.update()
+
+
+SHIRT_HEM, PANTS_TOP, BOOT_TOP, COLLAR_Z = 0.935, 1.035, 0.175, 1.505
+
+
+def build_garments(base):
+    """Combat shirt + pants cut from the posed body, pushed out to their ease
+    and dropped on the body with a cloth sim (real drape + compression folds).
+    Returns (shirt_hi, pants_hi) - the high-res simulated shells."""
+    shirt = region_copy(base, "Shirt_Hi", lambda p: SHIRT_HEM < p.z < COLLAR_Z + 0.02 and not wrist_cut(p))
+    pants = region_copy(base, "Pants_Hi", lambda p: BOOT_TOP - 0.035 < p.z < PANTS_TOP and not is_arm(p)
+                        and not (p.z > 0.80 and abs(p.x) > 0.20))
+
+    for o in (shirt, pants) if CLOTH_SUBDIV > 0 else ():             # denser cloth = finer folds
+        sm = o.modifiers.new("Sub", "SUBSURF")
+        sm.levels = CLOTH_SUBDIV
+        sm.subdivision_type = "SIMPLE"
+        apply_modifiers(o)
+
+    def shirt_off(p):
+        if is_arm(p):
+            return 0.016
+        return 0.011 + 0.006 * smooth01((1.10 - p.z) / 0.12)      # looser over the belly
+    offset_shell(shirt, shirt_off)
+    offset_shell(pants, lambda p: 0.011 + 0.008 * smooth01((0.62 - p.z) / 0.25))
+
+    def shirt_pin(p):
+        if p.z > COLLAR_Z - 0.035 and not is_arm(p):
+            return 1.0
+        if p.z < SHIRT_HEM + 0.035:
+            return 1.0                                               # tucked under the belt
+        if is_arm(p):
+            t, _ = arm_coord(p, "Left" if p.x > 0 else "Right")
+            return smooth01((t - 0.86) / 0.05)                       # elastic cuffs
+        return 0.0
+
+    def shirt_grow(p):
+        if is_arm(p):
+            t, _ = arm_coord(p, "Left" if p.x > 0 else "Right")
+            return 0.35 + 0.65 * max(math.exp(-((t - 0.53) / 0.12) ** 2), smooth01((t - 0.62) / 0.2))
+        return 0.55 * smooth01((1.15 - p.z) / 0.15)                  # blousing over the belt
+
+    def pants_pin(p):
+        if p.z > PANTS_TOP - 0.05:
+            return 1.0
+        if p.z < BOOT_TOP + 0.02:
+            return 1.0                                               # tucked into the boots
+        return 0.0
+
+    def pants_grow(p):
+        t = leg_t(p)
+        knee = math.exp(-((t - 0.50) / 0.10) ** 2)
+        blouse = smooth01((t - 0.70) / 0.12)
+        crotch = 0.5 * math.exp(-((p.z - 0.86) / 0.06) ** 2)
+        return min(1.0, 0.25 + 0.75 * max(knee, blouse) + crotch)
+
+    collider = base.copy()
+    collider.data = base.data.copy()
+    link(collider)
+    collider.name = "Cloth_Collider"
+    offset_shell(collider, lambda p: -0.002)
+    cloth_settle([(shirt, shirt_pin, shirt_grow, dict(grow=0.08, bend=8.0, stiff=40.0, mass=0.3)),
+                  (pants, pants_pin, pants_grow, dict(grow=0.09, bend=10.0, stiff=45.0, mass=0.4))],
+                 collider, frames=CLOTH_FRAMES)
+    bpy.data.objects.remove(collider)
+    for o in (shirt, pants):
+        o.vertex_groups.clear()
+        floor_z = (SHIRT_HEM - 0.06) if o is shirt else (BOOT_TOP - 0.07)
+        bm = bmesh.new()                                             # anything that slid off the body
+        bm.from_mesh(o.data)
+        near = BVHTree.FromObject(base, bpy.context.evaluated_depsgraph_get())
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < floor_z
+                                   or near.find_nearest(v.co)[3] > 0.06], context="VERTS")
+        bm.to_mesh(o.data)
+        bm.free()
+        drop_small_islands(o, 0.03)                                  # stray bits that fell off
+        m = o.modifiers.new("Relax", "SMOOTH")                      # kill sim jitter, keep folds
+        m.factor = 0.5
+        m.iterations = 3
+        sm = o.modifiers.new("Sub", "SUBSURF")                       # high-res bake source
+        sm.levels = 1
+        apply_modifiers(o)
+        o.data.polygons.foreach_set("use_smooth", [True] * len(o.data.polygons))
+        print(f"  {o.name}: {tri_count(o)} tris (sim)")
+    return shirt, pants
+
+
+def drop_small_islands(obj, frac):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    seen, kill = set(), []
+    for v in bm.verts:
+        if v in seen:
+            continue
+        isl, stack = [], [v]
+        seen.add(v)
+        while stack:
+            x = stack.pop()
+            isl.append(x)
+            for e in x.link_edges:
+                y = e.other_vert(x)
+                if y not in seen:
+                    seen.add(y)
+                    stack.append(y)
+        if len(isl) < frac * len(bm.verts):
+            kill += isl
+    bmesh.ops.delete(bm, geom=kill, context="VERTS")
+    bm.to_mesh(obj.data)
+    bm.free()
+
+
+def make_low(hi, name, ratio):
+    lo = hi.copy()
+    lo.data = hi.data.copy()
+    link(lo)
+    lo.name = name
+    m = lo.modifiers.new("Dec", "DECIMATE")
+    m.ratio = ratio
+    m.use_collapse_triangulate = True
+    apply_modifiers(lo)
+    return lo
+
+
+def _hand_points(base, side):
+    sx = 1 if side == "Left" else -1
+    W = J[side + "Hand"]
+    return W, np.array([v.co[:] for v in base.data.vertices
+                        if v.co.x * sx > 0.30 and arm_coord(v.co, side)[0] > 0.93
+                        and (v.co - W).length < 0.24], dtype=np.float64)
+
+
+def fit_hand_joints(base):
+    """Finger/thumb joints measured on the sculpt's own hands, so the
+    finger bones sit inside the real fingers (the gloves are those hands)."""
+    for side in ("Left", "Right"):
+        sx = 1 if side == "Left" else -1
+        W, P = _hand_points(base, side)
+        w = np.array(W[:])
+        d = P - w
+        far = d[np.linalg.norm(d, axis=1) > 0.04]
+        hx = far.mean(0)
+        hx /= np.linalg.norm(hx)
+        a = d @ hx
+        amax = a.max()
+        knuck = 0.47 * amax
+        palm = d[(a > 0.015) & (a < knuck)]
+        _, _, vt = np.linalg.svd(palm - palm.mean(0))
+        hz = vt[2] - hx * (vt[2] @ hx)
+        hz /= np.linalg.norm(hz)
+        hy = np.cross(hz, hx)
+        if hy[1] > 0:                      # hy points forward (thumb side, -Y)
+            hy, hz = -hy, -hz
+        lat = d @ hy
+        pc = palm.mean(0)
+        lat0 = pc @ hy
+        thumb = (lat - lat0 > 0.028) & (a < knuck + 0.04)
+        fing = (a > knuck) & ~thumb
+        fl = lat[fing]
+        # 1-D k-means into four fingers (thumb side first = Index)
+        cs = np.quantile(fl, [0.88, 0.62, 0.38, 0.12])
+        for _ in range(25):
+            lab = np.argmin(np.abs(fl[:, None] - cs[None, :]), axis=1)
+            cs = np.array([fl[lab == k].mean() if np.any(lab == k) else cs[k] for k in range(4)])
+        FP = P[fing]
+        FA = a[fing]
+
+        def centre_line(pts, base_pt, tip_pt, fracs):
+            ax = tip_pt - base_pt
+            L = np.linalg.norm(ax)
+            ax /= L
+            t = (pts - base_pt) @ ax
+            out = []
+            for f in fracs:
+                sl = pts[np.abs(t - f * L) < 0.006]
+                out.append(sl.mean(0) if len(sl) >= 3 else base_pt + ax * f * L)
+            return out
+
+        for k, name in enumerate(("Index", "Middle", "Ring", "Little")):
+            pts = FP[lab == k]
+            pa = FA[lab == k]
+            if len(pts) < 10:
+                continue
+            tip = pts[pa.argmax()]
+            web = pts[pa < knuck + 0.012]
+            root = (web.mean(0) if len(web) else pts[pa.argmin()]) - hx * 0.014
+            tip_in = tip - (tip - root) / np.linalg.norm(tip - root) * 0.006
+            p1, p2, p3 = centre_line(pts, root, tip_in, (0.08, 0.47, 0.75))
+            J[side + name + "Proximal"] = V(*root)
+            J[side + name + "Intermediate"] = V(*p2)
+            J[side + name + "Distal"] = V(*p3)
+            J[side + name + "Tip"] = V(*tip_in)
+        TP = P[thumb]
+        if len(TP) > 10:
+            td = np.linalg.norm(TP - w, axis=1)
+            tip = TP[td.argmax()]
+            near = TP[td < np.quantile(td, 0.12)]
+            cmc = near.mean(0)
+            tip_in = tip - (tip - cmc) / np.linalg.norm(tip - cmc) * 0.006
+            _, p2, p3 = centre_line(TP, cmc, tip_in, (0.0, 0.42, 0.72))
+            J[side + "ThumbMetacarpal"] = V(*cmc)
+            J[side + "ThumbProximal"] = V(*p2)
+            J[side + "ThumbDistal"] = V(*p3)
+            J[side + "ThumbTip"] = V(*tip_in)
+        print(f"  {side} hand fit: {len(P)} verts, fingers {[int((lab == k).sum()) for k in range(4)]}, thumb {len(TP)}")
+
+
+def build_gloves_from(base):
+    """Gloves = the sculpt's hands + wrists pushed out by the glove thickness,
+    with a thicker knuckle/cuff band."""
+    out = []
+    for side in ("Left", "Right"):
+        sx = 1 if side == "Left" else -1
+        g = region_copy(base, f"Glove_{side}", lambda p: p.x * sx > 0.30 and arm_coord(p, side)[0] > 0.89)
+        W = J[side + "Hand"]
+        ax = (J[side + "Hand"] - J[side + "LowerArm"]).normalized()
+
+        def off(p):
+            along = (p - W).dot(ax)
+            cuff = smooth01((-along + 0.005) / 0.02)                # gauntlet over the sleeve
+            return 0.0018 + 0.0045 * cuff
+        offset_shell(g, off)
+        dm = g.modifiers.new("Dec", "DECIMATE")
+        dm.ratio = min(1.0, GLOVE_TRIS / max(1, tri_count(g)))
+        apply_modifiers(g)
+        out.append((side, [g]))
+    return out
+
+
+MASK_GLB = os.path.join(REPO, "assets", "models", "masks", "mask_ballistic_visor.glb")
+MASK_SCALE = 1.06
+MASK_DROP = ("Visor_HoloBrow",)          # the glowing brow strip reads as sci-fi, not kit
+
+
+def build_face_mask():
+    """Full-face ballistic visor (the project's own mask_ballistic_visor.glb)
+    mounted over the balaclava: no face is ever visible. Its screen becomes a
+    plain smoked polycarbonate shield. Glb origin = the face anchor TacticalSkin
+    uses at runtime (front of the face, brow height), +Z glTF forward."""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=MASK_GLB)
+    new = [o for o in bpy.data.objects if o not in before]
+    out = []
+    # anchor: just in front of the nose tip, a little above the eyes
+    anchor = V(0.0, HEAD_C.y - 0.120, EYE_Z - 0.006)
+    xf = Matrix.Translation(anchor) @ Matrix.Scale(MASK_SCALE, 4)
+    for o in new:
+        if o.type != "MESH" or o.name.split(".")[0] in MASK_DROP:
+            bpy.data.objects.remove(o)
+            continue
+        mw = o.matrix_world.copy()
+        o.parent = None
+        o.data = o.data.copy()
+        o.data.transform(xf @ mw)
+        o.matrix_world = Matrix.Identity(4)
+        for i, m in enumerate(o.data.materials):
+            if m and m.name.startswith("MAT_Visor_Screen"):
+                sm = bpy.data.materials.new("MAT_Visor_Screen")
+                sm.use_nodes = True
+                b = sm.node_tree.nodes["Principled BSDF"]
+                b.inputs["Base Color"].default_value = (0.012, 0.014, 0.017, 1)
+                b.inputs["Metallic"].default_value = 0.25
+                b.inputs["Roughness"].default_value = 0.08
+                b.inputs["Coat Weight"].default_value = 1.0
+                b.inputs["Coat Roughness"].default_value = 0.03
+                o.data.materials[i] = sm
+        out.append(o)
+    return out
+
+
+# ----------------------------------------------------------------------------
 # Assembly
 # ----------------------------------------------------------------------------
+def tri_count(o):
+    return sum(len(p.vertices) - 2 for p in o.data.polygons)
+
+
+EYE_HOLE = (0.068, 0.019)        # half width, half height of the balaclava eye opening
+
+
+def eye_zone(p, grow=0.0):
+    return (p.y < HEAD_C.y - 0.06 and abs(p.z - EYE_Z) < EYE_HOLE[1] + grow
+            and abs(p.x) < EYE_HOLE[0] + grow - 0.25 * max(0.0, (p.z - EYE_Z)) ** 1)
+
+
+def build_balaclava_from(base):
+    """Knit balaclava = the sculpt's head/neck pushed out by the fabric
+    thickness (the real skull, jaw and neck read through it). Fully closed:
+    the operator has no visible face - a ballistic visor covers the front."""
+    bal = region_copy(base, "Head_Balaclava", lambda p: p.z > 1.465 and abs(p.x) < 0.13)
+    offset_shell(bal, lambda p: 0.0035 + 0.003 * smooth01((p.z - 1.70) / 0.06)
+                 + 0.006 * smooth01((1.56 - p.z) / 0.05))            # neck gaiter sits looser
+    for v in bal.data.vertices:                                       # knit bunching at the neck
+        if v.co.z < 1.56:
+            d = V(v.co.x, v.co.y - HEAD_C.y * 0.5, 0)
+            if d.length > 1e-4:
+                k = 0.0012 * math.sin((v.co.z - 1.45) * 140) * (1 + 0.5 * math.sin(math.atan2(d.y, d.x) * 3))
+                v.co += d.normalized() * k
+    dm = bal.modifiers.new("Dec", "DECIMATE")
+    dm.ratio = min(1.0, 4200 / max(1, tri_count(bal)))
+    apply_modifiers(bal)
+    parts = [(bal, "Balaclava")]
+    return parts
+
+
 def build_geometry():
-    body = build_body()
-    w = Wrap(body)
-    add_folds(body)
-    put("Operator_Body", body, "Shirt")
-    # mark which surfaces are pants vs shirt by height for the material split
-    split_material(body, "Pants", lambda p: p.z < 0.965 and not (abs(p.x) > 0.24))
+    base = build_body()
+    base.hide_render = True
+    fit_hand_joints(base)
+    shirt_hi, pants_hi = build_garments(base)
+    lows = []
+    for hi, name, mat, target in ((shirt_hi, "Uniform_Shirt", "Shirt", UNIFORM_TRIS[0]),
+                                  (pants_hi, "Uniform_Pants", "Pants", UNIFORM_TRIS[1])):
+        hi.data.materials.append(get_mat(mat))
+        lo = make_low(hi, name, min(1.0, target / max(1, tri_count(hi))))
+        put("Operator_Uniform", lo, mat)
+        hi.hide_render = True
+        lows.append(lo)
+    HIGH_SOURCES["Operator_Uniform"] = [shirt_hi, pants_hi]
+    copies = []
+    for o in lows:
+        c = o.copy()
+        c.data = o.data.copy()
+        copies.append(link(c))
+    wrap_src = join(copies)
+    w = Wrap(wrap_src)
     for o in build_uniform_details(w):
         put("Operator_Body", o, "Pants" if o.name.startswith("Pants") else "Shirt")
-    for s, parts in build_gloves():
+    for s, parts in build_gloves_from(base):
         for o in parts:
             put("Operator_Body", o, "Glove")
     for sx, parts in build_boots():
@@ -1006,9 +1467,9 @@ def build_geometry():
         if o.name.startswith(("Belt_Buckle", "Pistol_Slide", "Radio_Antenna")):
             mat = "Metal"
         put("Operator_Gear", o, mat)
-    put("Head_Balaclava", build_balaclava(), "Balaclava")
-    for o in build_glasses():
-        put("Face_Glasses", o, "Lens" if o.name == "Face_Glasses" else "Polymer")
+    for o, mat in build_balaclava_from(base):
+        put("Head_Balaclava", o, mat)
+    PARTS["Face_Mask"] = build_face_mask()       # keeps its own materials (not atlased)
     helm, hs = build_helmet()
     for o in helm:
         mat = "HelmetPaint"
@@ -1021,7 +1482,8 @@ def build_geometry():
         put("Helmet", o, mat)
     for o in hs:
         put("Helmet_Headset", o, "Cushion" if "Cushion" in o.name else "Polymer")
-    return body
+    bpy.data.objects.remove(wrap_src)
+    return base
 
 
 def split_material(obj, mat_name, pred):
@@ -1035,6 +1497,19 @@ def split_material(obj, mat_name, pred):
 # ----------------------------------------------------------------------------
 # Procedural PBR shaders (Cycles, baked into the two atlases)
 # ----------------------------------------------------------------------------
+def scan_path(asset, kind):
+    names = {"diff": ("diff", "albedo"), "disp": ("disp", "height")}.get(kind, (kind,))
+    for res in ("2k", "1k"):
+        for k in names:
+            p = os.path.join(SCAN_DIR, asset, f"{asset}_{k}_{res}.jpg")
+            if os.path.exists(p) and os.path.getsize(p) > 50000:
+                with open(p, "rb") as f:                   # skip truncated downloads
+                    f.seek(-2, 2)
+                    if f.read(2) == b"\xff\xd9":
+                        return p
+    return None
+
+
 def lin(c):
     return tuple(((x / 255.0 + 0.055) / 1.055) ** 2.4 if x / 255.0 > 0.04045 else x / 255.0 / 12.92
                  for x in c) + (1.0,)
@@ -1141,6 +1616,38 @@ class NB:
         self._in(self.sock(m, "A_Float"), a)
         self._in(self.sock(m, "B_Float"), b)
         return self.sock(m, "Result_Float", out=True)
+
+    def scan(self, asset, tile_m, kinds=("diff", "rough", "disp"), offset=(0, 0, 0)):
+        """Photo-scanned CC0 maps (tools/scans/<asset>), box-projected in
+        object space at the scan's real-world size. Returns {kind: socket}:
+        diff -> Color, rough/disp -> Fac. Missing maps are skipped."""
+        vec = self.vec((1.0 / tile_m,) * 3, offset)
+        out = {}
+        for k in kinds:
+            p = scan_path(asset, k)
+            if p is None:
+                continue
+            img = bpy.data.images.load(p, check_existing=True)
+            img.colorspace_settings.name = "sRGB" if k == "diff" else "Non-Color"
+            t = self.n("ShaderNodeTexImage", projection="BOX", interpolation="Cubic")
+            t.projection_blend = 0.25
+            t.image = img
+            self.link(vec, t.inputs["Vector"])
+            out[k] = t.outputs["Color"]
+            if k == "diff":
+                # weave factor: scan luminance normalised to mean 1, so a flat
+                # base colour picks up the real fabric's yarn / grain contrast
+                px = np.array(img.pixels[:], dtype=np.float32).reshape(-1, img.channels)[::7, :3]
+                mean = float((px @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)).mean())
+                bw = self.n("ShaderNodeRGBToBW")
+                self.link(t.outputs["Color"], bw.inputs["Color"])
+                out["weave"] = self.math("DIVIDE", bw.outputs["Val"], max(mean, 0.02))
+        return out
+
+    def woven(self, color, weave, contrast=1.0):
+        """Multiply a base colour by a (contrast-scaled) weave factor."""
+        f = self.math("ADD", self.math("MULTIPLY", self.math("SUBTRACT", weave, 1.0), contrast), 1.0)
+        return self.multc(1.0, color, self._gray(f))
 
     def attr(self, name):
         a = self.n("ShaderNodeAttribute", attribute_name=name)
@@ -1264,25 +1771,41 @@ def build_materials():
     # Combat shirt / pants (camo) ---------------------------------------
     for name, tint in (("Shirt", 1.0), ("Pants", 0.93)):
         m, nb = mk(name)
+        sc = nb.scan("stretch_poplin", 0.22 if name == "Shirt" else 0.25, offset=(0.3, 0.1, 0) if name == "Pants" else (0, 0, 0))
         col = camo(nb)
         col = nb.multc(1.0, col, (tint, tint, tint, 1))
         col = nb.mixc(nb.math("MULTIPLY", nb.noise(55.0, 3.0), 0.25), col, lin((96, 88, 70)))
-        fabric_bump(nb, fold_gain=1.0)
+        if "weave" in sc:
+            col = nb.woven(col, sc["weave"], 1.35)
+        if "disp" in sc:
+            nb.bump(sc["disp"], 0.45, 0.0005)
+        fabric_bump(nb, fold_gain=0.0)
         e = nb.edge(0.004)
         nb.bump(nb.math("MULTIPLY", e, -0.4), 0.3, 0.001)
         col, extra = nb.grime(col, 0.55)
-        nb.finish(col, nb.math("ADD", nb.ramp(nb.noise(40.0), 0.3, 0.7, 0.82, 0.94), extra))
+        r = nb.ramp(sc["rough"], 0.2, 0.9, 0.80, 0.96) if "rough" in sc else nb.ramp(nb.noise(40.0), 0.3, 0.7, 0.82, 0.94)
+        nb.finish(col, nb.math("ADD", r, extra))
     # Gloves -----------------------------------------------------------
     m, nb = mk("Glove")
+    sc = nb.scan("fabric_leather_02", 0.14)
     col = nb.mixc(nb.ramp(nb.noise(30.0, 4.0), 0.4, 0.7), lin((52, 48, 40)), lin((74, 66, 52)))
-    nb.bump(nb.voronoi(260.0), 0.25, 0.0005)
-    nb.bump(nb.noise(60.0, 3.0, 0.6, 3.0), 0.35, 0.002)
+    if "weave" in sc:
+        col = nb.woven(col, sc["weave"], 1.2)
+    if "disp" in sc:
+        nb.bump(sc["disp"], 0.5, 0.0006)
+    nb.bump(nb.noise(60.0, 3.0, 0.6, 3.0), 0.25, 0.002)
     col, w = stitch_edges(nb, col, 0.003)
     col, extra = nb.grime(col, 0.6)
-    nb.finish(col, nb.math("ADD", 0.68, extra))
+    r = nb.ramp(sc["rough"], 0.0, 1.0, 0.55, 0.85) if "rough" in sc else 0.68
+    nb.finish(col, nb.math("ADD", r, extra))
     # Boots: suede upper, rubber toe rand, laces ----------------------------
     m, nb = mk("Boot")
+    sc = nb.scan("brown_leather", 0.22, ("diff", "disp"))
     col = nb.mixc(nb.ramp(nb.noise(18.0, 6.0, 0.6), 0.35, 0.7), lin((104, 84, 60)), lin((132, 108, 78)))
+    if "weave" in sc:
+        col = nb.woven(col, sc["weave"], 0.9)
+    if "disp" in sc:
+        nb.bump(sc["disp"], 0.5, 0.0008)
     xyz = nb.n("ShaderNodeSeparateXYZ")
     nb.link(nb.co, xyz.inputs[0])
     rand = nb.ramp(xyz.outputs["Z"], 0.062, 0.056)
@@ -1304,16 +1827,24 @@ def build_materials():
     nb.finish(col, nb.math("ADD", 0.72, extra))
     # Metal (parkerized steel / alu) ------------------------------------
     m, nb = mk("Metal")
+    sp = nb.scan("metal_plate", 0.35, ("rough", "disp"), offset=(0,0,0))
+    if "disp" in sp:
+        nb.bump(sp["disp"], 0.25, 0.0005)
     e = nb.math("MULTIPLY", nb.edge(0.0018), nb.ramp(nb.noise(80.0, 4.0, 0.7), 0.3, 0.6), clamp=True)
     col = nb.mixc(e, lin((52, 52, 50)), lin((150, 150, 146)))
     col = nb.mixc(nb.math("MULTIPLY", nb.ramp(nb.noise(25.0), 0.5, 0.8), 0.3), col, lin((70, 58, 44)))
     nb.bump(nb.noise(200.0, 3.0), 0.12, 0.0004)
-    nb.finish(col, nb.mixf(e, 0.48, 0.30), nb.mixf(e, 0.75, 1.0))
+    nb.finish(col, (nb.math("ADD", nb.mixf(e, 0.48, 0.30), nb.math("MULTIPLY", nb.math("SUBTRACT", sp["rough"], 0.5), 0.25)) if "rough" in sp else nb.mixf(e, 0.48, 0.30)), nb.mixf(e, 0.75, 1.0))
     # Cordura gear (ranger green) ---------------------------------------
     for name, base, alt in (("Cordura", (78, 82, 62), (94, 96, 74)), ("Webbing", (70, 74, 56), (86, 88, 68))):
         m, nb = mk(name)
+        sc = nb.scan("rough_linen", 0.11 if name == "Cordura" else 0.07)
         col = nb.mixc(nb.ramp(nb.noise(16.0, 5.0, 0.6), 0.35, 0.70), lin(base), lin(alt))
-        nb.bump(nb.noise(35.0, 3.0, 0.55, 2.0), 0.25, 0.002)
+        if "weave" in sc:
+            col = nb.woven(col, sc["weave"], 1.1)
+        if "disp" in sc:
+            nb.bump(sc["disp"], 0.55, 0.0006)
+        nb.bump(nb.noise(35.0, 3.0, 0.55, 2.0), 0.2, 0.002)
         if name == "Webbing":
             rib = nb.wave(200.0, "Z", profile="SIN")
             nb.bump(rib, 0.2, 0.0003)
@@ -1330,22 +1861,28 @@ def build_materials():
     nb.finish(col, 0.98)
     # Polymer (mags, radio, holster, rails) ------------------------------
     m, nb = mk("Polymer")
+    sp = nb.scan("metal_plate", 0.35, ("rough", "disp"), offset=(0.2,0.5,0.1))
+    if "disp" in sp:
+        nb.bump(sp["disp"], 0.25, 0.0005)
     col = nb.mixc(nb.ramp(nb.noise(20.0), 0.3, 0.7), lin((30, 30, 29)), lin((40, 40, 38)))
     nb.bump(nb.noise(500.0, 2.0), 0.18, 0.0003)
     scr = nb.ramp(nb.noise(30.0, 8.0, 0.75, 0.0, vec=nb.vec((1, 1, 14))), 0.66, 0.70)
     col = nb.mixc(nb.math("MULTIPLY", scr, 0.5), col, lin((80, 80, 76)))
     col, wear = stitch_edges(nb, col, 0.003, 0.0, 0.0)
     col, extra = nb.grime(col, 0.5)
-    nb.finish(col, nb.math("ADD", nb.mixf(scr, 0.55, 0.40), extra))
+    nb.finish(col, (nb.math("ADD", nb.math("ADD", nb.mixf(scr, 0.55, 0.40), extra), nb.math("MULTIPLY", nb.math("SUBTRACT", sp["rough"], 0.5), 0.25)) if "rough" in sp else nb.math("ADD", nb.mixf(scr, 0.55, 0.40), extra)))
     # Helmet paint (textured matte + chips) ------------------------------
     m, nb = mk("HelmetPaint")
+    sp = nb.scan("metal_plate", 0.35, ("rough", "disp"), offset=(0.7,0.3,0.2))
+    if "disp" in sp:
+        nb.bump(sp["disp"], 0.25, 0.0005)
     col = nb.mixc(nb.ramp(nb.noise(12.0, 5.0, 0.6), 0.3, 0.7), lin((100, 98, 76)), lin((118, 114, 90)))
     nb.bump(nb.noise(380.0, 2.0, 0.5), 0.22, 0.0004)
     chips = nb.math("MULTIPLY", nb.edge(0.004), nb.ramp(nb.noise(45.0, 6.0, 0.7), 0.52, 0.6), clamp=True)
     col = nb.mixc(chips, col, lin((38, 38, 36)))
     nb.bump(nb.math("MULTIPLY", chips, -1.0), 0.4, 0.0006)
     col, extra = nb.grime(col, 0.5)
-    nb.finish(col, nb.math("ADD", nb.mixf(chips, 0.62, 0.45), extra))
+    nb.finish(col, (nb.math("ADD", nb.math("ADD", nb.mixf(chips, 0.62, 0.45), extra), nb.math("MULTIPLY", nb.math("SUBTRACT", sp["rough"], 0.5), 0.25)) if "rough" in sp else nb.math("ADD", nb.mixf(chips, 0.62, 0.45), extra)))
     # Lens / cushion / balaclava ------------------------------------------
     m, nb = mk("Lens")
     nb.finish(lin((10, 12, 14)), 0.06)
@@ -1353,12 +1890,24 @@ def build_materials():
     nb.bump(nb.noise(90.0, 3.0, 0.6, 3.0), 0.4, 0.001)
     col, extra = nb.grime(lin((18, 18, 18)), 0.3)
     nb.finish(col, 0.45)
+    m, nb = mk("Skin")
+    col = nb.mixc(nb.ramp(nb.noise(60.0, 5.0, 0.6), 0.3, 0.7), lin((150, 108, 86)), lin((176, 128, 102)))
+    col = nb.mixc(nb.math("MULTIPLY", nb.ramp(nb.noise(220.0, 3.0), 0.55, 0.8), 0.35), col, lin((128, 84, 70)))
+    nb.bump(nb.math("MULTIPLY", nb.ramp(nb.voronoi(900.0), 0.0, 0.35), -1.0), 0.18, 0.0002)   # pores
+    nb.bump(nb.noise(90.0, 4.0, 0.6), 0.15, 0.0006)
+    col = nb.mixc(nb.math("MULTIPLY", nb.math("SUBTRACT", 1.0, nb.ao(0.012), clamp=True), 0.8), col, lin((70, 44, 38)))
+    nb.finish(col, nb.ramp(nb.noise(50.0), 0.3, 0.7, 0.42, 0.58))
+    m, nb = mk("Eye")
+    nb.bump(nb.noise(400.0, 2.0), 0.05, 0.0002)
+    nb.finish(lin((36, 30, 26)), 0.05)
     m, nb = mk("Balaclava")
-    rib = nb.wave(100.0, "X", profile="SIN", vec=nb.vec((1, 0.6, 1)))
-    nb.bump(rib, 0.3, 0.0005)
-    nb.bump(nb.noise(600.0, 2.0), 0.15, 0.0003)
-    nb.bump(nb.noise(30.0, 3.0, 0.5, 3.0), 0.25, 0.002)
-    col = nb.mixc(nb.noise(80.0), lin((22, 22, 21)), lin((32, 31, 29)))
+    sc = nb.scan("cotton_jersey", 0.09)
+    if "disp" in sc:
+        nb.bump(sc["disp"], 0.5, 0.0005)
+    nb.bump(nb.noise(30.0, 3.0, 0.5, 3.0), 0.2, 0.002)
+    col = nb.mixc(nb.noise(80.0), lin((24, 24, 23)), lin((34, 33, 31)))
+    if "weave" in sc:
+        col = nb.woven(col, sc["weave"], 1.4)
     col, extra = nb.grime(col, 0.3)
     nb.finish(col, 0.95)
     return M
@@ -1502,10 +2051,12 @@ def rig_parts(arm, body):
             segment_weights(o, [s + "Foot", s + "Toes", s + "LowerLeg"], sigma=0.03)
         else:
             transfer_weights(body, o)
+    for o in PARTS["Operator_Uniform"]:
+        transfer_weights(body, o)
     for o in PARTS["Operator_Gear"]:
         transfer_weights(body, o, torso_only)
-    for g in ("Helmet", "Helmet_Headset", "Face_Glasses"):
-        for o in PARTS[g]:
+    for g in ("Helmet", "Helmet_Headset", "Face_Glasses", "Face_Mask"):
+        for o in PARTS.get(g, []):
             set_weights(o, [{"Head": 1.0} for _ in o.data.vertices])
     for o in PARTS["Head_Balaclava"]:
         ws = []
@@ -1535,8 +2086,8 @@ def join_groups(arm):
 # UV atlases + Cycles bake
 # ----------------------------------------------------------------------------
 ATLASES = {
-    "Cloth": ["Operator_Body", "Head_Balaclava"],
-    "Armor": ["Operator_Gear", "Helmet", "Helmet_Headset", "Face_Glasses"],
+    "Cloth": ["Operator_Uniform", "Operator_Body", "Head_Balaclava"],
+    "Armor": ["Operator_Gear", "Helmet", "Helmet_Headset"],
 }
 
 
@@ -1565,6 +2116,9 @@ def new_img(name, size, color=True):
     return img
 
 
+HIGH_SOURCES = {}   # low object name -> [high-res bake source objects]
+
+
 def bake_atlas(atlas, objs, size, samples):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -1590,17 +2144,39 @@ def bake_atlas(atlas, objs, size, samples):
             slot.material = m
     imgs = {}
 
+    # High-poly sources (cloth-sim garments): objects listed in HIGH_SOURCES
+    # are baked selected-to-active from their high-res copies, the rest of
+    # the atlas bakes from itself into the same images afterwards.
+    hi_pairs = [(o, HIGH_SOURCES[o.name]) for o in objs if HIGH_SOURCES.get(o.name)]
+    plain = [o for o in objs if not HIGH_SOURCES.get(o.name)]
+
     def run(kind, img_name, color, smp, **kw):
         img = new_img(f"{atlas}_{img_name}", size, color)
+        if kind == "NORMAL":
+            img.generated_color = (0.5, 0.5, 1.0, 1.0)
         for m in targets:
             n = m.node_tree.nodes["BakeTarget"]
             n.image = img
             m.node_tree.nodes.active = n
         sc.cycles.samples = smp
-        for o in bpy.context.view_layer.objects:
-            o.select_set(o in objs)
-        bpy.context.view_layer.objects.active = objs[0]
-        bpy.ops.object.bake(type=kind, **kw)
+        first = True
+        for low, highs in hi_pairs:
+            for o in bpy.context.view_layer.objects:
+                o.select_set(o in highs or o is low)
+            for h in highs:
+                h.hide_render = False
+            bpy.context.view_layer.objects.active = low
+            sc.render.bake.use_clear = first
+            bpy.ops.object.bake(type=kind, use_selected_to_active=True, cage_extrusion=0.012,
+                                max_ray_distance=0.03, **kw)
+            first = False
+        if plain:
+            for o in bpy.context.view_layer.objects:
+                o.select_set(o in plain)
+            bpy.context.view_layer.objects.active = plain[0]
+            sc.render.bake.use_clear = first
+            bpy.ops.object.bake(type=kind, use_selected_to_active=False, **kw)
+        sc.render.bake.use_clear = True
         imgs[img_name] = img
         print(f"  baked {atlas} {img_name}")
 
@@ -1608,7 +2184,8 @@ def bake_atlas(atlas, objs, size, samples):
     run("ROUGHNESS", "rough", False, 1)
     run("NORMAL", "normal", False, 1, normal_space="TANGENT")
     run("AO", "ao", False, samples)
-    for m in targets:                                       # metallic via emission
+    hi_mats = {sl.material for _, hs in hi_pairs for h in hs for sl in h.material_slots if sl.material}
+    for m in list(targets) + list(hi_mats):                 # metallic via emission
         m.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 1.0
     run("EMIT", "metal", False, 1)
 
@@ -1716,6 +2293,10 @@ def render_previews(arm, objs):
     gi = os.path.join(PREVIEW_DIR, ".gdignore")
     if not os.path.exists(gi):
         open(gi, "w").close()
+    keep = set(objs.values())
+    for o in bpy.data.objects:                  # only what is exported (no bake sources, no base body)
+        if o.type == "MESH" and o not in keep:
+            o.hide_render = True
     pose_for_preview(arm)
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -1776,9 +2357,72 @@ def render_previews(arm, objs):
         print("Preview", sc.render.filepath)
 
 
+def geo_test_render():
+    """--geo-test: quick Workbench turnaround of the raw geometry."""
+    sc = bpy.context.scene
+    sc.render.engine = "BLENDER_WORKBENCH"
+    sc.display.shading.light = "STUDIO"
+    sc.display.shading.color_type = "MATERIAL"
+    sc.display.shading.show_cavity = True
+    sc.render.resolution_x, sc.render.resolution_y = 700, 1000
+    cam = link(bpy.data.objects.new("GeoCam", bpy.data.cameras.new("GeoCam")))
+    sc.camera = cam
+    cam.data.type = "ORTHO"
+    os.makedirs(TEX_DIR, exist_ok=True)
+    for name, d, tz, size in (("front", V(0, -1, 0), 0.92, 2.0), ("side", V(1, -0.25, 0), 0.92, 2.0),
+                              ("back", V(0, 1, 0), 0.92, 2.0), ("head", V(0.5, -1, 0), 1.6, 0.55),
+                              ("hand", V(0.3, -1, 0.2), J["LeftHand"], 0.45), ("shin", V(0.4, -1, 0), V(0.1, 0, 0.35), 0.6)):
+        cam.data.ortho_scale = size
+        tgt = tz if isinstance(tz, Vector) else V(0, 0, tz)
+        cam.location = tgt + d.normalized() * 5
+        cam.rotation_euler = (tgt - cam.location).to_track_quat("-Z", "Y").to_euler()
+        sc.render.filepath = os.path.join(TEX_DIR, f"geo_{name}.png")
+        bpy.ops.render.render(write_still=True)
+    # finger-joint check: base hand (wire-ish) + joint spheres
+    for o in bpy.context.view_layer.objects:
+        o.hide_render = True
+    base = bpy.data.objects["Base_Body"]
+    base.hide_render = False
+    for k, p in J.items():
+        if k.startswith("Left") and any(f in k for f in ("Thumb", "Index", "Middle", "Ring", "Little", "Hand")):
+            bm = bmesh.new()
+            bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.004)
+            sp = mesh_from_bm("J_" + k, bm)
+            sp.location = p
+            sp.show_in_front = True
+    sc.display.shading.show_xray = True
+    sc.display.shading.xray_alpha = 0.35
+    cam.data.ortho_scale = 0.3
+    for name, d in (("bones_top", V(0.3, -0.4, 1)), ("bones_front", V(0.2, -1, 0.1))):
+        tgt = J["LeftHand"] + (J["LeftMiddleProximal"] - J["LeftHand"])
+        cam.location = tgt + d.normalized() * 3
+        cam.rotation_euler = (tgt - cam.location).to_track_quat("-Z", "Y").to_euler()
+        sc.render.filepath = os.path.join(TEX_DIR, f"geo_{name}.png")
+        bpy.ops.render.render(write_still=True)
+
+
 def main():
     clear_scene()
     body = build_geometry()
+    if "--geo-test" in ARGS:
+        build_materials()
+        for g, lst in PARTS.items():
+            print(f"  {g}: {sum(tri_count(o) for o in lst)} tris")
+            if g == "Operator_Body":
+                agg = {}
+                for o in lst:
+                    k = o.name.split(".")[0].split("_")[0]
+                    agg[k] = agg.get(k, 0) + tri_count(o)
+                print("    ", agg)
+        for o in bpy.data.objects:
+            if o and o.type == "MESH" and not o.hide_render:
+                ws = [o.matrix_world @ v.co for v in o.data.vertices]
+                zs = [w.z for w in ws] or [1.0]
+                ys = [w.y for w in ws] or [0.0]
+                if min(zs) < 0.12 and not o.name.startswith("Boot"):
+                    print(f"  LOW {o.name} z {min(zs):.3f}..{max(zs):.3f} y {min(ys):.3f}..{max(ys):.3f}")
+        geo_test_render()
+        return
     build_materials()
     arm = create_armature()
     rig_parts(arm, body)

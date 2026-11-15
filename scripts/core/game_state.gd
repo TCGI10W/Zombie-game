@@ -174,7 +174,7 @@ const OPERATOR_SKINS := {
 	},
 	"warden_field": {
 		"name": "WARDEN FIELD KIT",
-		"desc": "High-cut rail helmet, comms headset, balaclava, plate carrier & drop-leg holster.",
+		"desc": "High-cut rail helmet, smoked ballistic visor, comms headset, plate carrier & drop-leg holster.",
 		"model": "res://godot_characters/operator_warden.glb",
 	},
 }
