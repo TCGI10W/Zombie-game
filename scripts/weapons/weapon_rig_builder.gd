@@ -195,6 +195,119 @@ static func _add_socket(parent: Node3D, sock_name: String, pos: Vector3, label_t
 	return n
 
 
+## Spec points of a native weapon model (empty dict for the legacy shared meshes).
+## Keys: muzzle, rail, iron, optional scope (positions in the model root's space).
+static func native_spec(gun_model: Node) -> Dictionary:
+	var out := {}
+	if not is_instance_valid(gun_model):
+		return out
+	var mz := gun_model.find_child("Spec_Muzzle", true, false) as Node3D
+	if mz == null:
+		return out
+	var root3 := gun_model as Node3D
+	for key in ["Muzzle", "Rail", "Iron", "Scope"]:
+		var n := gun_model.find_child("Spec_" + key, true, false) as Node3D
+		if n != null:
+			var p: Vector3 = n.position
+			var par := n.get_parent() as Node3D
+			while par != null and par != root3:
+				p = par.transform * p
+				par = par.get_parent() as Node3D
+			out[String(key).to_lower()] = p
+	return out
+
+
+## Swap the WPN_<role> material slots of a native model for the shared
+## triplanar PBR set, so every camo works and the armory shares one texture set.
+static func _apply_native_mats(mi: MeshInstance3D, mats: Dictionary, camo_id: String, style: Dictionary = {}) -> void:
+	if mi.mesh == null:
+		return
+	if camo_id == "factory":
+		mats = _native_factory_mats(mats, style)
+	for si in mi.mesh.get_surface_count():
+		var src := mi.mesh.surface_get_material(si)
+		var role := ""
+		if src != null and src.resource_name.begins_with("WPN_"):
+			role = src.resource_name.substr(4)
+		var m: Material = null
+		match role:
+			"primary":
+				m = mats["primary"]
+			"accent":
+				m = mats["accent"]
+			"barrel":
+				m = mats["barrel"]
+			"dark":
+				m = mats["dark"]
+			"grip":
+				m = mats["grip"]
+			"wood":
+				m = _pbr_mat("wood_grain", 4.2, Color(0.58, 0.42, 0.30), 0.62, 0.04) if camo_id in ["factory", "survivor", "woodland"] else mats["accent"]
+			"brass":
+				m = mats["brass"]
+			"red":
+				m = mats["crimson"]
+			"glow":
+				m = _emissive_mat(Color(0.30, 0.85, 1.0), 1.6)
+			"mark":
+				m = _pbr_mat("tac_polymer", 6.0, Color(0.86, 0.84, 0.78), 0.8, 0.0)
+		if m != null:
+			mi.set_surface_override_material(si, m)
+
+
+## Cerakote-style coating: flat tinted albedo over the polymer tile's normal and
+## roughness maps (the polymer albedo itself is near-black, so it can't carry a tint).
+static func _coat_mat(col: Color, rough: float, met: float) -> StandardMaterial3D:
+	var key := "coat_%s_%.2f_%.2f" % [col.to_html(false), rough, met]
+	if _mat_cache.has(key):
+		return _mat_cache[key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = met
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var n := _load_tex("res://assets/textures/tac_polymer_normal.png")
+	var r := _load_tex("res://assets/textures/tac_polymer_rough.png")
+	if n != null:
+		m.normal_enabled = true
+		m.normal_scale = 0.8
+		m.normal_texture = n
+	if r != null:
+		m.roughness_texture = r
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = false
+	m.uv1_scale = Vector3(5.0, 5.0, 5.0)
+	_mat_cache[key] = m
+	return m
+
+
+## Factory finish for native models: real-world coatings picked from the
+## weapon's style tint instead of the lifted, scratched camo tile.
+##   dark tint -> parkerized steel, coloured tint -> cerakote polymer,
+##   bright neutral tint -> stainless.
+static func _native_factory_mats(mats: Dictionary, style: Dictionary) -> Dictionary:
+	var tint: Color = style.get("tint", Color(0.22, 0.23, 0.25))
+	var accent: Color = style.get("accent", Color(0.16, 0.17, 0.19))
+	var out := mats.duplicate()
+	var lum := tint.r * 0.3 + tint.g * 0.59 + tint.b * 0.11
+	var sat := maxf(tint.r, maxf(tint.g, tint.b)) - minf(tint.r, minf(tint.g, tint.b))
+	if lum > 0.5 and sat < 0.1:
+		out["primary"] = _pbr_mat("panzer_steel", 4.0, Color(0.78, 0.80, 0.83), 0.26, 0.92)
+	elif sat > 0.08 or lum > 0.34:
+		out["primary"] = _coat_mat(tint, 0.68, 0.12)
+	else:
+		var d := Color(1.0, 1.0, 1.0).lerp(Color(tint.r * 3.2, tint.g * 3.2, tint.b * 3.2), 0.4)
+		out["primary"] = _pbr_mat("tac_gunmetal", 4.0, d, 0.78, 0.6)
+	var asat := maxf(accent.r, maxf(accent.g, accent.b)) - minf(accent.r, minf(accent.g, accent.b))
+	if asat > 0.12:
+		out["accent"] = _coat_mat(accent, 0.74, 0.05)
+	else:
+		out["accent"] = _pbr_mat("tac_polymer", 5.0, Color(0.42, 0.43, 0.45), 0.86, 0.02)
+	out["grip"] = _pbr_mat("tac_polymer", 6.0, Color(0.30, 0.30, 0.31), 0.92, 0.0)
+	out["barrel"] = _pbr_mat("panzer_steel", 4.5, Color(0.36, 0.37, 0.40), 0.38, 0.9)
+	return out
+
+
 static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -> void:
 	if not is_instance_valid(gun_model):
 		return
@@ -209,6 +322,31 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 	var muzzle_v: Vector2 = cfg.get("muzzle", Vector2(0.04, 0.65))
 	var muzzle_y := muzzle_v.x
 	var muzzle_z := -muzzle_v.y
+	# Native models (tools/build_weapon_models.py) carry their own barrels, mags,
+	# stocks and suppressors plus Spec_* empties for muzzle / rail / sights, so
+	# only cosmetic style keys survive and attachment parts snap to the specs.
+	var native := native_spec(gun_model)
+	var is_native := not native.is_empty()
+	if is_native:
+		var keep := {}
+		for k in ["tint", "accent", "optic", "wood_stock"]:
+			if style.has(k):
+				keep[k] = style[k]
+		style = keep
+		var mz: Vector3 = native["muzzle"]
+		muzzle_y = mz.y
+		muzzle_z = mz.z
+	else:
+		# Legacy vm_smg parents its whole Receiver under BoltPivot, so the
+		# charging-handle animation used to slide the entire gun 5 cm back.
+		var bolt_p := gun_model.find_child("BoltPivot", true, false) as Node3D
+		if bolt_p != null and bolt_p.get_parent() is Node3D:
+			var rcv := bolt_p.get_node_or_null("Receiver") as Node3D
+			if rcv != null:
+				var xf: Transform3D = bolt_p.transform * rcv.transform
+				bolt_p.remove_child(rcv)
+				bolt_p.get_parent().add_child(rcv)
+				rcv.transform = xf
 	var mats := _resolve_camo_mats(w_id, cfg)
 	var primary_mat: Material = mats["primary"]
 	var accent_mat: Material = mats["accent"]
@@ -221,15 +359,18 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 	var crimson_mat: Material = mats["crimson"]
 
 	var model_path := String(cfg.get("model", ""))
-	var is_lmg_glb := model_path.ends_with("vm_lmg.glb")
-	var is_shotgun_glb := model_path.ends_with("vm_shotgun.glb")
-	var is_pistol_glb := model_path.ends_with("vm_pistol.glb")
-	var is_revolver_glb := model_path.ends_with("vm_revolver.glb")
-	var is_smg_glb := model_path.ends_with("vm_smg.glb")
-	var is_sniper_glb := model_path.ends_with("vm_sniper.glb")
-	var is_volt_glb := model_path.ends_with("vm_volt.glb")
+	var is_lmg_glb := not is_native and model_path.ends_with("vm_lmg.glb")
+	var is_shotgun_glb := not is_native and model_path.ends_with("vm_shotgun.glb")
+	var is_pistol_glb := not is_native and model_path.ends_with("vm_pistol.glb")
+	var is_revolver_glb := not is_native and model_path.ends_with("vm_revolver.glb")
+	var is_smg_glb := not is_native and model_path.ends_with("vm_smg.glb")
+	var is_sniper_glb := not is_native and model_path.ends_with("vm_sniper.glb")
+	var is_volt_glb := not is_native and model_path.ends_with("vm_volt.glb")
 	var is_scoped := bool(cfg.get("scoped", false)) or is_sniper_glb
 	var is_preview := bool(cfg.get("gunsmith_preview", false))
+	var native_scope := is_native and native.has("scope")
+	if is_native:
+		is_scoped = false
 
 	var optic_kind := String(style.get("optic", ""))
 	if "red_dot" in atts and not is_scoped:
@@ -237,17 +378,19 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 			optic_kind = "red_dot"
 	if is_scoped:
 		optic_kind = "sniper_scope"
+	elif native_scope:
+		optic_kind = "native_scope"
 	elif is_volt_glb and optic_kind == "":
 		optic_kind = "volt_holo"
 
 	if gun_model is Node3D:
 		var sc: Vector3 = style.get("scale", Vector3.ONE)
-		(gun_model as Node3D).scale = sc
+		(gun_model as Node3D).scale = Vector3.ONE if is_native else sc
 
 	# Apply camo overrides only when a non-factory camo is active; factory keeps authentic baked PBR maps
 	var camo_id := String(cfg.get("camo", "factory"))
 	var hide_base := bool(style.get("rpg_tube", false)) or bool(style.get("gl_barrel", false))
-	var hide_irons := (optic_kind != "" and not is_scoped)
+	var hide_irons := (optic_kind != "" and not is_scoped and optic_kind != "native_scope")
 	var idx := 0
 	for child in gun_model.find_children("*", "MeshInstance3D", true, false):
 		var mi := child as MeshInstance3D
@@ -257,11 +400,14 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 			mi.visible = false
 			continue
 		var nm := mi.name
-		if hide_irons and nm in ["FrontPost", "FrontSight", "RearSight", "RearSight.001", "RearEar", "RearEar.001", "Bead"]:
+		if hide_irons and nm in ["FrontPost", "FrontSight", "RearSight", "RearSight.001", "RearEar", "RearEar.001", "Bead", "RearBase"]:
 			mi.visible = false
 			continue
 		else:
 			mi.visible = true
+		if is_native:
+			_apply_native_mats(mi, mats, camo_id, style)
+			continue
 		if camo_id == "factory" or nm in ["Lens", "Sight", "Glow", "GlowTube", "Coil", "Glass", "Bead"]:
 			continue
 		if is_lmg_glb and nm in ["CarryHandle", "HandlePost", "HandlePost.001"]:
@@ -301,6 +447,12 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 
 	var iron_y := 0.0748
 	var iron_z := -0.18
+	if is_native:
+		var rail_p: Vector3 = native["rail"]
+		var iron_p: Vector3 = native["iron"]
+		rail_top_y = rail_p.y
+		iron_y = iron_p.y
+		iron_z = iron_p.z
 	if is_pistol_glb:
 		iron_y = 0.0715
 		iron_z = -0.09
@@ -375,11 +527,19 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 
 	# 3. Optics (Reflex Red Dot / Holo / Hollow 3D ACOG / Volt Arch / Open Iron Bead)
 	var sight_anchor_pos := Vector3(0.0, iron_y, iron_z)
+	if is_native:
+		var iron_off: Vector3 = native["iron"]
+		sight_anchor_pos.x = iron_off.x  # offset launcher sights (rpg7)
 	var glass_alpha := 0.22 if is_preview else 0.05
 	var opt_z := clampf(muzzle_z * 0.28, -0.24, -0.05)
+	if is_native:
+		var rail_c: Vector3 = native["rail"]
+		opt_z = rail_c.z
+	if native_scope:
+		sight_anchor_pos = native["scope"]
 	if is_shotgun_glb and optic_kind == "" and not hide_base:
 		sight_anchor_pos = Vector3(0.0, iron_y, -0.14)
-	elif optic_kind != "" and optic_kind != "sniper_scope" and not hide_base:
+	elif optic_kind != "" and optic_kind != "sniper_scope" and optic_kind != "native_scope" and not hide_base:
 		var ret_y := rail_top_y + 0.018
 		if optic_kind == "acog":
 			ret_y = rail_top_y + 0.024
@@ -958,6 +1118,32 @@ static func build_world_gun(gun_root: Node3D, w_id: String, camo_id: String = "f
 	var dark_mat: Material = mats["dark"]
 	var barrel_mat: Material = mats["barrel"]
 	var acc_mat: Material = mats["accent"]
+
+	# Native per-weapon models (and the LMG / Volt, which have no dedicated world
+	# mesh) reuse the viewmodel GLB with the arms hidden: same silhouette and
+	# materials in 1st and 3rd person, and no borrowed M4 for launchers.
+	var vm_path := String(cfg.get("model", ""))
+	if w_id != "knife" and (vm_path.contains("/weapons/") or w_id in ["lmg", "volt"]) and ResourceLoader.exists(vm_path):
+		var vps: PackedScene = _world_gun_scene_cache.get(vm_path) as PackedScene
+		if vps == null:
+			vps = load(vm_path) as PackedScene
+			if vps != null:
+				_world_gun_scene_cache[vm_path] = vps
+		if vps != null:
+			var vinst := vps.instantiate() as Node3D
+			if vinst != null:
+				gun_root.add_child(vinst)
+				var wcfg := cfg.duplicate(true)
+				wcfg["gunsmith_preview"] = false
+				decorate_viewmodel(vinst, w_id, wcfg)
+				_hide_arms_recursive(vinst)
+				for mi_n in vinst.find_children("*", "MeshInstance3D", true, false):
+					(mi_n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				var spec := native_spec(vinst)
+				if spec.has("muzzle"):
+					return vinst.transform * (spec["muzzle"] as Vector3)
+				var mzv: Vector2 = cfg.get("muzzle", Vector2(0.04, 0.6))
+				return Vector3(0.0, mzv.x, -mzv.y)
 
 	var glb_path := _world_gun_path(cls, w_id)
 	if ResourceLoader.exists(glb_path):
