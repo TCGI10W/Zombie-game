@@ -109,6 +109,7 @@ var _operator_inst: Node3D
 var _operator_rig: RefCounted
 var _operator_adapter: Node
 var _operator_gun: Node3D
+var _operator_hold_anchors: Dictionary = {}   # grip/support/butt points of the shown gun
 var _operator_light: OmniLight3D
 var _operator_fill_light: OmniLight3D
 var _operator_rim_light: OmniLight3D
@@ -189,6 +190,7 @@ const PAGE_STATES: Dictionary = {
 }
 
 const PagesScript := preload("res://scripts/ui/tactical_menu/tactical_pages.gd")
+const OperatorWeaponHold := preload("res://scripts/ui/tactical_menu/operator_weapon_hold.gd")
 const BriefingScript := preload("res://scripts/ui/tactical_menu/MapBriefingController.gd")
 const StagingScript := preload("res://scripts/ui/tactical_menu/MatchStaging.gd")
 ## Screen 0 shows only the ARMORY rail, the rank badge and the workbench.
@@ -266,10 +268,11 @@ func _process(delta: float) -> void:
 		if _operator_rig:
 			var look_local := Vector3(0.0, 1.58, -2.8) if state == MenuState.OPERATORS else Vector3(0.12 - _parallax.x * 0.45, 1.58 - _parallax.y * 0.16, -2.8)
 			_operator_rig.update(delta, "idle", 0.0, {"look_local": look_local})
-			SkinRigAdapterScript.pose_tactical_arms(_operator_rig.nodes, -0.05, false, false, _time, true)
-			if _operator_gun:
+			if _operator_gun and not _operator_hold_anchors.is_empty():
 				_operator_gun.visible = not (state == MenuState.OPERATORS and operator_zoom_mask)
-				_operator_gun.position.y = 1.15 + sin(_time * 1.3) * 0.008
+				OperatorWeaponHold.apply(_operator_rig.nodes, _operator_gun, _operator_hold_anchors, _time)
+			else:
+				SkinRigAdapterScript.pose_tactical_arms(_operator_rig.nodes, -0.05, false, false, _time, true)
 			if _operator_adapter:
 				_operator_adapter.call("sync_now")
 	if bench_free:
@@ -1704,6 +1707,7 @@ func refresh_operator_showcase() -> void:
 		if key != _operator_weapon_id:
 			_operator_weapon_id = key
 			WeaponRigBuilderScript.build_world_gun(_operator_gun, pri, camo, atts)
+			_operator_hold_anchors = OperatorWeaponHold.anchors_for(pri, _operator_gun)
 	if state == MenuState.HOME and is_instance_valid(_state_body):
 		var mode_name: String = "PVP" if GameState.is_pvp() else GameState.game_mode.to_upper()
 		_state_body.text = "%s\n%s  //  %s" % [String(op.get("name", "")), mode_name, GameState.active_diff_name()]
