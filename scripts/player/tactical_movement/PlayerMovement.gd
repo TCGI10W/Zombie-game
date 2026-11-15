@@ -24,41 +24,39 @@ enum MoveState { IDLE, WALK, SPRINT, TAC_SPRINT, CROUCH, SLIDE, MANTLE, AIR }
 @export var crouch_lerp_speed := 12.0
 
 @export_group("Ground")
-@export var walk_speed := 4.8
-@export var sprint_speed := 6.8
-@export var crouch_speed := 2.6
-@export var ground_accel := 42.0
-@export var ground_friction := 38.0
+@export var walk_speed := 4.2
+@export var sprint_speed := 6.38
+@export var crouch_speed := 2.18
+@export var ground_accel := 17.5
+@export var ground_friction := 22.0
 ## Sprint only works while the move input is within this angle of forward.
 @export var sprint_max_angle_deg := 45.0
 
 @export_group("Tactical Sprint")
-@export var tac_sprint_speed := 8.4
+@export var tac_sprint_speed := 7.81
 @export var tac_sprint_duration := 2.4
 @export var tac_sprint_recharge := 3.5
 @export var double_tap_window := 0.3
 
 @export_group("Slide")
-@export var slide_min_speed := 6.2
-@export var slide_boost := 1.8
-@export var slide_max_speed := 11.5
+@export var slide_min_speed := 5.3
+@export var slide_boost := 0.45
+@export var slide_max_speed := 9.2
 ## Time a slide on flat ground takes to bleed down to crouch speed.
-@export var slide_decay_time := 0.85
+@export var slide_decay_time := 0.72
 @export var slide_roll_deg := -4.5
 @export var slide_min_slope_deg := 3.0
-@export var slide_steer := 1.5
+@export var slide_steer := 0.9
 
 @export_group("Air")
-@export var jump_velocity := 4.6
-@export var gravity := 13.5
+@export var jump_velocity := 4.15
+@export var gravity := 17.8
 @export var coyote_time := 0.12
 @export var jump_buffer_time := 0.12
-@export var air_accel := 10.0
-## Source-style wish-speed cap used for air strafing (~30 hu).
-@export var air_speed_cap := 0.76
+@export var air_control_accel := 2.6
 
 @export_group("Mantle")
-@export var mantle_min_height := 0.6
+@export var mantle_min_height := 0.52
 @export var mantle_max_height := 1.85
 @export var mantle_duration := 0.32
 @export var mantle_min_normal_y := 0.75
@@ -72,15 +70,15 @@ enum MoveState { IDLE, WALK, SPRINT, TAC_SPRINT, CROUCH, SLIDE, MANTLE, AIR }
 @export var mouse_sensitivity := 0.0022
 @export var capture_mouse := true
 @export var base_fov := 75.0
-@export var sprint_fov := 80.0
-@export var tac_sprint_fov := 85.0
+@export var sprint_fov := 78.5
+@export var tac_sprint_fov := 81.5
 @export var fov_lerp_speed := 8.0
 @export var strafe_roll_deg := 1.6
 @export var roll_lerp_speed := 8.0
 @export var bob_amount := 0.045
 @export var bob_sway := 0.03
 ## Metres travelled per footstep at full speed.
-@export var stride_length := 1.9
+@export var stride_length := 1.24
 @export var land_dip_y := -0.08
 ## Landing nod (applied as a downward pitch on CameraTiltNode).
 @export var land_dip_pitch_deg := 2.2
@@ -90,6 +88,7 @@ enum MoveState { IDLE, WALK, SPRINT, TAC_SPRINT, CROUCH, SLIDE, MANTLE, AIR }
 @export var cancel_recover_speed := 26.0
 
 var state: MoveState = MoveState.IDLE
+var tuning: BodycamMovementTuning = BodycamMovementTuning.new()
 
 var head_pivot: Node3D
 var camera_tilt: Node3D
@@ -128,6 +127,7 @@ var _slide_decay_rate := 0.0
 var _crouch_latched := false
 var _crouch_block_until_release := false
 var _cancel_recover_left := 0.0
+var _takeoff_h_speed := 0.0
 
 var _mantle_tween: Tween
 
@@ -241,6 +241,7 @@ func reset_movement(pos: Vector3, yaw: float = 0.0) -> void:
 	_crouch_block_until_release = false
 	_jump_buffer_left = 0.0
 	_coyote_left = 0.0
+	_takeoff_h_speed = 0.0
 	_set_state(MoveState.IDLE)
 
 
@@ -268,6 +269,7 @@ func _physics_process(delta: float) -> void:
 
 	var on_floor := is_on_floor()
 	if on_floor:
+		_takeoff_h_speed = maxf(_h_speed(), walk_speed * 0.65)
 		_update_ground_state(delta)
 	else:
 		_set_state(MoveState.AIR)
@@ -439,29 +441,28 @@ func _h_speed() -> float:
 func _ground_move(target_speed: float, delta: float) -> void:
 	var wish := _wish_dir()
 	var hv := Vector3(velocity.x, 0.0, velocity.z)
-	if wish.length_squared() > 0.0001:
-		hv = hv.move_toward(wish * target_speed, ground_accel * delta)
-	else:
-		hv = hv.move_toward(Vector3.ZERO, ground_friction * delta)
+	var is_sp := state == MoveState.SPRINT or state == MoveState.TAC_SPRINT
+	tuning.ground_accel = ground_accel
+	tuning.ground_decel = ground_friction
+	var eff_speed := target_speed * tuning.directional_multiplier(Vector2(_move_input.x, -_move_input.y), is_sp)
+	hv = tuning.step_ground_velocity(hv, wish * eff_speed, wish.length_squared() > 0.0001, delta, is_sp, 1.0)
 	velocity.x = hv.x
 	velocity.z = hv.z
 
 
-## Source-style air acceleration: the wish speed is capped for the "add speed"
-## test but not for the acceleration itself, which is what allows strafing.
+## Realistic ballistic air control: mild trajectory tweak capped at takeoff speed.
 func _air_move(delta: float) -> void:
 	var wish := _wish_dir()
 	if wish.length_squared() < 0.0001:
 		return
-	var wish_speed := wish.length() * walk_speed
 	var wish_dir := wish.normalized()
-	var current := Vector3(velocity.x, 0.0, velocity.z).dot(wish_dir)
-	var add_speed := minf(wish_speed, air_speed_cap) - current
-	if add_speed <= 0.0:
-		return
-	var accel_speed := minf(air_accel * wish_speed * delta, add_speed)
-	velocity.x += wish_dir.x * accel_speed
-	velocity.z += wish_dir.z * accel_speed
+	var hv := Vector3(velocity.x, 0.0, velocity.z)
+	var cap: float = maxf(_takeoff_h_speed, walk_speed * 0.65)
+	hv += wish_dir * (air_control_accel * delta)
+	if hv.length() > cap:
+		hv = hv.normalized() * cap
+	velocity.x = hv.x
+	velocity.z = hv.z
 
 
 func _try_jump(on_floor: bool) -> void:
@@ -471,6 +472,7 @@ func _try_jump(on_floor: bool) -> void:
 		return
 	if not on_floor and _coyote_left <= 0.0:
 		return
+	_takeoff_h_speed = maxf(_h_speed(), walk_speed * 0.65)
 	velocity.y = jump_velocity
 	_jump_buffer_left = 0.0
 	_coyote_left = 0.0
@@ -485,7 +487,7 @@ func _start_slide() -> void:
 		_end_tac()
 	var hv := Vector3(velocity.x, 0.0, velocity.z)
 	_slide_dir = hv.normalized() if hv.length_squared() > 0.01 else _flat_forward()
-	_slide_speed = hv.length() + slide_boost
+	_slide_speed = minf(hv.length() + slide_boost, slide_max_speed)
 	_slide_on_flat = false
 	_crouch_latched = false
 	velocity.x = _slide_dir.x * _slide_speed
@@ -677,6 +679,8 @@ func _update_camera(delta: float) -> void:
 		target_fov = sprint_fov
 	elif state == MoveState.TAC_SPRINT:
 		target_fov = tac_sprint_fov
+	elif state == MoveState.SLIDE:
+		target_fov = base_fov + 4.5
 	camera.fov = lerpf(camera.fov, target_fov, _smooth(fov_lerp_speed, delta))
 
 	var roll_target := -_move_input.x * strafe_roll_deg

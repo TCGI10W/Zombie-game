@@ -26,6 +26,7 @@ var spectated: bool = false # this machine is watching through their eyes
 var extracted: bool = false
 var self_reviving: bool = false
 var crouching: bool = false
+var prone: bool = false
 var field_perk: String = "fast_hands"
 var hp_ratio: float = 1.0
 var points: int = 0
@@ -80,6 +81,8 @@ func set_team_id(tid: int) -> void:
 
 
 func head_y() -> float:
+	if prone or is_downed:
+		return 0.48
 	return 1.38 if crouching else 1.62
 
 
@@ -226,6 +229,7 @@ func apply_state(t: float, pos: Vector3, yaw: float, s: Dictionary) -> void:
 	extracted = s.get("extracted", false)
 	self_reviving = s.get("self_revive", false)
 	crouching = s.get("crouch", false)
+	prone = s.get("prone", false)
 	hp_ratio = s.get("hp", 1.0)
 	points = s.get("points", 0)
 	bleed_left = s.get("bleed", 0.0)
@@ -441,7 +445,7 @@ func _process(delta: float) -> void:
 	var mode := "idle"
 	if is_dead:
 		mode = "dead"
-	elif is_downed:
+	elif is_downed or prone:
 		mode = "crawl"
 	elif ground > 4.2:
 		mode = "run"
@@ -449,8 +453,8 @@ func _process(delta: float) -> void:
 		mode = "walk"
 	var local_vel: Vector3 = global_basis.inverse() * vel
 	rig.update(delta, mode, ground, {"vel": local_vel, "yaw_rate": _yaw_rate})
-	model.position.y = -0.25 if crouching and not is_downed else 0.0
-	gun.position.y = 1.24 + model.position.y
+	model.position.y = -0.25 if crouching and not prone and not is_downed else 0.0
+	gun.position.y = 0.36 if (prone and not is_downed) else (1.24 + model.position.y)
 	gun.rotation.x = clampf(pitch, -1.2, 1.2) * 0.8
 	gun.visible = not is_dead and not is_downed
 	if not is_dead and not is_downed:
@@ -485,7 +489,7 @@ func _set_flashlight(on: bool) -> void:
 		_spot.spot_attenuation = 0.9
 		_spot.shadow_enabled = false
 		add_child(_spot)
-	_spot.position = Vector3(0.06, 1.24 + (-0.25 if crouching else 0.0), -0.35)
+	_spot.position = Vector3(0.06, 0.38 if prone else (1.24 + (-0.25 if crouching else 0.0)), -0.35)
 	_spot.visible = on and not is_dead and not is_downed
 	_spot.rotation.x = pitch
 	if is_instance_valid(_gun_vis):

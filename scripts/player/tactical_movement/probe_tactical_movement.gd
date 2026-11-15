@@ -56,12 +56,12 @@ func _run() -> void:
 	await spawn(Vector3(0, 0, 14))
 	press("move_forward")
 	await f(60)
-	check("walk speed", absf(p.get_horizontal_speed() - 4.8) < 0.05 and p.state == p.MoveState.WALK, "%.3f %s" % [p.get_horizontal_speed(), p.get_state_name()])
+	check("walk speed", absf(p.get_horizontal_speed() - 4.2) < 0.05 and p.state == p.MoveState.WALK, "%.3f %s" % [p.get_horizontal_speed(), p.get_state_name()])
 	check("footsteps fire", steps > 0, str(steps))
 	press("sprint")
 	await f(45)
-	check("sprint speed", absf(p.get_horizontal_speed() - 6.8) < 0.05 and p.state == p.MoveState.SPRINT, "%.3f %s fov %.2f" % [p.get_horizontal_speed(), p.get_state_name(), p.camera.fov])
-	check("sprint fov ~80", p.camera.fov > 79.5, "%.2f" % p.camera.fov)
+	check("sprint speed", absf(p.get_horizontal_speed() - 6.38) < 0.05 and p.state == p.MoveState.SPRINT, "%.3f %s fov %.2f" % [p.get_horizontal_speed(), p.get_state_name(), p.camera.fov])
+	check("sprint fov ~78.5", p.camera.fov > 78.0 and p.camera.fov < 79.2, "%.2f" % p.camera.fov)
 	press("move_right")  # 45 deg diagonal still sprints
 	await f(5)
 	check("sprint at 45 deg", p.state == p.MoveState.SPRINT, p.get_state_name())
@@ -74,13 +74,13 @@ func _run() -> void:
 	press("move_forward")
 	await f(10)
 	rel("sprint"); await f(2); press("sprint"); await f(2); rel("sprint"); await f(2); press("sprint")
-	await f(30)
-	check("tac sprint", p.state == p.MoveState.TAC_SPRINT and absf(p.get_horizontal_speed() - 8.4) < 0.05 and tac_events == [true], "%s %.3f %s fov %.1f" % [p.get_state_name(), p.get_horizontal_speed(), str(tac_events), p.camera.fov])
+	await f(40)
+	check("tac sprint", p.state == p.MoveState.TAC_SPRINT and absf(p.get_horizontal_speed() - 7.81) < 0.05 and tac_events == [true], "%s %.3f %s fov %.1f" % [p.get_state_name(), p.get_horizontal_speed(), str(tac_events), p.camera.fov])
 	var t := 0
 	while p.state == p.MoveState.TAC_SPRINT and t < 400:
 		await f(1)
 		t += 1
-	check("tac lasts 2.4s", absf((t + 31) / 60.0 - 2.4) < 0.08 and p.state == p.MoveState.SPRINT and tac_events == [true, false], "%.2fs %s %s" % [(t + 31) / 60.0, p.get_state_name(), str(tac_events)])
+	check("tac lasts 2.4s", absf((t + 41) / 60.0 - 2.4) < 0.08 and p.state == p.MoveState.SPRINT and tac_events == [true, false], "%.2fs %s %s" % [(t + 41) / 60.0, p.get_state_name(), str(tac_events)])
 	rel("sprint"); await f(2); press("sprint"); await f(2); rel("sprint"); await f(2); press("sprint")
 	await f(5)
 	check("tac recharging", p.state == p.MoveState.SPRINT, p.get_state_name())
@@ -92,14 +92,14 @@ func _run() -> void:
 	var pre := p.get_horizontal_speed()
 	press("crouch")
 	await f(1)
-	check("slide entry boost", p.state == p.MoveState.SLIDE and absf(p.get_horizontal_speed() - (pre + 1.8)) < 0.2, "%.2f -> %.2f %s" % [pre, p.get_horizontal_speed(), p.get_state_name()])
+	check("slide entry boost", p.state == p.MoveState.SLIDE and absf(p.get_horizontal_speed() - (pre + 0.45)) < 0.2, "%.2f -> %.2f %s" % [pre, p.get_horizontal_speed(), p.get_state_name()])
 	await f(15)
 	check("slide roll", p.camera_tilt.rotation_degrees.z < -3.0, "%.2f" % p.camera_tilt.rotation_degrees.z)
 	t = 16
 	while p.state == p.MoveState.SLIDE and t < 300:
 		await f(1)
 		t += 1
-	check("slide decays into crouch ~0.85s", p.state == p.MoveState.CROUCH and absf(t / 60.0 - 0.85) < 0.06 and absf(p.get_horizontal_speed() - 2.6) < 0.1, "%.2fs %.2f %s" % [t / 60.0, p.get_horizontal_speed(), p.get_state_name()])
+	check("slide decays into crouch ~0.72s", p.state == p.MoveState.CROUCH and absf(t / 60.0 - 0.72) < 0.07 and absf(p.get_horizontal_speed() - 2.18) < 0.1, "%.2fs %.2f %s" % [t / 60.0, p.get_horizontal_speed(), p.get_state_name()])
 
 	# --- slide cancel
 	await spawn(Vector3(0, 0, 14))
@@ -129,7 +129,20 @@ func _run() -> void:
 		max_s = maxf(max_s, p.get_horizontal_speed())
 		if p.global_position.z > -10.5 and p.state == p.MoveState.AIR:
 			went_air = true
-	check("downhill slide accelerates to cap", max_s > 10.5 and max_s <= 11.501 and not went_air, "max %.2f air %s end %s z %.1f" % [max_s, went_air, p.get_state_name(), p.global_position.z])
+	check("downhill slide accelerates to cap", max_s > 8.0 and max_s <= 9.201 and not went_air, "max %.2f air %s end %s z %.1f" % [max_s, went_air, p.get_state_name(), p.global_position.z])
+
+	# --- ballistic air control (no Source air-strafe speed gain)
+	await spawn(Vector3(0, 0, 14))
+	press("move_forward"); press("sprint")
+	await f(45)
+	var takeoff_s := p.get_horizontal_speed()
+	press("jump"); await f(2); rel("jump")
+	rel("sprint"); press("move_right")
+	var peak_air_s := takeoff_s
+	while not p.is_on_floor():
+		await f(1)
+		peak_air_s = maxf(peak_air_s, p.get_horizontal_speed())
+	check("ballistic air control no speed gain", peak_air_s <= takeoff_s + 0.08, "takeoff %.2f peak %.2f" % [takeoff_s, peak_air_s])
 
 	# --- mantle
 	await spawn(Vector3(10, 0, 0))

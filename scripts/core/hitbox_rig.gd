@@ -281,20 +281,33 @@ static func attach_local_player(player: Node3D) -> Dictionary:
 static func update_local_player(hb: Dictionary, crouch_t: float, alive: bool = true) -> void:
 	if hb.is_empty():
 		return
-	var ct := clampf(crouch_t, 0.0, 1.0)
+	# 0.0 = standing, 1.0 = crouched, 2.0 = prone / downed.
+	var ct := clampf(crouch_t, 0.0, 2.0)
+	var h_y: float
+	var t_y: float
+	var l_y: float
+	if ct <= 1.0:
+		h_y = lerpf(1.62, 1.14, ct)
+		t_y = lerpf(1.15, 0.76, ct)
+		l_y = lerpf(0.42, 0.28, ct)
+	else:
+		var pt := ct - 1.0
+		h_y = lerpf(1.14, 0.44, pt)
+		t_y = lerpf(0.76, 0.36, pt)
+		l_y = lerpf(0.28, 0.25, pt)
 	var a_h := hb.get("head") as Area3D
 	var a_t := hb.get("torso") as Area3D
 	var a_l := hb.get("legs") as Area3D
 	if a_h:
-		a_h.position.y = lerpf(1.62, 1.14, ct)
+		a_h.position.y = h_y
 		a_h.monitorable = alive
 		a_h.collision_layer = HITBOX_LAYER if alive else 0
 	if a_t:
-		a_t.position.y = lerpf(1.15, 0.76, ct)
+		a_t.position.y = t_y
 		a_t.monitorable = alive
 		a_t.collision_layer = HITBOX_LAYER if alive else 0
 	if a_l:
-		a_l.position.y = lerpf(0.42, 0.28, ct)
+		a_l.position.y = l_y
 		a_l.monitorable = alive
 		a_l.collision_layer = HITBOX_LAYER if alive else 0
 

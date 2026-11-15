@@ -13,9 +13,9 @@ const BOT_SKINS: Array[String] = ["ghost_assault", "recon_ghillie", "ghost_class
 const BOT_CAMOS: Array[String] = ["factory", "multicam", "desert", "urban"]
 const BOT_MASKS: Array[String] = ["native", "visor_smirk", "visor_skull", "wraith_plate", "oni_fang", "visor_target", "stealth_visor"]
 const GUN_LENGTH := {"pistol": 0.24, "revolver": 0.30, "smg": 0.50, "rifle": 0.86, "shotgun": 0.90, "lmg": 1.00, "sniper": 1.10, "volt": 0.62, "knife": 0.18}
-const BOT_MOVE_SPEED := 5.6
-const BOT_SPRINT_SPEED := 7.2
-const BOT_SLIDE_SPEED := 9.8
+const BOT_MOVE_SPEED := 4.2
+const BOT_SPRINT_SPEED := 6.35
+const BOT_SLIDE_SPEED := 7.2
 
 var bot_key: String = ""
 var bot_index: int = 0
@@ -480,7 +480,7 @@ func _physics_process(delta: float) -> void:
 
 	# Gravity
 	if not is_on_floor():
-		velocity.y -= 20.0 * delta
+		velocity.y -= 17.8 * delta
 	else:
 		velocity.y = 0.0
 
@@ -586,7 +586,7 @@ func _physics_process(delta: float) -> void:
 					if _crouch_t <= 0.0 and dist >= 9.0 and dist <= 34.0 and randf() < 0.014:
 						_crouch_t = randf_range(0.65, 1.35)
 					elif _jump_cd <= 0.0 and dist >= 6.0 and dist <= 16.0 and wcls != "sniper" and randf() < 0.008:
-						velocity.y = 6.5
+						velocity.y = 4.35
 						_jump_cd = 1.6
 					if dist > 22.0 or wcls == "shotgun" and dist > 11.0:
 						desired_dir = (flat_dir + right_dir * _strafe_dir * 0.35).normalized()
@@ -595,13 +595,13 @@ func _physics_process(delta: float) -> void:
 					else:
 						desired_dir = right_dir * _strafe_dir * (0.55 if crouching else 0.90)
 					if crouching:
-						move_speed = 3.2
+						move_speed = 2.2
 			else:
 				desired_dir = right_dir * _strafe_dir * 0.85
 
 			if desired_dir.length_squared() > 0.04 and StepHelper.is_blocked_ahead(self, desired_dir, 1.05):
 				if is_on_floor() and _jump_cd <= 0.0 and StepHelper.probe_jumpable_obstacle(self, desired_dir, 1.25):
-					velocity.y = 6.9
+					velocity.y = 4.5
 					_jump_cd = 0.85
 				elif dist > 14.0 and _nav:
 					if _tgt_nav_t <= 0.0:
@@ -657,7 +657,7 @@ func _physics_process(delta: float) -> void:
 			_last_pos = global_position
 			if moved_2d < 0.32:
 				if is_on_floor() and _jump_cd <= 0.0 and StepHelper.probe_jumpable_obstacle(self, desired_dir, 1.25):
-					velocity.y = 7.0
+					velocity.y = 4.55
 					_jump_cd = 0.85
 				else:
 					_strafe_dir = -_strafe_dir
@@ -676,7 +676,7 @@ func _physics_process(delta: float) -> void:
 	if is_on_floor() and velocity.y <= 0.5 and desired_dir.length_squared() > 0.04:
 		var stepped := StepHelper.try_step_up(self, Vector3(velocity.x, 0.0, velocity.z), delta, 0.34)
 		if stepped == 0.0 and is_on_wall() and _jump_cd <= 0.0 and StepHelper.probe_jumpable_obstacle(self, desired_dir, 1.25):
-			velocity.y = 6.9
+			velocity.y = 4.5
 			_jump_cd = 0.85
 	move_and_slide()
 
