@@ -13,16 +13,16 @@ extends RefCounted
 # butt = rear of the stock (shoulder contact).
 const ANCHORS := {
 	"res://godot_characters/wpn_m4_rifle.glb": {
-		"grip": Vector3(0.024, -0.060, 0.018), "grip_dir": Vector3(0.0, -1.0, 0.38),
+		"grip": Vector3(0.016, -0.024, 0.014), "grip_dir": Vector3(0.0, -1.0, 0.38),
 		"support": Vector3(-0.004, 0.018, -0.285), "butt": Vector3(0.0, 0.010, 0.245)},
 	"res://godot_characters/wpn_kriss_vector.glb": {
-		"grip": Vector3(0.022, -0.050, -0.006), "grip_dir": Vector3(0.0, -1.0, 0.30),
+		"grip": Vector3(0.015, -0.018, -0.008), "grip_dir": Vector3(0.0, -1.0, 0.30),
 		"support": Vector3(-0.004, -0.030, -0.215), "butt": Vector3(0.0, -0.030, 0.170)},
 	"res://godot_characters/wpn_shotgun.glb": {
-		"grip": Vector3(0.024, -0.055, 0.012), "grip_dir": Vector3(0.0, -1.0, 0.40),
+		"grip": Vector3(0.016, -0.020, 0.008), "grip_dir": Vector3(0.0, -1.0, 0.40),
 		"support": Vector3(-0.004, 0.006, -0.250), "butt": Vector3(0.0, 0.0, 0.215)},
 	"res://godot_characters/wpn_sniper_rifle.glb": {
-		"grip": Vector3(0.022, -0.050, 0.110), "grip_dir": Vector3(0.0, -1.0, 0.35),
+		"grip": Vector3(0.014, -0.018, 0.106), "grip_dir": Vector3(0.0, -1.0, 0.35),
 		"support": Vector3(-0.004, -0.030, -0.180), "butt": Vector3(0.0, 0.0, 0.370)},
 }
 const FALLBACK := "res://godot_characters/wpn_m4_rifle.glb"
@@ -129,22 +129,29 @@ static func apply(nodes: Dictionary, gun: Node3D, anchors: Dictionary, t: float 
 		origin += (sh_l - sup_w).normalized() * over
 	gun.global_transform = Transform3D(gb, origin)
 
-	# 2) hands: frames from the gun, palms on the anchors
+	# 2) hands: palms on the anchors, oriented by palm direction
 	var grip_dir := (gb * (anchors["grip_dir"] as Vector3)).normalized()
-	# right hand: fingers wrap from the grip's right side to its left, index on top
-	var fr_x := (-gx - grip_dir * (-gx).dot(grip_dir)).normalized()
-	var hand_r := _hand_basis(nodes, "R", r0, fr_x, grip_dir)
-	# left hand under the handguard: fingers curl up the far side, index forward
-	var fl_x := (gx * 0.55 + g_up * 0.85).normalized()
-	var fl_across := gz                                      # index -> little runs to the rear
-	var hand_l := _hand_basis(nodes, "L", r0, fl_x, fl_across)
+	# right hand: palm against the grip's right side, fingers forward and around
+	var fr_palm := -gx
+	var fr_x := gz * -1.0 - grip_dir * (-gz).dot(grip_dir)
+	var hand_r := _hand_basis(nodes, "R", r0, fr_x, fr_palm)
+	# left hand: palm up under the handguard, fingers to the far side, angled forward
+	var fl_palm := g_up
+	var fl_x := gx * 0.85 - gz * 0.35
+	var hand_l := _hand_basis(nodes, "L", r0, fl_x, fl_palm)
 	var grip_w := gb * (anchors["grip"] as Vector3) + origin
 	var sup_palm := gb * (anchors["support"] as Vector3) + origin
 	# elbows hang loose: gun elbow down/out/back, support elbow under the gun
 	_solve_arm(nodes, "R", r0, grip_w - hand_r * _palm_local(nodes, "R"), hand_r, right * 0.85 - up * 0.65 - fwd * 0.30)
 	_solve_arm(nodes, "L", r0, sup_palm - hand_l * _palm_local(nodes, "L"), hand_l, -right * 0.55 - up * 0.80 + fwd * 0.05)
-	_pose_fingers(nodes["HandR"] as Node3D, "Right", -1.0, true)
-	_pose_fingers(nodes["HandL"] as Node3D, "Left", 1.0, false)
+	# fingers wrap the ~3 cm pistol grip (index straight along the frame) and
+	# the ~5 cm handguard; thumbs close round the far side
+	_curl_hand(nodes["HandR"] as Node3D, "R", {"Index": [0.0, 0.06, 0.04], "Middle": [1.25, 1.35, 0.75],
+		"Ring": [1.30, 1.35, 0.75], "Little": [1.35, 1.30, 0.70], "Thumb": [0.55, 0.55, 0.45]})
+	_aim_digit(nodes["HandR"] as Node3D, "RightIndexProximal", (-gz - gx * 0.12).normalized())
+	_curl_hand(nodes["HandL"] as Node3D, "L", {"Index": [0.75, 0.85, 0.50], "Middle": [0.90, 1.00, 0.60],
+		"Ring": [0.95, 1.00, 0.60], "Little": [1.00, 0.95, 0.55], "Thumb": [0.0, 0.20, 0.15]})
+	_aim_digit(nodes["HandL"] as Node3D, "LeftThumbMetacarpal", (-gz * 0.75 + g_up * 0.45 - gx * 0.35).normalized())
 
 
 static func _arm_len(nodes: Dictionary, s: String) -> float:
@@ -156,40 +163,65 @@ static func _finger(hand: Node3D, s: String, f: String) -> Node3D:
 	return hand.get_node_or_null("%s%sProximal" % [side, f]) as Node3D
 
 
-## Rest-frame (proxy-root space) vector from the wrist to the palm centre.
+static func _seg_child(n: Node3D) -> Node3D:
+	for c in n.get_children():
+		if c is Node3D:
+			return c as Node3D
+	return null
+
+
+## Palm-facing direction of a hand in its rest frame, measured from the rig's
+## own relaxed finger curl (each finger bends toward the palm at rest).
+static func _rest_palm(hand: Node3D, s: String) -> Vector3:
+	if hand.has_meta("_rest_palm"):
+		return hand.get_meta("_rest_palm") as Vector3
+	var acc := Vector3.ZERO
+	for f in ["Index", "Middle", "Ring", "Little"]:
+		var prox := _finger(hand, s, f)
+		if prox == null:
+			continue
+		var inter := _seg_child(prox)
+		var dist := _seg_child(inter) if inter else null
+		if inter == null or dist == null:
+			continue
+		var v1 := inter.position.normalized()
+		var v2 := dist.position
+		acc += (v2 - v1 * v2.dot(v1))
+	var n := acc.normalized() if acc.length() > 1e-5 else Vector3.ZERO
+	if n == Vector3.ZERO:
+		# fallback: straight fingers - use index/little line and handedness
+		var mid := _finger(hand, s, "Middle")
+		var idx := _finger(hand, s, "Index")
+		var lit := _finger(hand, s, "Little")
+		if mid and idx and lit:
+			var x := mid.position.normalized()
+			n = x.cross((lit.position - idx.position).normalized()).normalized() * (1.0 if s == "R" else -1.0)
+	hand.set_meta("_rest_palm", n)
+	return n
+
+
+## Rest-frame vector from the wrist bone to the palm surface centre.
 static func _palm_local(nodes: Dictionary, s: String) -> Vector3:
 	var hand := nodes["Hand" + s] as Node3D
 	var mid := _finger(hand, s, "Middle")
 	if mid == null:
 		return Vector3.ZERO
-	var x := mid.position
-	var idx := _finger(hand, s, "Index")
-	var lit := _finger(hand, s, "Little")
-	var palm_n := Vector3.ZERO
-	if idx and lit:
-		var across := (lit.position - idx.position).normalized()
-		palm_n = _palm_normal(x.normalized(), across, s)
-	return x * 0.55 + palm_n * 0.018
+	return mid.position * 0.55 + _rest_palm(hand, s) * 0.016
 
 
-## Palm-facing normal from finger direction and index->little direction.
-static func _palm_normal(x: Vector3, across: Vector3, s: String) -> Vector3:
-	var n := x.cross(across).normalized()
-	return n if s == "R" else -n
-
-
-## World basis for hand `s` whose fingers point along `x_w` and whose
-## index->little line runs along `across_w`.
-static func _hand_basis(nodes: Dictionary, s: String, r0: Basis, x_w: Vector3, across_w: Vector3) -> Basis:
+## World basis for hand `s` whose straight fingers point along `x_w` and whose
+## palm faces `palm_w`.
+static func _hand_basis(nodes: Dictionary, s: String, r0: Basis, x_w: Vector3, palm_w: Vector3) -> Basis:
 	var hand := nodes["Hand" + s] as Node3D
 	var mid := _finger(hand, s, "Middle")
-	var idx := _finger(hand, s, "Index")
-	var lit := _finger(hand, s, "Little")
-	if mid == null or idx == null or lit == null:
+	var pn := _rest_palm(hand, s)
+	if mid == null or pn == Vector3.ZERO:
 		return r0
 	var xr := r0 * mid.position.normalized()
-	var ar := r0 * (lit.position - idx.position).normalized()
-	return _frame(x_w, across_w) * _frame(xr, ar).inverse() * r0
+	var pr := r0 * pn
+	# keep x_w orthogonal to the palm direction
+	var xw := (x_w - palm_w * x_w.dot(palm_w)).normalized()
+	return _frame(xw, palm_w) * _frame(xr, pr).inverse() * r0
 
 
 static func _frame(x: Vector3, a: Vector3) -> Basis:
@@ -233,27 +265,41 @@ static func _solve_arm(nodes: Dictionary, s: String, r0: Basis, wrist_w: Vector3
 	ha_n.global_basis = hand_b
 
 
-## Wrap the fingers around the grip / handguard; right index stays straight
-## along the frame (trigger discipline).
-static func _pose_fingers(hand: Node3D, side: String, side_sign: float, trigger_off: bool) -> void:
+## Aims a digit's base segment along `want` (trigger finger along the
+## receiver, support thumb forward along the handguard).
+static func _aim_digit(hand: Node3D, seg_name: String, want: Vector3) -> void:
+	var idx := hand.get_node_or_null(seg_name) as Node3D
+	var nxt := _seg_child(idx) if idx else null
+	if nxt == null:
+		return
+	var cur := (nxt.global_position - idx.global_position).normalized()
+	var axis := cur.cross(want)
+	if axis.length() < 1e-5:
+		return
+	var ang := cur.angle_to(want)
+	idx.global_basis = Basis(axis.normalized(), ang) * idx.global_basis
+
+
+## Curls each finger/thumb segment about its own axis toward the palm
+## (axis = segment direction x rest palm normal), so it works on any rig.
+## angles: {"Index": [prox, inter, dist], ..., "Thumb": [meta, prox, dist]}.
+static func _curl_hand(hand: Node3D, s: String, angles: Dictionary) -> void:
 	if hand == null:
 		return
-	for fn in ["Index", "Middle", "Ring", "Little"]:
-		var straight: bool = trigger_off and fn == "Index"
-		var curl: Array = [0.10, 0.12, 0.08] if straight else [0.95, 1.05, 0.65]
-		var prox := hand.get_node_or_null("%s%sProximal" % [side, fn]) as Node3D
-		if prox == null:
-			continue
-		prox.rotation = Vector3(0.0, 0.0, side_sign * curl[0])
-		var mid := prox.get_node_or_null("%s%sIntermediate" % [side, fn]) as Node3D
-		if mid:
-			mid.rotation = Vector3(0.0, 0.0, side_sign * curl[1])
-			var dist := mid.get_node_or_null("%s%sDistal" % [side, fn]) as Node3D
-			if dist:
-				dist.rotation = Vector3(0.0, 0.0, side_sign * curl[2])
-	var t_meta := hand.get_node_or_null("%sThumbMetacarpal" % side) as Node3D
-	if t_meta:
-		t_meta.rotation = Vector3(-0.30, -side_sign * 0.75, side_sign * 0.50)
-		var t_prox := t_meta.get_node_or_null("%sThumbProximal" % side) as Node3D
-		if t_prox:
-			t_prox.rotation = Vector3(-0.20, -side_sign * 0.40, side_sign * 0.55)
+	var pn := _rest_palm(hand, s)
+	if pn == Vector3.ZERO:
+		return
+	var side := "Right" if s == "R" else "Left"
+	for f in angles:
+		var start := "%s%sMetacarpal" % [side, f] if f == "Thumb" else "%s%sProximal" % [side, f]
+		var seg := hand.get_node_or_null(start) as Node3D
+		var ang: Array = angles[f]
+		var i := 0
+		while seg != null and i < ang.size():
+			var child := _seg_child(seg)
+			var dir := (child.position if child else seg.position).normalized()
+			var axis := dir.cross(pn)
+			if axis.length() > 1e-4:
+				seg.basis = Basis(axis.normalized(), float(ang[i]))
+			seg = child
+			i += 1
