@@ -267,6 +267,8 @@ func _process(delta: float) -> void:
 		_operator_root.rotation.y = lerp_angle(_operator_root.rotation.y, target_yaw, minf(1.0, delta * 9.0))
 		if _operator_rig:
 			var look_local := Vector3(0.0, 1.58, -2.8) if state == MenuState.OPERATORS else Vector3(0.12 - _parallax.x * 0.45, 1.58 - _parallax.y * 0.16, -2.8)
+			if not _operator_hold_anchors.is_empty():
+				OperatorWeaponHold.pre_update(_operator_rig.nodes)
 			_operator_rig.update(delta, "idle", 0.0, {"look_local": look_local})
 			if _operator_gun and not _operator_hold_anchors.is_empty():
 				_operator_gun.visible = not (state == MenuState.OPERATORS and operator_zoom_mask)

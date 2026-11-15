@@ -27,9 +27,50 @@ const ANCHORS := {
 }
 const FALLBACK := "res://godot_characters/wpn_m4_rifle.glb"
 
-const MUZZLE_DOWN := 0.50      # rad below horizontal
-const MUZZLE_ACROSS := 0.40    # rad yawed toward the support side
-const CANT := 0.10             # rad roll (top of the gun toward the body)
+const MUZZLE_DOWN := 0.60      # rad below horizontal
+const MUZZLE_ACROSS := 0.26    # rad yawed toward the support side
+const CANT := 0.16             # rad roll (top of the gun toward the body)
+
+# Human stance layered on the rig's idle (local rotation offsets, rad):
+# bladed torso (support shoulder leads), slight lean into the gun, head
+# dipped toward the optic, support shoulder protracted, gun shoulder up.
+const STANCE := {
+	"Spine": Vector3(-0.04, -0.16, 0.0),
+	"Chest": Vector3(-0.07, -0.16, 0.03),
+	"Head": Vector3(-0.16, 0.20, 0.05),
+}
+const SHOULDER_L := Vector3(0.0, -0.22, -0.05)
+const SHOULDER_R := Vector3(0.0, 0.10, 0.10)
+
+
+## Call BEFORE the rig's update(): puts back the rig's own torso rotations so
+## the stance offsets added in apply() never accumulate through its smoothing.
+static func pre_update(nodes: Dictionary) -> void:
+	for k in STANCE:
+		var n := nodes.get(k) as Node3D
+		if n != null and is_instance_valid(n) and n.has_meta("_hold_base"):
+			n.rotation = n.get_meta("_hold_base") as Vector3
+
+
+static func _stance(nodes: Dictionary, proxy_root: Node, t: float) -> void:
+	var drift := Vector3(sin(t * 0.61) * 0.015, sin(t * 0.43 + 1.3) * 0.025, sin(t * 0.37) * 0.01)
+	for k in STANCE:
+		var n := nodes.get(k) as Node3D
+		if n == null or not is_instance_valid(n):
+			continue
+		n.set_meta("_hold_base", n.rotation)
+		var off: Vector3 = STANCE[k]
+		if k == "Chest":
+			off += Vector3(sin(t * 1.3) * 0.012, 0.0, 0.0) + drift * 0.5     # breathing + weight drift
+		elif k == "Head":
+			off += drift
+		n.rotation = n.rotation + off
+	var sl := proxy_root.find_child("LeftShoulder", true, false) as Node3D
+	var sr := proxy_root.find_child("RightShoulder", true, false) as Node3D
+	if sl:
+		sl.rotation = SHOULDER_L
+	if sr:
+		sr.rotation = SHOULDER_R + Vector3(0.0, 0.0, sin(t * 1.3) * 0.01)
 
 
 ## Anchors for the gun currently built into `gun_root` by build_world_gun.
@@ -57,6 +98,7 @@ static func apply(nodes: Dictionary, gun: Node3D, anchors: Dictionary, t: float 
 		proxy_root = proxy_root.get_parent()
 	if proxy_root == null or gun == null:
 		return
+	_stance(nodes, proxy_root, t)
 	var r0: Basis = (proxy_root as Node3D).global_basis.orthonormalized()
 	var fwd := r0 * Vector3(0, 0, -1)
 	var right := r0 * Vector3(1, 0, 0)
@@ -66,9 +108,12 @@ static func apply(nodes: Dictionary, gun: Node3D, anchors: Dictionary, t: float 
 	var sh_r: Vector3 = (nodes["UpperArmR"] as Node3D).global_position
 	var sh_l: Vector3 = (nodes["UpperArmL"] as Node3D).global_position
 	var breath := sin(t * 1.3) * 0.006
-	var pocket := sh_r - right * 0.065 + fwd * 0.075 - up * (0.075 + breath)
-	var flat := (fwd * cos(MUZZLE_ACROSS) - right * sin(MUZZLE_ACROSS)).normalized()
-	var muzzle := (flat * cos(MUZZLE_DOWN) - up * sin(MUZZLE_DOWN)).normalized()
+	var pocket := sh_r - right * 0.055 + fwd * 0.060 - up * (0.065 + breath)
+	# slow, slightly irregular muzzle drift: a held gun is never locked still
+	var dn := MUZZLE_DOWN + sin(t * 0.71) * 0.025 + sin(t * 1.93 + 0.4) * 0.008
+	var ac := MUZZLE_ACROSS + sin(t * 0.53 + 1.1) * 0.03
+	var flat := (fwd * cos(ac) - right * sin(ac)).normalized()
+	var muzzle := (flat * cos(dn) - up * sin(dn)).normalized()
 	var g_up := (up - muzzle * up.dot(muzzle)).normalized()
 	g_up = g_up.rotated(muzzle, -CANT)
 	var gz := -muzzle
@@ -95,8 +140,9 @@ static func apply(nodes: Dictionary, gun: Node3D, anchors: Dictionary, t: float 
 	var hand_l := _hand_basis(nodes, "L", r0, fl_x, fl_across)
 	var grip_w := gb * (anchors["grip"] as Vector3) + origin
 	var sup_palm := gb * (anchors["support"] as Vector3) + origin
-	_solve_arm(nodes, "R", r0, grip_w - hand_r * _palm_local(nodes, "R"), hand_r, right * 0.55 - up + (-fwd) * 0.35)
-	_solve_arm(nodes, "L", r0, sup_palm - hand_l * _palm_local(nodes, "L"), hand_l, -right * 0.45 - up * 0.9 + fwd * 0.1)
+	# elbows hang loose: gun elbow down/out/back, support elbow under the gun
+	_solve_arm(nodes, "R", r0, grip_w - hand_r * _palm_local(nodes, "R"), hand_r, right * 0.85 - up * 0.65 - fwd * 0.30)
+	_solve_arm(nodes, "L", r0, sup_palm - hand_l * _palm_local(nodes, "L"), hand_l, -right * 0.55 - up * 0.80 + fwd * 0.05)
 	_pose_fingers(nodes["HandR"] as Node3D, "Right", -1.0, true)
 	_pose_fingers(nodes["HandL"] as Node3D, "Left", 1.0, false)
 
