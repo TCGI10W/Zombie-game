@@ -22,6 +22,12 @@ const MAP_FILES := {
 	"black_site": "res://resources/maps/map_black_site.tres",
 	"quarry": "res://resources/maps/map_quarry.tres",
 	"substation": "res://resources/maps/map_substation.tres",
+	"killhouse": "res://resources/maps/map_killhouse.tres",
+	"scrapyard": "res://resources/maps/map_scrapyard.tres",
+	"crossfire": "res://resources/maps/map_crossfire.tres",
+	"terminal": "res://resources/maps/map_terminal.tres",
+	"highway": "res://resources/maps/map_highway.tres",
+	"airbase": "res://resources/maps/map_airbase.tres",
 }
 const CONTENT_SCALE := 0.52 # diorama metres -> table metres (fits radius 0.65)
 const ROT_SPEED := 0.18 # rad/s

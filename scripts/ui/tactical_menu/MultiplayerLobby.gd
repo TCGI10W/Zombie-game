@@ -61,6 +61,7 @@ const BOT_NAMES: Array[String] = [
 	"HOLLOWAY", "KESTREL", "VANTAGE", "RUSK", "OKAFOR", "BRANDT", "NOVAK", "SABLE", "QUILL",
 	"MARROW", "DRAKE", "TALON", "VOSS", "IRONS", "PIKE", "HALVERSEN", "CORDOVA", "LYNX",
 	"STRAND", "WOLFE", "MERCER", "GRANT", "ASHBY", "TORRES",
+	"VEX", "REAPER", "BISHOP", "CASTLE", "DAGGER", "FALCON", "HAWK", "NOMAD",
 ]
 
 var menu: Control
@@ -155,6 +156,8 @@ func _reset_mode_rules() -> void:
 	var m: Dictionary = MODES[mode_id]
 	score_limit = int(m["score"])
 	time_limit = int(m["time"])
+	if not bool(m["teams"]):
+		enemy_bots = mini(enemy_bots, 15)
 
 
 func _process(delta: float) -> void:
@@ -724,12 +727,13 @@ func step_time(d: int) -> void:
 
 
 func step_enemy(d: int) -> void:
-	enemy_bots = clampi(enemy_bots + d, 0, 11)
+	var max_bots: int = 16 if bool(MODES[mode_id]["teams"]) else 15
+	enemy_bots = clampi(enemy_bots + d, 0, max_bots)
 	refresh_all()
 
 
 func step_friendly(d: int) -> void:
-	friendly_bots = clampi(friendly_bots + d, 0, 11)
+	friendly_bots = clampi(friendly_bots + d, 0, 15)
 	refresh_all()
 
 
@@ -869,6 +873,7 @@ func map_info(id: String) -> Dictionary:
 	## Display data for a map card: name, tag, preview, profile, lore, real flag.
 	if id == "random":
 		return {"id": "random", "name": "RANDOM // CLASSIFIED", "short": "RANDOM", "tag": "ROTATION // ANY SIZE",
+			"size_tier": "ANY", "players": "6v6–32P",
 			"tex": null, "profile": Vector3(34, 33, 33), "lore": "Command picks the arena at launch from the full rotation. Briefing is classified until deploy.",
 			"coords": "COORDINATES WITHHELD", "real": true}
 	var md: MapData = menu.call("map_data_for", id) as MapData
@@ -885,12 +890,17 @@ func map_info(id: String) -> Dictionary:
 		if md.lore != "":
 			lore = md.lore
 		coords = md.location_coords
+	var size_tier: String = String(gm.get("size_tier", "MEDIUM"))
+	var players: String = String(gm.get("players", "8v8–16P"))
 	var tag: String = "8v8 MID-RANGE"
-	if prof.x >= prof.y and prof.x >= prof.z:
+	if gm.has("size_tier"):
+		tag = "%s · %s" % [size_tier, players]
+	elif prof.x >= prof.y and prof.x >= prof.z:
 		tag = "6v6 CQB"
 	elif prof.z >= prof.y:
 		tag = "12v12 LONG-RANGE"
-	return {"id": id, "name": nm, "short": String(gm.get("short", id.to_upper())), "tag": tag, "tex": tex,
+	return {"id": id, "name": nm, "short": String(gm.get("short", id.to_upper())), "tag": tag,
+		"size_tier": size_tier, "players": players, "tex": tex,
 		"profile": prof, "lore": lore, "coords": coords, "real": GameState.PVP_MAPS.has(id)}
 
 

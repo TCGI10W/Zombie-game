@@ -18,6 +18,8 @@ var lobby  # MultiplayerLobby.gd (untyped: its helpers are called dynamically)
 var _grid_panel: Control
 var _brief: Control
 var _cards: Dictionary = {}
+var _size_filter: String = "ALL"
+var _filter_btns: Dictionary = {}
 var _b_name: Label
 var _b_coords: Label
 var _b_lore: Label
@@ -75,9 +77,29 @@ func _build_grid() -> void:
 	panel.add_theme_stylebox_override("panel", sb)
 	add_child(panel)
 	_grid_panel = panel
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	panel.add_child(vbox)
+	var fbar := HBoxContainer.new()
+	fbar.name = "SizeFilterBar"
+	fbar.add_theme_constant_override("separation", 8)
+	vbox.add_child(fbar)
+	for tier: String in ["ALL", "SMALL", "MEDIUM", "LARGE"]:
+		var fb := Button.new()
+		fb.name = "Filter_" + tier
+		fb.text = tier
+		fb.focus_mode = Control.FOCUS_ALL
+		fb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		fb.custom_minimum_size = Vector2(96, 32)
+		fb.add_theme_font_size_override("font_size", 13)
+		fb.pressed.connect(func() -> void: set_size_filter(tier))
+		fbar.add_child(fb)
+		_filter_btns[tier] = fb
+	_style_filters()
 	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
+	vbox.add_child(scroll)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 12)
@@ -159,21 +181,51 @@ func _make_card(mi: Dictionary) -> Button:
 	return b
 
 
+func _apply_button_style(b: Button, on: bool, active_col: Color, bw: int = 3, pad_x: float = 0.0, pad_y: float = 0.0) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.14, 0.20, 0.92) if (on and pad_x > 0.0) else Color(0.02, 0.05, 0.08, 0.9)
+	sb.border_color = active_col if on else Color(1, 1, 1, 0.14)
+	sb.set_border_width_all(bw if on else 1)
+	if pad_x > 0.0 or pad_y > 0.0:
+		sb.content_margin_left = pad_x
+		sb.content_margin_right = pad_x
+		sb.content_margin_top = pad_y
+		sb.content_margin_bottom = pad_y
+	var hot: StyleBoxFlat = sb.duplicate() as StyleBoxFlat
+	hot.border_color = CYAN
+	hot.set_border_width_all(bw)
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", hot)
+	b.add_theme_stylebox_override("focus", hot)
+	b.add_theme_stylebox_override("pressed", hot)
+
+
+func _style_filters() -> void:
+	for tier: String in _filter_btns.keys():
+		var fb: Button = _filter_btns[tier] as Button
+		var on: bool = tier == _size_filter
+		_apply_button_style(fb, on, AMBER, 2, 12.0, 4.0)
+		fb.add_theme_color_override("font_color", AMBER if on else TEXT)
+		fb.add_theme_color_override("font_hover_color", CYAN)
+		fb.add_theme_color_override("font_focus_color", CYAN)
+
+
+## Filter visible map cards by size tier ("ALL", "SMALL", "MEDIUM", "LARGE") while preserving all nodes in tree.
+func set_size_filter(tier: String) -> void:
+	_size_filter = tier if tier in ["ALL", "SMALL", "MEDIUM", "LARGE"] else "ALL"
+	for id: String in _cards.keys():
+		var card: Button = _cards[id] as Button
+		var mi: Dictionary = lobby.map_info(id)
+		var card_tier: String = String(mi.get("size_tier", "MEDIUM"))
+		card.visible = (_size_filter == "ALL" or id == "random" or card_tier == _size_filter)
+	_style_filters()
+
+
 func _style_cards() -> void:
 	for id: String in _cards.keys():
 		var b: Button = _cards[id] as Button
 		var on: bool = id == lobby.map_id
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.02, 0.05, 0.08, 0.9)
-		sb.border_color = AMBER if on else Color(1, 1, 1, 0.14)
-		sb.set_border_width_all(3 if on else 1)
-		var hot: StyleBoxFlat = sb.duplicate() as StyleBoxFlat
-		hot.border_color = CYAN
-		hot.set_border_width_all(3)
-		b.add_theme_stylebox_override("normal", sb)
-		b.add_theme_stylebox_override("hover", hot)
-		b.add_theme_stylebox_override("focus", hot)
-		b.add_theme_stylebox_override("pressed", hot)
+		_apply_button_style(b, on, AMBER, 3)
 		(b.get_node("Lock") as Label).visible = on
 
 
@@ -241,7 +293,7 @@ func _build_brief() -> void:
 func _preview(id: String) -> void:
 	var mi: Dictionary = lobby.map_info(id)
 	_b_name.text = String(mi["name"])
-	_b_coords.text = String(mi["coords"])
+	_b_coords.text = "%s  //  %s · %s" % [String(mi["coords"]), String(mi.get("size_tier", "ANY")), String(mi.get("players", ""))]
 	_b_lore.text = String(mi["lore"])
 	var prof: Vector3 = mi["profile"]
 	var tot: float = maxf(1.0, prof.x + prof.y + prof.z)

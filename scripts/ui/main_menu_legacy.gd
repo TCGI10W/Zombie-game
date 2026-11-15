@@ -1223,6 +1223,28 @@ func _apply_diorama_mode(is_od: bool) -> void:
 						hor_c = pvp_accent.lerp(Color(0.92, 0.70, 0.44), 0.72)
 						gbot_c = Color(0.24, 0.16, 0.10)
 						ghor_c = Color(0.70, 0.54, 0.38)
+					"killhouse":
+						top_c = Color(0.10, 0.12, 0.16)
+						hor_c = pvp_accent.lerp(Color(0.32, 0.28, 0.22), 0.65)
+						gbot_c = Color(0.08, 0.08, 0.09)
+					"scrapyard":
+						top_c = Color(0.20, 0.26, 0.38)
+						hor_c = pvp_accent.lerp(Color(0.84, 0.56, 0.34), 0.68)
+						gbot_c = Color(0.22, 0.15, 0.10)
+					"crossfire":
+						top_c = Color(0.24, 0.38, 0.56)
+						hor_c = pvp_accent.lerp(Color(0.92, 0.78, 0.56), 0.72)
+						gbot_c = Color(0.28, 0.22, 0.15)
+					"terminal":
+						top_c = Color(0.14, 0.28, 0.50)
+						hor_c = pvp_accent.lerp(Color(0.68, 0.80, 0.90), 0.72)
+					"highway":
+						top_c = Color(0.10, 0.20, 0.34)
+						hor_c = pvp_accent.lerp(Color(0.46, 0.62, 0.66), 0.68)
+					"airbase":
+						top_c = Color(0.16, 0.26, 0.44)
+						hor_c = pvp_accent.lerp(Color(0.88, 0.54, 0.30), 0.68)
+						gbot_c = Color(0.18, 0.14, 0.10)
 					_:
 						top_c = Color(0.10, 0.24, 0.46)
 						hor_c = pvp_accent.lerp(Color(0.65, 0.72, 0.85), 0.65)
@@ -3322,7 +3344,7 @@ func _build_intel_page() -> Control:
 		v.add_child(_label(text, size, col, true))
 
 	_section_header(v, "MULTIPLAYER PVP MODES & ARENAS (UP TO 32P · 6 TEAMS)")
-	add.call("• 4 ARENAS + RANDOM ROTATION: Outpost Nacht-7 (Town), Ironclad Dockyard (Coastal Port), Sub-Zero Black Site (Arctic Silo), and Sunscorch Refinery (Desert Canyon).", CYAN)
+	add.call("• 11 ARENAS + RANDOM ROTATION (6v6 TO 16v16 / 32P): Outpost Nacht-7, Ironclad Dockyard, Sub-Zero Black Site, Sunscorch Refinery, Gridlock Substation, Killhouse Shoot Range, Boneyard Scrapyard, Karkand Crossfire, Metro Terminal, Siege Interchange, and Firestorm Airbase.", CYAN)
 	add.call("• TEAM STRUCTURES: 2 Teams (16v16 = 32), 4 Teams (4×8 = 32), or 6 Teams (up to 6/team, capped at 32) across all arena sectors with optional AI bot fill.", CYAN)
 	add.call("• TEAM DEATHMATCH & DOMINATION: Race to 75/50 kills (TDM) or hold Flags A/B/C to 150 points (Domination). Unsuppressed gunfire pings radar.", CYAN)
 	add.call("• GUN GAME: 12-weapon ladder (Pistol → Knife). Gun kills advance +1 tier; melee kills advance & demote victims (-1). Knife kill at Tier 12 wins!", GOLD)
