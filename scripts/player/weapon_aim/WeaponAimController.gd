@@ -392,16 +392,26 @@ func _update_ads(delta: float) -> void:
 	var step: float = delta / maxf(ads_time, 0.001)
 	if is_aiming:
 		_ads_progress = minf(_ads_progress + step, 1.0)
-		ads_weight = _ease_out_expo(_ads_progress)
+		ads_weight = _smooth_ads_curve(_ads_progress)
 	else:
 		_ads_progress = maxf(_ads_progress - step, 0.0)
-		ads_weight = 1.0 - _ease_out_expo(1.0 - _ads_progress)
+		ads_weight = 1.0 - _smooth_ads_curve(1.0 - _ads_progress)
 	var ads_t: Transform3D = compute_ads_transform()
 	var hip_q: Quaternion = _hip_transform.basis.get_rotation_quaternion()
 	var ads_q: Quaternion = ads_t.basis.get_rotation_quaternion()
 	var scale_v: Vector3 = _hip_transform.basis.get_scale()
 	var b: Basis = Basis(hip_q.slerp(ads_q, ads_weight)).scaled_local(scale_v)
 	transform = Transform3D(b, _hip_transform.origin.lerp(ads_t.origin, ads_weight))
+
+
+static func _smooth_ads_curve(t: float) -> float:
+	if t <= 0.0:
+		return 0.0
+	if t >= 1.0:
+		return 1.0
+	var s: float = t * t * (3.0 - 2.0 * t)
+	var q: float = 1.0 - pow(1.0 - t, 2.8)
+	return lerpf(s, q, 0.48)
 
 
 static func _ease_out_expo(t: float) -> float:

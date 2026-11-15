@@ -28,6 +28,14 @@ signal stance_changed(canted: bool)
 @export var free_aim_pos_shift: Vector2 = Vector2(0.018, 0.012)
 @export var free_aim_recenter: Spring3D = Spring3D.new(34.0, 9.2)
 
+@export_group("ADS Feel")
+@export var ads_sway_weight: float = 0.22
+@export var ads_sway_max_yaw_deg: float = 1.75
+@export var ads_sway_max_pitch_deg: float = 1.35
+@export var ads_sway_roll_coupling: float = 1.30
+@export var ads_sway_pos_shift: Vector2 = Vector2(0.0055, 0.0045)
+@export var ads_sway_spring: Spring3D = Spring3D.new(110.0, 14.2)
+
 @export_group("Wall Tuck")
 @export var tuck_ray_length: float = 0.92
 @export var tuck_full_distance: float = 0.35
@@ -57,8 +65,8 @@ signal stance_changed(canted: bool)
 @export var strafe_vel_roll_deg: float = 4.8
 @export var strafe_vel_shift: float = 0.015
 @export var strafe_shift: float = 0.014
-@export var surge_shift_z: float = 0.016
-@export var surge_pitch_deg: float = 2.4
+@export var surge_shift_z: float = 0.022
+@export var surge_pitch_deg: float = 3.4
 ## Lateral acceleration (m/s^2) that gives the full strafe pose.
 @export var strafe_accel_ref: float = 24.0
 @export var jump_float: float = 0.028
@@ -68,7 +76,7 @@ signal stance_changed(canted: bool)
 @export var land_impact_ref: float = 9.0
 @export var move_pos_spring: Spring3D = Spring3D.new(95.0, 12.5)
 @export var move_rot_spring: Spring3D = Spring3D.new(85.0, 11.5)
-@export_range(0.0, 1.0) var ads_movement_scale: float = 0.35
+@export_range(0.0, 1.0) var ads_movement_scale: float = 0.48
 
 @export_group("Continuous Gait")
 @export var gait_pos_amp: Vector3 = Vector3(0.011, 0.012, 0.005)
@@ -76,6 +84,7 @@ signal stance_changed(canted: bool)
 
 ## --- Inputs ---
 var ads_alpha: float = 0.0
+var hold_breath: float = 0.0
 var canted: bool = false
 var enabled: bool = true
 var weapon_mass: float = 1.0
@@ -97,12 +106,16 @@ var _accel_s: Vector3 = Vector3.ZERO
 var _local_vel: Vector3 = Vector3.ZERO
 var _gait_smooth: float = 0.0
 var _free_aim_pos: Vector3 = Vector3.ZERO
+var _ads_sway_pos: Vector3 = Vector3.ZERO
+var _prev_ads_alpha: float = 0.0
+var _ads_seated: bool = false
 var _last_raw: Vector2 = Vector2.ZERO
 var _have_raw: bool = false
 
 
 func _ready() -> void:
 	free_aim_recenter = free_aim_recenter.duplicate() as Spring3D
+	ads_sway_spring = ads_sway_spring.duplicate() as Spring3D
 	move_pos_spring = move_pos_spring.duplicate() as Spring3D
 	move_rot_spring = move_rot_spring.duplicate() as Spring3D
 	if collarbone != null:
@@ -116,6 +129,11 @@ func setup(p_body: CharacterBody3D, p_collarbone: Node3D, p_camera: Camera3D) ->
 	_local_vel = Vector3.ZERO
 	_gait_smooth = 0.0
 	_free_aim_pos = Vector3.ZERO
+	_ads_sway_pos = Vector3.ZERO
+	_prev_ads_alpha = ads_alpha
+	_ads_seated = false
+	if ads_sway_spring != null:
+		ads_sway_spring.reset()
 	if tuck_ray == null and collarbone != null:
 		tuck_ray = RayCast3D.new()
 		tuck_ray.name = "WallTuckRay"
@@ -160,6 +178,24 @@ func on_footstep(side: float, intensity: float = 1.0) -> void:
 	move_rot_spring.kick(Vector3(-0.70 * m, 0.30 * signf(side) * m, -0.95 * signf(side) * m))
 
 
+## Jump takeoff compression and barrel lift.
+func on_jumped(intensity: float = 1.0) -> void:
+	var m: float = lerpf(1.0, ads_movement_scale, ads_alpha) * clampf(weapon_mass, 0.75, 1.35) * intensity
+	if m <= 0.001:
+		return
+	move_pos_spring.kick(Vector3(0.0, -0.022, 0.006) * m)
+	move_rot_spring.kick(Vector3(-3.2, 0.6, -1.8) * m)
+
+
+## Mechanical recoil thud & subtle side jitter when firing.
+func on_shot_fired(intensity: float = 1.0, side_sign: float = 1.0) -> void:
+	var k: float = intensity * lerpf(1.0, 0.72, ads_alpha) * clampf(weapon_mass, 0.75, 1.35)
+	if k <= 0.001:
+		return
+	move_pos_spring.kick(Vector3(0.0016 * side_sign, 0.0028, 0.011) * k)
+	move_rot_spring.kick(Vector3(1.65, 0.45 * side_sign, 1.85 * side_sign) * k)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if read_stance_input and InputMap.has_action(stance_action) and event.is_action_pressed(stance_action) and not event.is_echo():
 		toggle_stance()
@@ -190,20 +226,38 @@ func update_feel(delta: float) -> void:
 	tuck_factor = lerpf(tuck_factor, tuck_goal * on, 1.0 - exp(-tuck_speed * delta))
 	var tk: float = tuck_factor * tuck_factor * (3.0 - 2.0 * tuck_factor)
 
-	# 3) Acceleration & steady-state velocity springs
+	# 3) Acceleration & steady-state velocity springs + cheek-weld seat impulse
+	var mass_w: float = clampf(weapon_mass, 0.75, 1.35)
+	var ads_dir: float = 1.0 if ads_alpha >= _prev_ads_alpha else -0.65
+	if not _ads_seated and ads_alpha >= 0.82:
+		_ads_seated = true
+		if ads_alpha - _prev_ads_alpha > 0.001:
+			move_pos_spring.kick(Vector3(-0.0018, -0.0035, 0.0055) * mass_w)
+			move_rot_spring.kick(Vector3(0.95, -0.45, 1.35) * mass_w)
+	elif _ads_seated and ads_alpha <= 0.35:
+		_ads_seated = false
+		if _prev_ads_alpha - ads_alpha > 0.001:
+			move_pos_spring.kick(Vector3(0.0025, -0.0085, -0.003) * mass_w)
+			move_rot_spring.kick(Vector3(-1.6, 0.7, 1.9) * mass_w)
+	_prev_ads_alpha = ads_alpha
 	_update_move_springs(delta)
 
-	# 4) Continuous figure-8 weapon gait (fades cleanly to 0 in ADS / wall tuck)
+	# 4) Continuous figure-8 weapon gait (retains subtle shoulder step pulse in ADS)
 	_gait_smooth = lerpf(_gait_smooth, gait_target_weight, 1.0 - exp(-10.0 * delta))
-	var mass_w: float = clampf(weapon_mass, 0.75, 1.35)
-	var gw: float = _gait_smooth * bob_scale * lerpf(1.0, 0.12, ads_alpha) * mass_w * (1.0 - tk)
+	var ads_gait_k: float = lerpf(1.0, 0.30 * (1.0 - 0.65 * clampf(hold_breath, 0.0, 1.0)), ads_alpha)
+	var gw: float = _gait_smooth * bob_scale * ads_gait_k * mass_w * (1.0 - tk)
 	var g_pos := Vector3(cos(gait_phase) * gait_pos_amp.x, -absf(sin(gait_phase)) * gait_pos_amp.y, sin(gait_phase * 2.0) * gait_pos_amp.z) * gw
 	var g_rot := Vector3(sin(gait_phase * 2.0 - 0.45) * gait_rot_deg.x, cos(gait_phase) * gait_rot_deg.y, -sin(gait_phase) * gait_rot_deg.z) * gw
 
-	# 5) Compose: canted pose only while aiming, faded out by the tuck.
+	# 5) 3D shoulder-mount arc during hip <-> ADS travel (zero at both endpoints)
+	var trans_arc: float = sin(ads_alpha * PI) * (1.0 - tk)
+	var arc_pos := Vector3(-0.009, -0.016, 0.012) * trans_arc
+	var arc_rot := Vector3(-2.6, 1.8, -5.2 * ads_dir) * trans_arc
+
+	# 6) Compose: canted pose only while aiming, faded out by the tuck.
 	var cant: float = c_ease * ads_alpha * (1.0 - tk)
-	var pos: Vector3 = tuck_position * tk + canted_position * cant + move_pos_spring.position + g_pos + _free_aim_pos * (1.0 - tk)
-	var rot_deg: Vector3 = tuck_rotation_deg * tk + canted_rotation_deg * cant + move_rot_spring.position + g_rot + lead * (1.0 - tk)
+	var pos: Vector3 = tuck_position * tk + canted_position * cant + move_pos_spring.position + g_pos + arc_pos + (_free_aim_pos + _ads_sway_pos) * (1.0 - tk)
+	var rot_deg: Vector3 = tuck_rotation_deg * tk + canted_rotation_deg * cant + move_rot_spring.position + g_rot + arc_rot + lead * (1.0 - tk)
 	pos *= on
 	rot_deg *= on
 	transform = Transform3D(Basis.from_euler(Vector3(deg_to_rad(rot_deg.x), deg_to_rad(rot_deg.y), deg_to_rad(rot_deg.z))), pos)
@@ -223,13 +277,15 @@ func _update_free_aim(delta: float) -> Vector3:
 		_have_raw = true
 		_last_raw = raw
 		_free_aim_pos = Vector3.ZERO
+		_ads_sway_pos = Vector3.ZERO
 		return Vector3.ZERO
 	var d: Vector2 = Vector2(raw.x - _last_raw.x, wrapf(raw.y - _last_raw.y, -180.0, 180.0))
 	_last_raw = raw
 	# Teleports / respawns are not mouse turns.
 	if d.length() > 30.0:
 		d = Vector2.ZERO
-	var hip: float = 1.0 - clampf(ads_alpha, 0.0, 1.0)
+	var ads_c: float = clampf(ads_alpha, 0.0, 1.0)
+	var hip: float = 1.0 - ads_c
 	var w: float = free_aim_weight * clampf(weapon_mass, 0.85, 1.25) * hip
 	var p: Vector3 = free_aim_recenter.position + Vector3(d.x, d.y, 0.0) * w
 	p.x = clampf(p.x, -free_aim_max_pitch_deg, free_aim_max_pitch_deg)
@@ -242,8 +298,24 @@ func _update_free_aim(delta: float) -> Vector3:
 		-clampf(free_aim_recenter.position.y / maxf(free_aim_max_yaw_deg, 0.1), -1.0, 1.0) * free_aim_pos_shift.x,
 		clampf(free_aim_recenter.position.x / maxf(free_aim_max_pitch_deg, 0.1), -1.0, 1.0) * free_aim_pos_shift.y,
 		0.0) * hip
-	# In ADS the lead collapses to zero so the sights stay on the eye.
-	return Vector3(free_aim_recenter.position.x, free_aim_recenter.position.y, roll_z) * hip
+
+	# Shouldered ADS sway: optic stays anchored when still, barrel lags & stock cants during turns.
+	var steady: float = 1.0 - 0.55 * clampf(hold_breath, 0.0, 1.0)
+	var w_ads: float = ads_sway_weight * clampf(weapon_mass, 0.85, 1.25) * ads_c * steady
+	var ap: Vector3 = ads_sway_spring.position + Vector3(-d.x, -d.y, 0.0) * w_ads
+	ap.x = clampf(ap.x, -ads_sway_max_pitch_deg, ads_sway_max_pitch_deg)
+	ap.y = clampf(ap.y, -ads_sway_max_yaw_deg, ads_sway_max_yaw_deg)
+	ads_sway_spring.position = ap
+	ads_sway_spring.target = Vector3.ZERO
+	ads_sway_spring.update(delta)
+	var ads_roll_z: float = -ads_sway_spring.position.y * ads_sway_roll_coupling
+	_ads_sway_pos = Vector3(
+		-clampf(ads_sway_spring.position.y / maxf(ads_sway_max_yaw_deg, 0.1), -1.0, 1.0) * ads_sway_pos_shift.x,
+		-clampf(ads_sway_spring.position.x / maxf(ads_sway_max_pitch_deg, 0.1), -1.0, 1.0) * ads_sway_pos_shift.y,
+		0.0) * ads_c
+
+	return Vector3(free_aim_recenter.position.x, free_aim_recenter.position.y, roll_z) * hip \
+		+ Vector3(ads_sway_spring.position.x, ads_sway_spring.position.y, ads_roll_z) * ads_c
 
 
 func _update_move_springs(delta: float) -> void:
@@ -267,10 +339,12 @@ func _update_move_springs(delta: float) -> void:
 	var ax: float = clampf(_accel_s.x / maxf(strafe_accel_ref, 0.01), -1.0, 1.0) * m * mass
 	var az: float = clampf(_accel_s.z / maxf(strafe_accel_ref, 0.01), -1.0, 1.0) * m * mass
 	var air: float = 0.0
+	var air_pitch: float = 0.0
 	if body != null and not body.is_on_floor():
 		air = clampf(0.4 + body.velocity.y / 4.15, 0.0, 1.0)
+		air_pitch = clampf(-v.y * 0.55, -2.8, 3.2) * m * mass
 	move_pos_spring.target = Vector3(-vx * strafe_vel_shift - ax * strafe_shift, jump_float * air * m, -az * surge_shift_z)
-	move_rot_spring.target = Vector3(-az * surge_pitch_deg, 0.0, -vx * strafe_vel_roll_deg - ax * strafe_roll_deg)
+	move_rot_spring.target = Vector3(-az * surge_pitch_deg + air_pitch, 0.0, -vx * strafe_vel_roll_deg - ax * strafe_roll_deg)
 	move_pos_spring.update(delta)
 	move_rot_spring.update(delta)
 

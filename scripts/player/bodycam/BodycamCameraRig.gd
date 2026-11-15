@@ -78,8 +78,8 @@ extends Node
 @export var gait_bob_y: float = 0.014
 
 @export_group("Locomotion Inertia")
-@export var accel_pitch_deg: float = 1.6
-@export var strafe_accel_roll_deg: float = 1.65
+@export var accel_pitch_deg: float = 2.25
+@export var strafe_accel_roll_deg: float = 2.20
 @export var strafe_vel_roll_deg: float = 2.05
 @export var move_vel_pitch_deg: float = 0.85
 @export var slide_roll_deg: float = -4.8
@@ -236,6 +236,30 @@ func add_suppression(amount: float) -> void:
 	suppression = clampf(suppression + amount, 0.0, 1.0)
 
 
+## Jump takeoff impulse on the chest/head inertia rig.
+func on_jumped(intensity: float = 1.0) -> void:
+	if _step == null:
+		return
+	var k: float = clampf(intensity, 0.0, 1.5) * bob_scale * lerpf(1.0, 0.55, clampf(ads_weight, 0.0, 1.0))
+	if k <= 0.001:
+		return
+	_step.kick(Vector3(1.45, 0.0, -0.85) * k)
+	if _step_pos != null:
+		_step_pos.kick(Vector3(0.0, -0.014, 0.0) * k)
+
+
+## Mechanical chest/head shudder when firing a round.
+func on_shot_fired(intensity: float = 1.0, side_sign: float = 1.0) -> void:
+	if _step == null:
+		return
+	var k: float = clampf(intensity, 0.0, 2.0) * lerpf(1.0, 0.78, clampf(ads_weight, 0.0, 1.0))
+	if k <= 0.001:
+		return
+	_step.kick(Vector3(0.55, 0.18 * side_sign, 0.95 * side_sign) * k)
+	if _step_pos != null:
+		_step_pos.kick(Vector3(0.0, -0.0025, 0.0035) * k)
+
+
 func _physics_process(delta: float) -> void:
 	update_rig(delta)
 
@@ -332,18 +356,19 @@ func _update_inertia(delta: float, on: float) -> void:
 		if gait_auto:
 			gait_target_weight = 0.0
 	var ads_c: float = clampf(ads_weight, 0.0, 1.0)
+	var hold_steady: float = 1.0 - 0.55 * clampf(hold_breath, 0.0, 1.0)
 	_gait_smooth = lerpf(_gait_smooth, gait_target_weight if body != null else 0.0, 1.0 - exp(-10.0 * delta))
-	var gw: float = _gait_smooth * bob_scale * lerpf(1.0, 0.25, ads_c) * on
+	var gw: float = _gait_smooth * bob_scale * lerpf(1.0, 0.36 * hold_steady, ads_c) * on
 	var g_roll: float = sin(gait_phase) * gait_roll_deg * gw
 	var g_pitch: float = (-pow(absf(sin(gait_phase)), 1.6) * 0.65 - cos(gait_phase * 2.0) * 0.35) * gait_pitch_deg * gw
 	var g_yaw: float = cos(gait_phase) * gait_yaw_deg * gw
 	var g_pos := Vector3(sin(gait_phase) * gait_sway_x * gw, (absf(cos(gait_phase)) - 0.64) * -gait_bob_y * gw, 0.0)
-	var accel_damp: float = bob_scale * lerpf(1.0, 0.38, ads_c) * on
+	var accel_damp: float = bob_scale * lerpf(1.0, 0.48, ads_c) * on
 	_slide_roll_smooth = lerpf(_slide_roll_smooth, slide_roll_deg if is_sliding else 0.0, 1.0 - exp(-12.0 * delta))
 	_dive_pitch_smooth = lerpf(_dive_pitch_smooth, dive_pitch_deg if is_diving else 0.0, 1.0 - exp(-12.0 * delta))
 	var vel_pitch: float = clampf(-_local_vel.z / 6.5, -0.7, 1.0) * move_vel_pitch_deg * accel_damp
 	var vel_roll: float = clampf(-_local_vel.x / 4.0, -1.0, 1.0) * strafe_vel_roll_deg * accel_damp
-	var turn_roll: float = clampf(-off.y * turn_roll_coupling, -turn_roll_max_deg, turn_roll_max_deg) * lerpf(1.0, 0.35, ads_c) * on
+	var turn_roll: float = clampf(-off.y * turn_roll_coupling, -turn_roll_max_deg, turn_roll_max_deg) * lerpf(1.0, 0.52, ads_c) * on
 	var loc_pitch_deg: float = clampf(-_local_accel.z / 18.0, -1.0, 1.0) * accel_pitch_deg * accel_damp + vel_pitch + g_pitch + _dive_pitch_smooth * on
 	var loc_roll_deg: float = clampf(-_local_accel.x / 18.0, -1.0, 1.0) * strafe_accel_roll_deg * accel_damp + vel_roll + g_roll + turn_roll + _slide_roll_smooth * on
 	var s_rot: Vector3 = _step.update(delta) * on

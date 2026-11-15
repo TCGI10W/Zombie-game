@@ -117,7 +117,7 @@ func _run() -> void:
 	await f(60)
 	check("inertia settles", absf(deg(rig.inertia_pivot.rotation.y)) < 0.05, "%.3f" % deg(rig.inertia_pivot.rotation.y))
 
-	# Free-aim lead & coupled wrist cant (not canceled by WeaponSwayPivot), collapses in ADS
+	# Free-aim lead & coupled wrist cant in hipfire, shouldered barrel lag & stock cant in ADS
 	await spawn(Vector3(60, 0.2, 8))
 	p.rotate_y(deg_to_rad(-8.0))
 	await f(2)
@@ -133,10 +133,20 @@ func _run() -> void:
 	await f(30)
 	p.rotate_y(deg_to_rad(-8.0))
 	await f(2)
-	check("free-aim collapses in ADS", absf(deg(feel.rotation.y)) < 0.05 and absf(deg(feel.rotation.z)) < 0.05,
-		"ads yaw %.3f roll %.3f" % [deg(feel.rotation.y), deg(feel.rotation.z)])
+	var ads_yaw: float = deg(feel.rotation.y)
+	var ads_roll: float = deg(feel.rotation.z)
+	check("ADS shouldered sway & stock cant", ads_yaw > 0.6 and ads_yaw < 2.2 and ads_roll < -0.6 and ads_roll > -2.8,
+		"ads yaw %.3f roll %.3f" % [ads_yaw, ads_roll])
+	await f(45)
+	check("ADS sway settles to exact sight center", absf(deg(feel.rotation.y)) < 0.05 and absf(deg(feel.rotation.z)) < 0.05,
+		"ads settled yaw %.3f roll %.3f" % [deg(feel.rotation.y), deg(feel.rotation.z)])
+	feel.on_shot_fired(1.0, 1.0)
+	rig.on_shot_fired(1.0, 1.0)
+	await f(4)
+	check("ADS shot impulse alive", absf(deg(feel.rotation.x)) > 0.35 and feel.position.z > 0.002,
+		"shot rot.x %.3f z %.4f" % [deg(feel.rotation.x), feel.position.z])
 	Input.action_release("aim")
-	await f(20)
+	await f(30)
 
 	# Steady-state strafe roll on camera & weapon (mean over steady frames once dv/dt == 0)
 	await spawn(Vector3(60, 0.2, 8))
