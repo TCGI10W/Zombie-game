@@ -855,7 +855,7 @@ def build_belt_rig(w):
                   rot=(math.radians(-8), 0, 0), bevel=0.003))
     # knee pads
     for sx in (1, -1):
-        kx, ky = 0.106 * sx, 0.006
+        kx, ky = J["LeftLowerLeg"].x * sx, J["LeftLowerLeg"].y
         A.append(band("KneePad_Shell", w, 0.455, 0.575, 0.010, 0.020, -0.95, 0.95, nu=12, nv=6, closed=False,
                       cx=kx, cy=ky))
         for z in (0.475, 0.545):
@@ -1020,7 +1020,8 @@ BASE_SHOULDER = V(0.182, 0.010, 1.330)     # measured on the sculpt (its own uni
 BASE_WRIST = V(0.378, -0.068, 0.872)
 BASE_LEVEL = _arg("--base-level", 1)
 UNIFORM_TRIS = (8500, 6500)
-GLOVE_TRIS = 1800                # game-mesh budget for shirt, pants       # multires level of the sculpt used for the body
+GLOVE_TRIS = 1800
+BOOT_TRIS = 2600                # game-mesh budget for shirt, pants       # multires level of the sculpt used for the body
 CLOTH_FRAMES = _arg("--cloth-frames", 60)
 CLOTH_SUBDIV = _arg("--cloth-subdiv", 0)   # >0 = finer but noisier folds
 
@@ -1142,7 +1143,8 @@ def build_garments(base):
             return 0.016
         return 0.011 + 0.006 * smooth01((1.10 - p.z) / 0.12)      # looser over the belly
     offset_shell(shirt, shirt_off)
-    offset_shell(pants, lambda p: 0.011 + 0.008 * smooth01((0.62 - p.z) / 0.25))
+    offset_shell(pants, lambda p: 0.011 + 0.008 * smooth01((0.62 - p.z) / 0.25)
+                 - 0.008 * smooth01((0.26 - p.z) / 0.06))                 # tucked into the boot shaft
 
     def shirt_pin(p):
         if p.z > COLLAR_Z - 0.035 and not is_arm(p):
@@ -1170,7 +1172,7 @@ def build_garments(base):
     def pants_grow(p):
         t = leg_t(p)
         knee = math.exp(-((t - 0.50) / 0.10) ** 2)
-        blouse = smooth01((t - 0.70) / 0.12)
+        blouse = 0.45 * smooth01((t - 0.70) / 0.10) * smooth01((0.30 - p.z) / 0.04 + 1.0) * smooth01((p.z - BOOT_SHAFT_Z) / 0.03)
         crotch = 0.5 * math.exp(-((p.z - 0.86) / 0.06) ** 2)
         return min(1.0, 0.25 + 0.75 * max(knee, blouse) + crotch)
 
@@ -1180,7 +1182,7 @@ def build_garments(base):
     collider.name = "Cloth_Collider"
     offset_shell(collider, lambda p: -0.002)
     cloth_settle([(shirt, shirt_pin, shirt_grow, dict(grow=0.08, bend=8.0, stiff=40.0, mass=0.3)),
-                  (pants, pants_pin, pants_grow, dict(grow=0.09, bend=10.0, stiff=45.0, mass=0.4))],
+                  (pants, pants_pin, pants_grow, dict(grow=0.07, bend=12.0, stiff=45.0, mass=0.4))],
                  collider, frames=CLOTH_FRAMES)
     bpy.data.objects.remove(collider)
     for o in (shirt, pants):
@@ -1387,6 +1389,128 @@ def build_face_mask():
     return out
 
 
+def _slice(P, z, half=0.006):
+    s = P[np.abs(P[:, 2] - z) < half]
+    return s
+
+
+def fit_leg_joints(base):
+    """Knee, ankle, ball and toe-tip joints measured on the sculpt's legs
+    (it stands wider than the old procedural rig), so the boots, pants and
+    leg bones all line up with the real legs."""
+    P = np.array([v.co[:] for v in base.data.vertices], dtype=np.float64)
+    for side, sx in (("Left", 1), ("Right", -1)):
+        L = P[P[:, 0] * sx > 0.03]
+        L = L * np.array([sx, 1, 1])
+
+        def centre(z):
+            s = _slice(L, z)
+            return V((s[:, 0].min() + s[:, 0].max()) / 2, (s[:, 1].min() + s[:, 1].max()) / 2, z)
+        knee = centre(J["LeftLowerLeg"].z)
+        ankle = centre(0.09)
+        sole = L[L[:, 2] < 0.03]
+        tip_i = sole[:, 1].argmin()
+        tip = V(sole[tip_i, 0], sole[tip_i, 1] + 0.008, 0.022)
+        heel_y = sole[:, 1].max()
+        ball_y = heel_y + (tip.y - heel_y) * 0.70
+        ball_pts = sole[np.abs(sole[:, 1] - ball_y) < 0.01]
+        ball = V((ball_pts[:, 0].min() + ball_pts[:, 0].max()) / 2, ball_y, 0.028)
+        hip = J["LeftUpperLeg"]
+        for k, p in (("UpperLeg", V(hip.x, hip.y, hip.z)), ("LowerLeg", knee), ("Foot", ankle),
+                     ("Toes", ball), ("ToeTip", tip)):
+            J[side + k] = V(p.x * sx, p.y, p.z)
+    print(f"  leg fit: knee {J['LeftLowerLeg'][:]}, ankle {J['LeftFoot'][:]}, ball {J['LeftToes'][:]}")
+
+
+BOOT_SHAFT_Z = 0.215
+
+
+def loft_boot(base, side, sx, n=32):
+    """Boot upper lofted from the sculpt's foot cross-sections: at each height
+    the slice's support curve (a rounded convex outline), pushed out by the
+    leather/padding thickness. Always clean, toes and ankle bones vanish."""
+    P = np.array([v.co[:] for v in base.data.vertices if v.co.x * sx > 0.03 and v.co.z < BOOT_SHAFT_Z + 0.03])
+    zs = [0.014, 0.022, 0.032, 0.044, 0.058, 0.074, 0.092, 0.112, 0.134, 0.158, 0.184, BOOT_SHAFT_Z]
+    dirs = [V(math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n), 0) for i in range(n)]
+    rings = []
+    for z in zs:
+        sl = P[np.abs(P[:, 2] - max(z, 0.02)) < 0.010]
+        c = sl[:, :2].mean(0)
+        shaft = smooth01((z - 0.10) / 0.06)
+        toe_z = smooth01((0.075 - z) / 0.04)
+        ring = []
+        for d in dirs:
+            h = float(np.max((sl[:, :2] - c) @ np.array([d.x, d.y])))
+            fwd = max(0.0, -d.y)                                      # toe box is roomier
+            h += 0.007 + 0.009 * shaft + 0.004 * shaft * smooth01((z - 0.17) / 0.04) + 0.007 * toe_z * fwd
+            ring.append(V(c[0], c[1], z) + d * h)
+        for _ in range(2):
+            ring = [(ring[i - 1] + ring[i] * 2 + ring[(i + 1) % n]) / 4 for i in range(n)]
+        rings.append(ring)
+    for _ in range(2):                                                 # smooth between heights
+        rings = [rings[0]] + [[(rings[k - 1][i] + rings[k][i] * 2 + rings[k + 1][i]) / 4 for i in range(n)]
+                              for k in range(1, len(rings) - 1)] + [rings[-1]]
+    for i in range(n):                                                 # keep the heights exact
+        for k, z in enumerate(zs):
+            rings[k][i].z = z
+    bm = bmesh.new()
+    vr = [[bm.verts.new(p) for p in r] for r in rings]
+    for k in range(len(vr) - 1):
+        for i in range(n):
+            j = (i + 1) % n
+            bm.faces.new((vr[k][i], vr[k][j], vr[k + 1][j], vr[k + 1][i]))
+    ctr = bm.verts.new(sum(rings[0], V(0, 0, 0)) / n)
+    for i in range(n):
+        bm.faces.new((vr[0][(i + 1) % n], vr[0][i], ctr))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    up = mesh_from_bm(f"Boot_Upper_{side}", bm)
+    sm = up.modifiers.new("Sub", "SUBSURF")
+    sm.levels = 1
+    apply_modifiers(up)
+    up.data.shade_smooth()
+    return up
+
+
+def build_boots_from(base):
+    """Boots = the sculpt's feet + ankles pushed out (snug over the foot, a
+    wider shaft that swallows the tucked pants), on a rubber cup sole."""
+    out = []
+    for side, sx in (("Left", 1), ("Right", -1)):
+        up = loft_boot(base, side, sx)
+        print(f"  boot {side}: {tri_count(up)} tris")
+        # rubber cup sole: footprint outline, extruded, rand walls
+        fp = [v.co.copy() for v in base.data.vertices if v.co.x * sx > 0.03 and v.co.z < 0.035]
+        cx = sum(p.x for p in fp) / len(fp)
+        cy = sum(p.y for p in fp) / len(fp)
+        ring = []
+        n = 40
+        for i in range(n):
+            a = 2 * math.pi * i / n
+            d = V(math.cos(a), math.sin(a), 0)
+            r = max(((p - V(cx, cy, p.z)).dot(d)) for p in fp)
+            ring.append(V(cx, cy, 0) + d * (r + 0.012))
+        ring = [lerp(ring[(i - 1) % n], ring[i], 0.5) * 0.5 + ring[i] * 0.25 + ring[(i + 1) % n] * 0.25
+                for i in range(n)]
+        bm = bmesh.new()
+        bot = [bm.verts.new(p + V(0, 0, -0.010)) for p in ring]
+        mid = [bm.verts.new(p + V(0, 0, 0.012)) for p in ring]
+        top = [bm.verts.new((p - V(cx, cy, 0)) * 0.96 + V(cx, cy, 0.032)) for p in ring]
+        for i in range(n):
+            j = (i + 1) % n
+            bm.faces.new((bot[j], bot[i], mid[i], mid[j]))
+            bm.faces.new((mid[j], mid[i], top[i], top[j]))
+        bm.faces.new(list(reversed(bot)))
+        bm.faces.new(top)
+        sole = mesh_from_bm(f"Boot_Sole_{side}", bm, smooth=False)
+        b = sole.modifiers.new("Bev", "BEVEL")
+        b.width = 0.003
+        b.segments = 2
+        b.limit_method = "ANGLE"
+        apply_modifiers(sole)
+        out.append((up, sole))
+    return out
+
+
 # ----------------------------------------------------------------------------
 # Assembly
 # ----------------------------------------------------------------------------
@@ -1426,6 +1550,7 @@ def build_geometry():
     base = build_body()
     base.hide_render = True
     fit_hand_joints(base)
+    fit_leg_joints(base)
     shirt_hi, pants_hi = build_garments(base)
     lows = []
     for hi, name, mat, target in ((shirt_hi, "Uniform_Shirt", "Shirt", UNIFORM_TRIS[0]),
@@ -1448,11 +1573,9 @@ def build_geometry():
     for s, parts in build_gloves_from(base):
         for o in parts:
             put("Operator_Body", o, "Glove")
-    for sx, parts in build_boots():
-        put("Operator_Body", parts[0], "Boot")
-        put("Operator_Body", parts[1], "Rubber")
-        put("Operator_Body", parts[2], "Rubber")
-        put("Operator_Body", parts[3], "Metal")
+    for up, sole in build_boots_from(base):
+        put("Operator_Body", up, "Boot")
+        put("Operator_Body", sole, "Rubber")
     A, G = build_carrier(w)
     A2, G2 = build_belt_rig(w)
     for o in A + A2:
@@ -1808,11 +1931,14 @@ def build_materials():
         nb.bump(sc["disp"], 0.5, 0.0008)
     xyz = nb.n("ShaderNodeSeparateXYZ")
     nb.link(nb.co, xyz.inputs[0])
-    rand = nb.ramp(xyz.outputs["Z"], 0.062, 0.056)
+    rand = nb.ramp(xyz.outputs["Z"], 0.040, 0.034)
     col = nb.mixc(rand, col, lin((46, 38, 30)))
-    lace_zone = nb.math("MULTIPLY", nb.ramp(xyz.outputs["Y"], 0.0, -0.035),
-                        nb.ramp(xyz.outputs["Z"], 0.085, 0.105), clamp=True)
-    laces = nb.wave(26.0, "Z", profile="SIN")
+    nrm = nb.n("ShaderNodeSeparateXYZ")
+    nb.link(nb.geo.outputs["Normal"], nrm.inputs[0])
+    lace_zone = nb.math("MULTIPLY", nb.ramp(nrm.outputs["Y"], -0.55, -0.85),     # boot front (tongue)
+                        nb.math("MULTIPLY", nb.ramp(xyz.outputs["Z"], 0.06, 0.08),
+                                nb.ramp(xyz.outputs["Z"], 0.21, 0.19)), clamp=True)
+    laces = nb.wave(55.0, "Z", profile="SIN")
     col = nb.mixc(nb.math("MULTIPLY", lace_zone, 0.85), col, lin((36, 32, 28)))
     nb.bump(nb.math("MULTIPLY", lace_zone, laces), 0.6, 0.002)
     nb.bump(nb.noise(140.0, 4.0, 0.7), 0.25, 0.0006)
@@ -2371,13 +2497,21 @@ def geo_test_render():
     os.makedirs(TEX_DIR, exist_ok=True)
     for name, d, tz, size in (("front", V(0, -1, 0), 0.92, 2.0), ("side", V(1, -0.25, 0), 0.92, 2.0),
                               ("back", V(0, 1, 0), 0.92, 2.0), ("head", V(0.5, -1, 0), 1.6, 0.55),
-                              ("hand", V(0.3, -1, 0.2), J["LeftHand"], 0.45), ("shin", V(0.4, -1, 0), V(0.1, 0, 0.35), 0.6)):
+                              ("hand", V(0.3, -1, 0.2), J["LeftHand"], 0.45), ("shin", V(0.4, -1, 0), V(0.1, 0, 0.35), 0.6), ("boot", V(0.6, -1, 0.25), V(0.18, 0, 0.12), 0.3)):
         cam.data.ortho_scale = size
         tgt = tz if isinstance(tz, Vector) else V(0, 0, tz)
         cam.location = tgt + d.normalized() * 5
         cam.rotation_euler = (tgt - cam.location).to_track_quat("-Z", "Y").to_euler()
         sc.render.filepath = os.path.join(TEX_DIR, f"geo_{name}.png")
         bpy.ops.render.render(write_still=True)
+    for o in PARTS.get("Operator_Uniform", []):                  # boot without the pants
+        o.hide_render = True
+    cam.data.ortho_scale = 0.3
+    tgt = V(0.18, 0, 0.12)
+    cam.location = tgt + V(0.6, -1, 0.25).normalized() * 5
+    cam.rotation_euler = (tgt - cam.location).to_track_quat("-Z", "Y").to_euler()
+    sc.render.filepath = os.path.join(TEX_DIR, "geo_boot_bare.png")
+    bpy.ops.render.render(write_still=True)
     # finger-joint check: base hand (wire-ish) + joint spheres
     for o in bpy.context.view_layer.objects:
         o.hide_render = True
