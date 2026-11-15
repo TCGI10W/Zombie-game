@@ -21,6 +21,18 @@ format; zombie clothes also get procedural dirt and blood layered on top.
 | `leather` | [Brown Leather](https://polyhaven.com/a/brown_leather) | Rob Tuytel | 0.40 m |
 | `burlap` | [Hessian 230](https://polyhaven.com/a/hessian_230) | colormass, Rico Cilliers | 0.27 m |
 
+## WARDEN operator (`tools/build_warden_operator.py`)
+
+Baked into `godot_characters/operator_warden_*` atlases (CC0, Poly Haven):
+[Stretch Poplin](https://polyhaven.com/a/stretch_poplin) (colormass, Rico Cilliers) - uniform,
+[Rough Linen](https://polyhaven.com/a/rough_linen) (colormass, Rico Cilliers) - cordura/webbing,
+[Fabric Leather 02](https://polyhaven.com/a/fabric_leather_02) (Rob Tuytel) - gloves,
+[Brown Leather](https://polyhaven.com/a/brown_leather) (Rob Tuytel) - boots,
+[Cotton Jersey](https://polyhaven.com/a/cotton_jersey) (colormass, Rico Cilliers) - balaclava,
+[Metal Plate](https://polyhaven.com/a/metal_plate) (Rob Tuytel) - hard-goods roughness.
+Body form: realistic male from Blender's
+[Human Base Meshes](https://www.blender.org/download/demo-files/) asset bundle (CC0).
+
 Still procedural (`tools/generate_textures_v4.py`): `zombie_skin`,
 `gorilla_hide`, `monster_scales`, `camo`, `gunmetal`, `macro_noise`,
 `sky_night`, `blood_vignette`.

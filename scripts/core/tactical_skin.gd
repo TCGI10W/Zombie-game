@@ -326,7 +326,11 @@ static func apply_operator_appearance(inst: Node, app: Dictionary, team_holo_ove
 				mi.set_surface_override_material(s_idx, base)
 
 	# 2) Modular 3D Mask / Emoji Visor mounted via BoneAttachment3D onto Head (+Z forward)
-	if mask_id != "native" and GameState.OPERATOR_MASKS.has(mask_id):
+	var custom_mask := mask_id != "native" and GameState.OPERATOR_MASKS.has(mask_id)
+	# Models with a built-in face mask (WARDEN's "Face_Mask" visor) swap it for the picked one.
+	for fm in inst.find_children("Face_Mask*", "MeshInstance3D", true, false):
+		(fm as MeshInstance3D).visible = not custom_mask
+	if custom_mask:
 		var mcfg: Dictionary = GameState.OPERATOR_MASKS[mask_id]
 		var mpath := String(mcfg.get("model", ""))
 		var led_path := String(mcfg.get("led_tex", ""))

@@ -150,7 +150,7 @@ const CHARACTERS := {
 	}
 }
 
-const OPERATOR_SKIN_ORDER: Array[String] = ["ghost_assault", "ghost_classic", "ghost_nvg", "recon_ghillie"]
+const OPERATOR_SKIN_ORDER: Array[String] = ["ghost_assault", "ghost_classic", "ghost_nvg", "recon_ghillie", "warden_field"]
 const OPERATOR_SKINS := {
 	"ghost_assault": {
 		"name": "GHOST ASSAULT",
@@ -171,6 +171,11 @@ const OPERATOR_SKINS := {
 		"name": "KORTAC RECON",
 		"desc": "Armored sniper hood, tactical reconnaissance cape & chest rig.",
 		"model": "res://godot_characters/tactical_operator_recon.glb",
+	},
+	"warden_field": {
+		"name": "WARDEN FIELD KIT",
+		"desc": "High-cut rail helmet, smoked ballistic visor, comms headset, plate carrier & drop-leg holster.",
+		"model": "res://godot_characters/operator_warden.glb",
 	},
 }
 
