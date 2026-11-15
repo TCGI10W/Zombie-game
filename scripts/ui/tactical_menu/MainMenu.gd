@@ -114,6 +114,14 @@ var _operator_fill_light: OmniLight3D
 var _operator_rim_light: OmniLight3D
 var _page_tween: Tween
 var _operator_model_path: String = ""
+# Operator skin scenes stay referenced here (path -> PackedScene) so switching
+# skins never reloads a GLB from disk (Ghost/Recon took 0.6-1.3 s each, every
+# switch, because freeing the old instance dropped the last reference).
+var _operator_scene_cache: Dictionary = {}
+var _operator_scene_loading: Dictionary = {}   # path -> true while a threaded load runs
+var _operator_pending_path: String = ""         # skin picked before its scene finished loading
+var _operator_warm_queue: Array[String] = []    # loaded skins whose tinted materials aren't built yet
+var _operator_warm_key: String = ""             # appearance the warm-up materials were built for
 var _operator_weapon_id: String = ""
 var _operator_appearance_key: String = ""
 var operator_zoom_mask: bool = false
@@ -243,6 +251,10 @@ func _unmute() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if _operator_pending_path != "" and _operator_scene_ready(_operator_pending_path) != null:
+		_operator_pending_path = ""
+		refresh_operator_showcase()
+	_tick_operator_preload()
 	var bench_free: bool = not _gunsmith.active and not _loadout.active
 	if bench_free:
 		_pedestal.rotate_y(PEDESTAL_SPEED * delta)
@@ -1500,7 +1512,90 @@ func _resolve_operator_model_path() -> String:
 	return OPERATOR_FALLBACK_MODEL
 
 
-func _spawn_operator_mesh(op_path: String) -> void:
+## Starts background loads of every operator skin scene (menu open).
+func _prewarm_operator_scenes() -> void:
+	for sid in GameState.OPERATOR_SKIN_ORDER:
+		_request_operator_scene(GameState.resolve_skin_model_path(String(sid)))
+
+
+func _request_operator_scene(path: String) -> void:
+	if path == "" or _operator_scene_cache.has(path) or _operator_scene_loading.has(path):
+		return
+	if not ResourceLoader.exists(path):
+		return
+	if ResourceLoader.load_threaded_request(path, "PackedScene", true) == OK:
+		_operator_scene_loading[path] = true
+
+
+## Per frame: collect finished background loads, then warm one skin's
+## camo-tinted materials (first apply_operator_appearance costs ~15-20 ms per
+## skin; doing it here, one skin per idle frame, keeps the first pick cheap).
+func _tick_operator_preload() -> void:
+	for path in _operator_scene_loading.keys():
+		if ResourceLoader.load_threaded_get_status(String(path)) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_operator_scene_ready(String(path))
+	var app: Dictionary = GameState.get_operator_appearance()
+	var key := "%s|%s|%s" % [String(app.get("camo", "")), String(app.get("mask", "")), String(app.get("accent", ""))]
+	if key != _operator_warm_key:
+		_operator_warm_key = key
+		_operator_warm_queue.clear()
+		for p in _operator_scene_cache.keys():
+			_operator_warm_queue.append(String(p))
+	while not _operator_warm_queue.is_empty():
+		var path: String = _operator_warm_queue.pop_back()
+		if path == _operator_model_path or not _operator_scene_cache.has(path):
+			continue
+		var inst := (_operator_scene_cache[path] as PackedScene).instantiate()
+		if inst != null:
+			TacticalSkin.apply_operator_appearance(inst, app)
+			inst.free()
+		break
+
+
+## Non-blocking: the cached PackedScene, or null while its threaded load runs.
+func _operator_scene_ready(path: String) -> PackedScene:
+	if _operator_scene_cache.has(path):
+		return _operator_scene_cache[path] as PackedScene
+	_request_operator_scene(path)
+	var ps: PackedScene = null
+	if _operator_scene_loading.has(path):
+		var st := ResourceLoader.load_threaded_get_status(path)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return null
+		_operator_scene_loading.erase(path)
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
+			ps = ResourceLoader.load_threaded_get(path) as PackedScene
+	if ps == null and ResourceLoader.exists(path):
+		ps = load(path) as PackedScene               # threaded load failed: fall back once
+	if ps != null:
+		_operator_scene_cache[path] = ps
+		_operator_warm_queue.append(path)
+	return ps
+
+
+## Blocking variant for the very first model when the menu opens.
+func _operator_scene_now(path: String) -> PackedScene:
+	if _operator_scene_cache.has(path):
+		return _operator_scene_cache[path] as PackedScene
+	var ps: PackedScene = null
+	if _operator_scene_loading.has(path):
+		_operator_scene_loading.erase(path)
+		ps = ResourceLoader.load_threaded_get(path) as PackedScene
+	if ps == null and ResourceLoader.exists(path):
+		ps = load(path) as PackedScene
+	if ps != null:
+		_operator_scene_cache[path] = ps
+		_operator_warm_queue.append(path)
+	return ps
+
+
+func _spawn_operator_mesh(op_path: String, blocking: bool = false) -> void:
+	var ps: PackedScene = _operator_scene_now(op_path) if blocking else _operator_scene_ready(op_path)
+	if ps == null:
+		# Still streaming in: keep the current operator on screen, swap when ready.
+		_operator_pending_path = op_path
+		return
+	_operator_pending_path = ""
 	if is_instance_valid(_operator_inst):
 		if _operator_inst.get_parent():
 			_operator_inst.get_parent().remove_child(_operator_inst)
@@ -1509,9 +1604,6 @@ func _spawn_operator_mesh(op_path: String) -> void:
 	_operator_rig = null
 	_operator_adapter = null
 	if not is_instance_valid(_operator_root) or not ResourceLoader.exists(op_path):
-		return
-	var ps: PackedScene = load(op_path) as PackedScene
-	if ps == null:
 		return
 	_operator_inst = ps.instantiate() as Node3D
 	if _operator_inst == null:
@@ -1549,7 +1641,8 @@ func _build_operator_showcase(set_root: Node3D) -> void:
 	_operator_root.rotation.y = PI + 0.36
 	set_root.add_child(_operator_root)
 
-	_spawn_operator_mesh(op_path)
+	_prewarm_operator_scenes()
+	_spawn_operator_mesh(op_path, true)
 	if _operator_inst == null:
 		return
 
