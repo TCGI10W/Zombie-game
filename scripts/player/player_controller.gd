@@ -227,6 +227,7 @@ var grenade_rig: Node3D
 # Viewmodel moving parts (from the gun GLB): name -> {node, pos, rot}
 const VM_PARTS := ["SlidePivot", "BoltPivot", "PumpPivot", "MagPivot", "CylinderPivot", "CoverPivot", "HammerPivot", "ArmL", "ArmR", "CoilPivot"]
 var vm_parts: Dictionary = {}
+var _gun_anim: AnimationPlayer
 var fire_anim_t: float = 9.0
 var pump_t: float = 9.0
 var pump_eject: bool = false
@@ -1869,6 +1870,7 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 		pitch_s *= 0.9
 	GameState.play_sfx(w_cfg["sfx"], -2.0, pitch_s)
 	fire_anim_t = 0.0
+	_play_gun_clip(String(w_cfg.get("anim_fire", "")))
 	shots_fired += 1
 	if w_id in ["shotgun", "spas12"]:
 		pump_t = -0.14
@@ -2356,6 +2358,9 @@ func _start_reload() -> void:
 		reload_total = float(w_cfg["reload_time"]) * empty_mult / speed
 		GameState.play_sfx("reload", -2.0, clampf(speed, 0.8, 1.6))
 	reload_timer = reload_total
+	var r_clip := String(w_cfg.get("anim_reload_empty" if reload_was_empty else "anim_reload", ""))
+	if r_clip != "":
+		_play_gun_clip(r_clip, _gun_clip_speed(r_clip, reload_total))
 	_emit_ammo()
 
 
@@ -2395,6 +2400,8 @@ func _begin_swap(new_slot: int) -> void:
 	swap_dur = 0.16 / dex_mult()
 	swap_timer = swap_dur
 	is_reloading = false
+	if is_instance_valid(_gun_anim):
+		_gun_anim.stop()
 	is_ads = false
 	GameState.play_sfx("weapon_swap", -5.0, 1.0)
 
@@ -3282,13 +3289,15 @@ func _equip_weapon_model(w_id: String) -> void:
 		gun_model.get_parent().remove_child(gun_model)
 		gun_model.queue_free()
 		gun_model = null
+	_gun_anim = null
 	_computed_ads_valid = false
 	var cfg := get_weapon_cfg(w_id)
 	var path: String = cfg["model"]
-	if ResourceLoader.exists(path):
-		var packed: PackedScene = load(path)
-		gun_model = packed.instantiate()
+	var built := WeaponRigBuilder.instantiate_weapon(path)
+	if built != null:
+		gun_model = built
 		_vm_model_root.add_child(gun_model)
+		_cache_gun_animation()
 		vm_parts.clear()
 		for pn in VM_PARTS:
 			var n := gun_model.find_child(pn, true, false) as Node3D
@@ -3339,6 +3348,31 @@ func _equip_weapon_model(w_id: String) -> void:
 	muzzle_flash.position = Vector3(0, muzzle.x, -muzzle.y - 0.04)
 	muzzle_light.position = muzzle_flash.position
 	bloom = 0.0
+
+
+func _cache_gun_animation() -> void:
+	_gun_anim = null
+	if not is_instance_valid(gun_model):
+		return
+	for n in gun_model.find_children("*", "AnimationPlayer", true, false):
+		var ap := n as AnimationPlayer
+		if ap != null:
+			_gun_anim = ap
+			break
+
+
+func _play_gun_clip(clip: String, speed: float = 1.0) -> void:
+	if clip == "" or not is_instance_valid(_gun_anim) or not _gun_anim.has_animation(clip):
+		return
+	_gun_anim.speed_scale = speed
+	_gun_anim.play(clip, 0.04)
+
+
+func _gun_clip_speed(clip: String, target_len: float) -> float:
+	if not is_instance_valid(_gun_anim) or not _gun_anim.has_animation(clip):
+		return 1.0
+	var clip_len: float = _gun_anim.get_animation(clip).length
+	return clampf(clip_len / maxf(0.05, target_len), 0.6, 2.4)
 
 
 func _emit_ammo() -> void:

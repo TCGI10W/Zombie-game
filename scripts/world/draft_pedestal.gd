@@ -145,16 +145,14 @@ func _apply_label_and_color() -> void:
 		var w_def: Dictionary = GameState.WEAPONS.get(wid, {})
 		var mpath: String = String(w_def.get("model", ""))
 		if mpath != "" and ResourceLoader.exists(mpath):
-			var packed := load(mpath) as PackedScene
-			if packed != null:
-				_weapon_preview = packed.instantiate() as Node3D
-				if _weapon_preview != null:
-					_strip_arms_and_layers(_weapon_preview)
-					_weapon_preview.position = Vector3(0.0, 1.48, 0.0)
-					_weapon_preview.scale = Vector3.ONE * 1.45
-					add_child(_weapon_preview)
-					if _prism != null:
-						_prism.visible = false
+			_weapon_preview = WeaponRigBuilder.instantiate_weapon(mpath)
+			if _weapon_preview != null:
+				_strip_arms_and_layers(_weapon_preview)
+				_weapon_preview.position = Vector3(0.0, 1.48, 0.0)
+				_weapon_preview.scale = Vector3.ONE * 1.45
+				add_child(_weapon_preview)
+				if _prism != null:
+					_prism.visible = false
 
 	if _label != null:
 		_label.modulate = accent

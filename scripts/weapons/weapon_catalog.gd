@@ -1,7 +1,7 @@
 class_name WeaponCatalog
 extends RefCounted
 
-# Master catalog of all 40 weapons (8 core + 32 new), PvP damage balancing,
+# Master catalog of all 43 weapons (8 core + 32 new + 3 arsenal), PvP damage balancing,
 # lethal/tactical ordnance, field perks, and 5 default custom loadout sets.
 
 const WEAPONS := {
@@ -473,6 +473,44 @@ const WEAPONS := {
 		"box_weight": 7, "desc": "Silent tactical crossbow firing delayed explosive-tip bolts.",
 		"style": {"tint": Color(0.18, 0.20, 0.22), "accent": Color(0.88, 0.24, 0.16), "xbow_limbs": true, "optic": "red_dot"},
 	},
+
+	# === +3 HARD-SURFACE ARSENAL WEAPONS (animated GLB viewmodels) ===
+	"ar15_carbine": {
+		"id": "ar15_carbine", "name": "AR-15 PATROL", "class": "rifle", "slot": "primary",
+		"model": "res://godot_weapons/ar15_carbine.glb", "sfx": "gun_rifle", "sfx_pitch": 1.0,
+		"damage": 52.0, "headshot_mult": 2.3, "fire_rate": 0.095, "automatic": true,
+		"mag_size": 30, "reserve_max": 240, "reload_time": 1.85, "reload_type": "mag",
+		"pellets": 1, "spread_deg": 2.0, "ads_spread_deg": 0.22, "bloom": 0.4,
+		"range": 92.0, "recoil_pitch": 1.15, "recoil_yaw": 0.45, "penetration": 1, "move_mult": 0.98,
+		"ads_pos": Vector3(0.0, -0.10, -0.34), "ads_fov": 56.0, "ads_time": 0.2, "muzzle": Vector2(0.068, 0.5055),
+		"anim_fire": "Fire_Single", "anim_reload": "Reload_Tactical", "anim_reload_empty": "Reload_Empty",
+		"box_weight": 11, "desc": "Lightweight 5.56 patrol carbine with a full mechanical animation set.",
+		"style": {"tint": Color(0.20, 0.21, 0.23), "accent": Color(0.15, 0.16, 0.17)},
+	},
+	"service_pistol": {
+		"id": "service_pistol", "name": "P320 SERVICE", "class": "pistol", "slot": "secondary",
+		"model": "res://godot_weapons/service_pistol.glb", "sfx": "gun_pistol", "sfx_pitch": 1.0,
+		"damage": 34.0, "headshot_mult": 2.2, "fire_rate": 0.13, "automatic": false,
+		"mag_size": 17, "reserve_max": 102, "reload_time": 1.45, "reload_type": "mag",
+		"pellets": 1, "spread_deg": 1.5, "ads_spread_deg": 0.2, "bloom": 0.5,
+		"range": 62.0, "recoil_pitch": 1.35, "recoil_yaw": 0.5, "penetration": 0, "move_mult": 1.05,
+		"ads_pos": Vector3(0.0, -0.09, -0.28), "ads_fov": 64.0, "ads_time": 0.14, "muzzle": Vector2(0.044, 0.118),
+		"anim_fire": "Fire_Single", "anim_reload": "Reload_Tactical", "anim_reload_empty": "Reload_Empty",
+		"box_weight": 4, "desc": "17-round 9mm service pistol with slide-driven mechanical cycles.",
+		"style": {"tint": Color(0.23, 0.24, 0.26), "accent": Color(0.14, 0.15, 0.16)},
+	},
+	"compact_smg": {
+		"id": "compact_smg", "name": "KURZ-9 COMPACT", "class": "smg", "slot": "primary",
+		"model": "res://godot_weapons/compact_smg.glb", "sfx": "gun_smg", "sfx_pitch": 1.02,
+		"damage": 30.0, "headshot_mult": 2.15, "fire_rate": 0.075, "automatic": true,
+		"mag_size": 32, "reserve_max": 224, "reload_time": 1.75, "reload_type": "mag",
+		"pellets": 1, "spread_deg": 2.2, "ads_spread_deg": 0.5, "bloom": 0.32,
+		"range": 55.0, "recoil_pitch": 0.8, "recoil_yaw": 0.55, "penetration": 0, "move_mult": 1.03,
+		"ads_pos": Vector3(0.0, -0.10, -0.30), "ads_fov": 60.0, "ads_time": 0.16, "muzzle": Vector2(0.062, 0.312),
+		"anim_fire": "Fire_Burst", "anim_reload": "Reload_Tactical", "anim_reload_empty": "Reload_Empty",
+		"box_weight": 10, "desc": "Collapsible-stock 9mm compact SMG built for close-quarters speed.",
+		"style": {"tint": Color(0.19, 0.20, 0.22), "accent": Color(0.13, 0.14, 0.15)},
+	},
 }
 
 const PVP_DAMAGE := {
@@ -496,6 +534,8 @@ const PVP_DAMAGE := {
 	"glock18_auto": 17.0, "deagle_50": 62.0, "usp_tactical": 31.0,
 	# +4 Launchers & Special
 	"rpg7": 145.0, "m79_thumper": 122.0, "m32_rotary": 102.0, "crossbow_fury": 116.0,
+	# +3 Hard-surface arsenal
+	"ar15_carbine": 28.0, "service_pistol": 24.0, "compact_smg": 20.5,
 }
 
 const LETHALS := {

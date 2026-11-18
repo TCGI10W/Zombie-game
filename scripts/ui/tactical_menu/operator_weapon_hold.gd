@@ -24,6 +24,16 @@ const ANCHORS := {
 	"res://godot_characters/wpn_sniper_rifle.glb": {
 		"grip": Vector3(0.014, -0.018, 0.106), "grip_dir": Vector3(0.0, -1.0, 0.35),
 		"support": Vector3(-0.004, -0.030, -0.180), "butt": Vector3(0.0, 0.0, 0.370)},
+	# Hard-surface arsenal GLBs (origin at grip/trigger pivot, muzzle -Z)
+	"res://godot_weapons/ar15_carbine.glb": {
+		"grip": Vector3(0.0, -0.040, 0.015), "grip_dir": Vector3(0.0, -1.0, 0.35),
+		"support": Vector3(-0.004, 0.048, -0.200), "butt": Vector3(0.0, 0.050, 0.340)},
+	"res://godot_weapons/service_pistol.glb": {
+		"grip": Vector3(0.0, -0.050, 0.040), "grip_dir": Vector3(0.0, -1.0, 0.25),
+		"support": Vector3(-0.006, -0.058, 0.040), "butt": Vector3(0.0, 0.030, 0.020)},
+	"res://godot_weapons/compact_smg.glb": {
+		"grip": Vector3(0.0, -0.030, 0.020), "grip_dir": Vector3(0.0, -1.0, 0.30),
+		"support": Vector3(-0.004, 0.045, -0.170), "butt": Vector3(0.0, 0.050, 0.280)},
 }
 const FALLBACK := "res://godot_characters/wpn_m4_rifle.glb"
 

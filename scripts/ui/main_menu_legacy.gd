@@ -58,7 +58,7 @@ const MODES := {
 const PAGE_ORDER := ["play", "loadouts", "multiplayer", "coop", "career", "intel", "options"]
 const PAGE_META := {
 	"play": {"label": "PLAY", "title": "TACTICAL DEPLOYMENT", "icon": "play"},
-	"loadouts": {"label": "ARMORY", "title": "ARMORY  //  40 WEAPONS & CUSTOM SETS", "icon": "rifle"},
+	"loadouts": {"label": "ARMORY", "title": "ARMORY  //  43 WEAPONS & CUSTOM SETS", "icon": "rifle"},
 	"multiplayer": {"label": "MULTIPLAYER", "title": "PVP MULTIPLAYER  //  UP TO 32P", "icon": "target"},
 	"coop": {"label": "CO-OP", "title": "CO-OP SQUAD", "icon": "user"},
 	"career": {"label": "CAREER", "title": "CAREER RECORD", "icon": "crown"},
@@ -1159,10 +1159,7 @@ func _attach_showcase_weapon_path(mpath: String, w_id: String, atts: Array, camo
 		return
 	if mpath == "" or not ResourceLoader.exists(mpath):
 		return
-	var packed := load(mpath) as PackedScene
-	if packed == null:
-		return
-	var inst := packed.instantiate() as Node3D
+	var inst := WeaponRigBuilder.instantiate_weapon(mpath)
 	if inst == null:
 		return
 	if w_id != "":

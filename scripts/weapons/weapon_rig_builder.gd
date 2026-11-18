@@ -3,19 +3,58 @@ extends RefCounted
 
 # Procedural weapon appearance customization, PBR texture skins/camos,
 # multi-part 3D attachments, and Gunsmith 360° centerpiece builder across
-# all 40 weapons:
+# all 43 weapons:
 # 1) 1st-person viewmodels + 3D menu Gunsmith (decorate_viewmodel / build_gunsmith_weapon)
 # 2) 3rd-person world guns on PvP bots & remote players (build_world_gun)
 
 static var _mat_cache: Dictionary = {}
 static var _tex_cache: Dictionary = {}
 
+const ARSENAL_DIR := "res://godot_weapons/"
+
+
+static func is_arsenal_model(path: String) -> bool:
+	return path.begins_with(ARSENAL_DIR)
+
+
+# Arsenal GLBs are authored barrel-down -Y in Blender, which the glTF Y-up
+# export turns into +Z. Godot's forward is -Z, so wrap them in an orientation
+# node (never rotate the imported root itself: its clips animate that node).
+static func instantiate_weapon(path: String) -> Node3D:
+	if path == "" or not ResourceLoader.exists(path):
+		return null
+	var packed := load(path) as PackedScene
+	if packed == null:
+		return null
+	var inst := packed.instantiate() as Node3D
+	if inst == null:
+		return null
+	if not is_arsenal_model(path):
+		return inst
+	var holder := Node3D.new()
+	holder.name = "ArsenalWeapon"
+	var orient := Node3D.new()
+	orient.name = "ArsenalOrient"
+	orient.rotation.y = PI
+	orient.add_child(inst)
+	holder.add_child(orient)
+	return holder
+
+
+static func _is_limb_name(nm: String) -> bool:
+	# Weapon furniture such as "Handguard" shares the prefix but is real geometry.
+	if nm.begins_with("Handguard") or nm.begins_with("HandStop") or nm.begins_with("Handrail"):
+		return false
+	if nm.begins_with("Armor") or nm.begins_with("Armory") or nm.begins_with("Armature"):
+		return false
+	return nm.begins_with("Arm") or nm.begins_with("Hand")
+
 
 static func _is_arm_or_hand(n: Node) -> bool:
 	var cur: Node = n
 	while cur != null:
 		var s := cur.name
-		if s.begins_with("Arm") or s.begins_with("Hand"):
+		if _is_limb_name(s):
 			return true
 		if cur is Node3D and cur.get_parent() == null:
 			break
@@ -26,7 +65,7 @@ static func _is_arm_or_hand(n: Node) -> bool:
 
 
 static func _hide_arms_recursive(n: Node) -> void:
-	if n.name.begins_with("Arm") or n.name.begins_with("Hand"):
+	if _is_limb_name(n.name):
 		if n is Node3D:
 			(n as Node3D).visible = false
 		return
@@ -221,11 +260,15 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 	var crimson_mat: Material = mats["crimson"]
 
 	var model_path := String(cfg.get("model", ""))
+	var is_ar15_glb := model_path.ends_with("ar15_carbine.glb")
+	var is_p320_glb := model_path.ends_with("service_pistol.glb")
+	var is_kurz_glb := model_path.ends_with("compact_smg.glb")
+	var is_arsenal_glb := is_ar15_glb or is_p320_glb or is_kurz_glb
 	var is_lmg_glb := model_path.ends_with("vm_lmg.glb")
 	var is_shotgun_glb := model_path.ends_with("vm_shotgun.glb")
-	var is_pistol_glb := model_path.ends_with("vm_pistol.glb")
+	var is_pistol_glb := model_path.ends_with("vm_pistol.glb") or is_p320_glb
 	var is_revolver_glb := model_path.ends_with("vm_revolver.glb")
-	var is_smg_glb := model_path.ends_with("vm_smg.glb")
+	var is_smg_glb := model_path.ends_with("vm_smg.glb") or is_kurz_glb
 	var is_sniper_glb := model_path.ends_with("vm_sniper.glb")
 	var is_volt_glb := model_path.ends_with("vm_volt.glb")
 	var is_scoped := bool(cfg.get("scoped", false)) or is_sniper_glb
@@ -257,7 +300,7 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 			mi.visible = false
 			continue
 		var nm := mi.name
-		if hide_irons and nm in ["FrontPost", "FrontSight", "RearSight", "RearSight.001", "RearEar", "RearEar.001", "Bead"]:
+		if hide_irons and nm in ["FrontPost", "FrontSight", "RearSight", "RearSight.001", "RearEar", "RearEar.001", "Bead", "Iron_Sights"]:
 			mi.visible = false
 			continue
 		else:
@@ -286,7 +329,13 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 	gun_model.add_child(decor)
 
 	var rail_top_y := 0.067
-	if is_lmg_glb:
+	if is_ar15_glb:
+		rail_top_y = 0.099
+	elif is_p320_glb:
+		rail_top_y = 0.060
+	elif is_kurz_glb:
+		rail_top_y = 0.093
+	elif is_lmg_glb:
 		rail_top_y = 0.088
 	elif is_pistol_glb or is_revolver_glb:
 		rail_top_y = 0.062
@@ -301,7 +350,16 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 
 	var iron_y := 0.0748
 	var iron_z := -0.18
-	if is_pistol_glb:
+	if is_ar15_glb:
+		iron_y = 0.128
+		iron_z = 0.055
+	elif is_p320_glb:
+		iron_y = 0.065
+		iron_z = 0.052
+	elif is_kurz_glb:
+		iron_y = 0.115
+		iron_z = 0.050
+	elif is_pistol_glb:
 		iron_y = 0.0715
 		iron_z = -0.09
 	elif is_revolver_glb:
@@ -323,9 +381,40 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 		iron_y = 0.1250
 		iron_z = -0.18
 
+	# Arsenal GLBs already model their own rails, magazines and muzzle devices, so
+	# decorations mount on measured socket heights instead of the generic offsets.
+	var arsenal_optic_z := clampf(muzzle_z * 0.28, -0.24, -0.05)
+	var arsenal_under_y := rail_top_y - 0.02
+	var arsenal_under_z := -0.30
+	var arsenal_laser_z := -0.20
+	var arsenal_grip_z := -0.18
+	var arsenal_light_scale := 1.0
+	if is_ar15_glb:
+		arsenal_optic_z = 0.032
+		arsenal_under_y = 0.026
+		arsenal_under_z = -0.30
+		arsenal_laser_z = -0.20
+		arsenal_grip_z = -0.18
+	elif is_p320_glb:
+		arsenal_optic_z = 0.020
+		arsenal_under_y = -0.028
+		arsenal_under_z = -0.060
+		arsenal_laser_z = -0.075
+		arsenal_grip_z = -0.045
+		arsenal_light_scale = 0.78
+	elif is_kurz_glb:
+		arsenal_optic_z = 0.028
+		arsenal_under_y = 0.028
+		arsenal_under_z = -0.20
+		arsenal_laser_z = -0.13
+		arsenal_grip_z = -0.10
+
 	# Native PBR gun meshes contain complete rails, handguards, stocks & barrels
 	if not hide_base and "flashlight" in atts:
-		_add_tactical_flashlight(decor, Vector3(0.024, rail_top_y - 0.02, -0.34), 1.0, dark_mat, barrel_mat)
+		if is_arsenal_glb:
+			_add_tactical_flashlight(decor, Vector3(0.022, arsenal_under_y, arsenal_under_z), arsenal_light_scale, dark_mat, barrel_mat)
+		else:
+			_add_tactical_flashlight(decor, Vector3(0.024, rail_top_y - 0.02, -0.34), 1.0, dark_mat, barrel_mat)
 
 	var has_supp := bool(style.get("suppressor", false)) or ("suppressor" in atts)
 	var has_hvy := bool(style.get("long_barrel", false)) or ("heavy_barrel" in atts)
@@ -377,6 +466,8 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 	var sight_anchor_pos := Vector3(0.0, iron_y, iron_z)
 	var glass_alpha := 0.22 if is_preview else 0.05
 	var opt_z := clampf(muzzle_z * 0.28, -0.24, -0.05)
+	if is_arsenal_glb:
+		opt_z = arsenal_optic_z
 	if is_shotgun_glb and optic_kind == "" and not hide_base:
 		sight_anchor_pos = Vector3(0.0, iron_y, -0.14)
 	elif optic_kind != "" and optic_kind != "sniper_scope" and not hide_base:
@@ -508,8 +599,9 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 			_add_socket(decor, "Socket_Optic", Vector3(0.0, ret_y + 0.013, opt_z), "REFLEX RED DOT", "optic", "red_dot")
 
 	# 4. Extended / Drum Magazine, Angled Quickdraw Foregrip, AN/PEQ-15 Laser & Ammo Tech
+	# Arsenal GLBs ship a correctly seated magazine, so never bolt a second one on.
 	var mag_z := clampf(muzzle_z * 0.34, -0.24, -0.06)
-	if bool(style.get("ext_mag", false)) or ("ext_mag" in atts):
+	if not is_arsenal_glb and (bool(style.get("ext_mag", false)) or ("ext_mag" in atts)):
 		var mag := BoxMesh.new()
 		mag.size = Vector3(0.024, 0.125, 0.044)
 		_add_mesh(decor, "ExtMag", mag, Vector3(0.0, muzzle_y - 0.102, mag_z), Vector3(-0.22, 0.0, 0.0), dark_mat)
@@ -518,7 +610,7 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 		_add_mesh(decor, "ExtMagBase", base, Vector3(0.0, muzzle_y - 0.162, mag_z - 0.014), Vector3(-0.22, 0.0, 0.0), primary_mat)
 		_add_socket(decor, "Socket_Mag", Vector3(0.0, muzzle_y - 0.135, mag_z - 0.008), "EXTENDED MAG", "mag", "ext_mag")
 
-	if bool(style.get("drum_mag", false)):
+	if not is_arsenal_glb and bool(style.get("drum_mag", false)):
 		var drum := CylinderMesh.new()
 		drum.top_radius = 0.056
 		drum.bottom_radius = 0.056
@@ -532,6 +624,8 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 
 	if bool(style.get("foregrip", false)) or ("quickdraw" in atts):
 		var fg_z := clampf(muzzle_z * 0.60, -0.44, -0.14)
+		if is_arsenal_glb:
+			fg_z = arsenal_grip_z
 		var clamp_b := BoxMesh.new()
 		clamp_b.size = Vector3(0.024, 0.014, 0.040)
 		_add_mesh(decor, "ForegripBase", clamp_b, Vector3(0.0, muzzle_y - 0.028, fg_z), Vector3.ZERO, dark_mat)
@@ -545,21 +639,27 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 
 	if "tac_laser" in atts:
 		var lz_z := clampf(muzzle_z * 0.68, -0.50, -0.15)
+		var lz_y := minf(muzzle_y - 0.004, rail_top_y - 0.014)
+		var lz_x := 0.024
+		if is_arsenal_glb:
+			lz_z = arsenal_laser_z
+			lz_y = arsenal_under_y
+			lz_x = -0.022
 		var lbox := BoxMesh.new()
 		lbox.size = Vector3(0.022, 0.018, 0.058)
-		_add_mesh(decor, "LaserPod", lbox, Vector3(0.024, minf(muzzle_y - 0.004, rail_top_y - 0.014), lz_z), Vector3.ZERO, barrel_mat)
+		_add_mesh(decor, "LaserPod", lbox, Vector3(lz_x, lz_y, lz_z), Vector3.ZERO, barrel_mat)
 		var emitter := CylinderMesh.new()
 		emitter.top_radius = 0.0052
 		emitter.bottom_radius = 0.0052
 		emitter.height = 0.010
-		_add_mesh(decor, "LaserLens", emitter, Vector3(0.028, minf(muzzle_y - 0.002, rail_top_y - 0.012), lz_z - 0.030), Vector3(PI * 0.5, 0.0, 0.0), _emissive_mat(Color(0.28, 1.0, 0.42), 3.0, 1.0, true))
+		_add_mesh(decor, "LaserLens", emitter, Vector3(lz_x + 0.004, lz_y + 0.002, lz_z - 0.030), Vector3(PI * 0.5, 0.0, 0.0), _emissive_mat(Color(0.28, 1.0, 0.42), 3.0, 1.0, true))
 		if is_preview:
 			var beam := CylinderMesh.new()
 			beam.top_radius = 0.0018
 			beam.bottom_radius = 0.0018
 			beam.height = 0.36
-			_add_mesh(decor, "GunsmithLaserBeam", beam, Vector3(0.028, minf(muzzle_y - 0.002, rail_top_y - 0.012), lz_z - 0.215), Vector3(PI * 0.5, 0.0, 0.0), _emissive_mat(Color(0.28, 1.0, 0.42), 2.2, 0.36, true))
-		_add_socket(decor, "Socket_Laser", Vector3(0.028, minf(muzzle_y - 0.002, rail_top_y - 0.012), lz_z), "TAC-LASER", "laser", "tac_laser")
+			_add_mesh(decor, "GunsmithLaserBeam", beam, Vector3(lz_x + 0.004, lz_y + 0.002, lz_z - 0.215), Vector3(PI * 0.5, 0.0, 0.0), _emissive_mat(Color(0.28, 1.0, 0.42), 2.2, 0.36, true))
+		_add_socket(decor, "Socket_Laser", Vector3(lz_x + 0.004, lz_y + 0.002, lz_z), "TAC-LASER", "laser", "tac_laser")
 
 	if "fmj" in atts and not hide_base:
 		var fmj_z := clampf(muzzle_z * 0.48, -0.36, -0.10)
@@ -899,14 +999,7 @@ static func build_gunsmith_weapon(w_id: String, atts: Array, camo_id: String = "
 	var mpath := String(wcfg.get("model", "res://assets/models/vm_rifle.glb"))
 	var pivot := Node3D.new()
 	pivot.name = "GunsmithWeapon"
-	if mpath == "" or not ResourceLoader.exists(mpath):
-		pivot.set_meta("span", 0.7)
-		return pivot
-	var packed := load(mpath) as PackedScene
-	if packed == null:
-		pivot.set_meta("span", 0.7)
-		return pivot
-	var inst := packed.instantiate() as Node3D
+	var inst := instantiate_weapon(mpath)
 	if inst == null:
 		pivot.set_meta("span", 0.7)
 		return pivot
@@ -924,12 +1017,15 @@ static func build_gunsmith_weapon(w_id: String, atts: Array, camo_id: String = "
 	return pivot
 
 
-static var _world_gun_scene_cache: Dictionary = {}
-
-
 static func _world_gun_path(cls: String, w_id: String) -> String:
 	if w_id == "knife" or cls == "melee":
 		return "res://godot_characters/wpn_tactical_knife.glb"
+	if w_id == "ar15_carbine":
+		return ARSENAL_DIR + "ar15_carbine.glb"
+	if w_id == "service_pistol":
+		return ARSENAL_DIR + "service_pistol.glb"
+	if w_id == "compact_smg":
+		return ARSENAL_DIR + "compact_smg.glb"
 	match cls:
 		"pistol":
 			return "res://godot_characters/wpn_deagle_pistol.glb"
@@ -960,24 +1056,17 @@ static func build_world_gun(gun_root: Node3D, w_id: String, camo_id: String = "f
 	var acc_mat: Material = mats["accent"]
 
 	var glb_path := _world_gun_path(cls, w_id)
-	if ResourceLoader.exists(glb_path):
-		var ps: PackedScene = _world_gun_scene_cache.get(glb_path) as PackedScene
-		if ps == null:
-			ps = load(glb_path) as PackedScene
-			if ps != null:
-				_world_gun_scene_cache[glb_path] = ps
-		if ps != null:
-			var inst := ps.instantiate() as Node3D
-			if inst != null:
-				if cls == "lmg":
-					inst.scale = Vector3(1.12, 1.08, 1.14)
-				gun_root.add_child(inst)
-				var aabb := _compute_local_aabb(inst)
-				var muzzle_z := minf(-0.18, aabb.position.z - 0.02)
-				var muzzle_y := aabb.position.y + aabb.size.y * 0.62
-				if w_id != "knife" and w_id != "rpg7":
-					_add_tactical_flashlight(gun_root, Vector3(0.026, muzzle_y, muzzle_z * 0.65), 1.35, dark_mat, barrel_mat)
-				return Vector3(0.0, muzzle_y, muzzle_z)
+	var inst := instantiate_weapon(glb_path)
+	if inst != null:
+		if cls == "lmg":
+			inst.scale = Vector3(1.12, 1.08, 1.14)
+		gun_root.add_child(inst)
+		var aabb := _compute_local_aabb(inst)
+		var muzzle_z := minf(-0.18, aabb.position.z - 0.02)
+		var muzzle_y := aabb.position.y + aabb.size.y * 0.62
+		if w_id != "knife" and w_id != "rpg7":
+			_add_tactical_flashlight(gun_root, Vector3(0.026, muzzle_y, muzzle_z * 0.65), 1.35, dark_mat, barrel_mat)
+		return Vector3(0.0, muzzle_y, muzzle_z)
 
 	var body_len := 0.52
 	var body_h := 0.085
