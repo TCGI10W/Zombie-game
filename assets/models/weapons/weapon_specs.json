@@ -1,0 +1,732 @@
+{
+ "aa12_auto": {
+  "base": "shotgun",
+  "iron": [
+   0,
+   0.1,
+   0.108
+  ],
+  "muzzle": [
+   0,
+   0.562,
+   0.042
+  ],
+  "rail": [
+   0,
+   -0.01,
+   0.1015
+  ],
+  "scope": null,
+  "stock_y": -0.258,
+  "tris": 7524
+ },
+ "ak47": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.495,
+   0.0755
+  ],
+  "muzzle": [
+   0,
+   0.618,
+   0.036
+  ],
+  "rail": [
+   0,
+   0.03,
+   0.07
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 6360
+ },
+ "aug_a3": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.08,
+   0.087
+  ],
+  "muzzle": [
+   0,
+   0.46,
+   0.034
+  ],
+  "rail": [
+   0,
+   -0.03,
+   0.078
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 6104
+ },
+ "awm_magnum": {
+  "base": "sniper",
+  "iron": [
+   0,
+   0.13,
+   0.102
+  ],
+  "muzzle": [
+   0,
+   0.76,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.05,
+   0.0715
+  ],
+  "scope": [
+   0,
+   0.065,
+   0.102
+  ],
+  "stock_y": -0.36,
+  "tris": 8400
+ },
+ "barrett_amr": {
+  "base": "sniper",
+  "iron": [
+   0,
+   0.14,
+   0.118
+  ],
+  "muzzle": [
+   0,
+   0.82,
+   0.042
+  ],
+  "rail": [
+   0,
+   0.05,
+   0.0855
+  ],
+  "scope": [
+   0,
+   0.05,
+   0.118
+  ],
+  "stock_y": -0.36,
+  "tris": 10760
+ },
+ "benelli_m4": {
+  "base": "shotgun",
+  "iron": [
+   0,
+   0.54,
+   0.08
+  ],
+  "muzzle": [
+   0,
+   0.56,
+   0.044
+  ],
+  "rail": [
+   0,
+   0.01,
+   0.0695
+  ],
+  "scope": null,
+  "stock_y": -0.32,
+  "tris": 7084
+ },
+ "crossbow_fury": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.4,
+   0.066
+  ],
+  "muzzle": [
+   0,
+   0.56,
+   0.044
+  ],
+  "rail": [
+   0,
+   0.03,
+   0.056
+  ],
+  "scope": null,
+  "stock_y": -0.3295,
+  "tris": 6784
+ },
+ "double_barrel": {
+  "base": "shotgun",
+  "iron": [
+   0,
+   0.6,
+   0.062
+  ],
+  "muzzle": [
+   0,
+   0.622,
+   0.044
+  ],
+  "rail": [
+   0,
+   0.0,
+   0.058
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 2800
+ },
+ "fal_osw": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.37,
+   0.082
+  ],
+  "muzzle": [
+   0,
+   0.59,
+   0.036
+  ],
+  "rail": [
+   0,
+   0.03,
+   0.09
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 6264
+ },
+ "famas_burst": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.11,
+   0.104
+  ],
+  "muzzle": [
+   0,
+   0.485,
+   0.034
+  ],
+  "rail": [
+   0,
+   -0.03,
+   0.0995
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 6996
+ },
+ "g3_auto": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.435,
+   0.088
+  ],
+  "muzzle": [
+   0,
+   0.58,
+   0.034
+  ],
+  "rail": [
+   0,
+   0.06,
+   0.08
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 5328
+ },
+ "glock18_auto": {
+  "base": "pistol",
+  "iron": [
+   0,
+   0.165,
+   0.0705
+  ],
+  "muzzle": [
+   0,
+   0.178,
+   0.042
+  ],
+  "rail": [
+   0,
+   0.06,
+   0.064
+  ],
+  "scope": null,
+  "stock_y": -0.0802,
+  "tris": 3320
+ },
+ "honey_badger": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.31,
+   0.081
+  ],
+  "muzzle": [
+   0,
+   0.53,
+   0.036
+  ],
+  "rail": [
+   0,
+   0.03,
+   0.0675
+  ],
+  "scope": null,
+  "stock_y": -0.298,
+  "tris": 10372
+ },
+ "kar98k_marksman": {
+  "base": "sniper",
+  "iron": [
+   0,
+   0.655,
+   0.078
+  ],
+  "muzzle": [
+   0,
+   0.68,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.05,
+   0.062
+  ],
+  "scope": null,
+  "stock_y": -0.36,
+  "tris": 2936
+ },
+ "m249_saw": {
+  "base": "lmg",
+  "iron": [
+   0,
+   0.56,
+   0.112
+  ],
+  "muzzle": [
+   0,
+   0.67,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.01,
+   0.105
+  ],
+  "scope": null,
+  "stock_y": -0.34,
+  "tris": 7328
+ },
+ "m32_rotary": {
+  "base": "shotgun",
+  "iron": [
+   0,
+   0.06,
+   0.168
+  ],
+  "muzzle": [
+   0,
+   0.362,
+   0.044
+  ],
+  "rail": [
+   0,
+   0.0,
+   0.1555
+  ],
+  "scope": null,
+  "stock_y": -0.32,
+  "tris": 7936
+ },
+ "m4_carbine": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.36,
+   0.081
+  ],
+  "muzzle": [
+   0,
+   0.52,
+   0.036
+  ],
+  "rail": [
+   0,
+   0.02,
+   0.0675
+  ],
+  "scope": null,
+  "stock_y": -0.315,
+  "tris": 11816
+ },
+ "m79_thumper": {
+  "base": "shotgun",
+  "iron": [
+   0,
+   0.38,
+   0.086
+  ],
+  "muzzle": [
+   0,
+   0.406,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.0,
+   0.066
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 3244
+ },
+ "minigun_vulcan": {
+  "base": "lmg",
+  "iron": [
+   0,
+   0.015,
+   0.152
+  ],
+  "muzzle": [
+   0,
+   0.62,
+   0.028
+  ],
+  "rail": [
+   0,
+   -0.07,
+   0.1415
+  ],
+  "scope": null,
+  "stock_y": -0.22,
+  "tris": 5804
+ },
+ "mk14_ebr": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.38,
+   0.081
+  ],
+  "muzzle": [
+   0,
+   0.65,
+   0.036
+  ],
+  "rail": [
+   0,
+   0.05,
+   0.0675
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 11204
+ },
+ "mp5_sd": {
+  "base": "smg",
+  "iron": [
+   0,
+   0.14,
+   0.088
+  ],
+  "muzzle": [
+   0,
+   0.38,
+   0.035
+  ],
+  "rail": [
+   0,
+   0.06,
+   0.071
+  ],
+  "scope": null,
+  "stock_y": -0.288,
+  "tris": 4772
+ },
+ "mp7_pdw": {
+  "base": "smg",
+  "iron": [
+   0,
+   0.14,
+   0.078
+  ],
+  "muzzle": [
+   0,
+   0.255,
+   0.038
+  ],
+  "rail": [
+   0,
+   0.04,
+   0.0675
+  ],
+  "scope": null,
+  "stock_y": -0.251,
+  "tris": 5924
+ },
+ "p90_pdw": {
+  "base": "smg",
+  "iron": [
+   0,
+   0.13,
+   0.086
+  ],
+  "muzzle": [
+   0,
+   0.33,
+   0.035
+  ],
+  "rail": [
+   0,
+   0.02,
+   0.0745
+  ],
+  "scope": null,
+  "stock_y": -0.296,
+  "tris": 5360
+ },
+ "pistol": {
+  "base": "pistol",
+  "iron": [
+   0,
+   0.18,
+   0.0685
+  ],
+  "muzzle": [
+   0,
+   0.196,
+   0.042
+  ],
+  "rail": [
+   0,
+   0.06,
+   0.062
+  ],
+  "scope": null,
+  "stock_y": -0.0647,
+  "tris": 3448
+ },
+ "pkm_heavy": {
+  "base": "lmg",
+  "iron": [
+   0,
+   0.6,
+   0.108
+  ],
+  "muzzle": [
+   0,
+   0.69,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.0,
+   0.1
+  ],
+  "scope": null,
+  "stock_y": -0.35,
+  "tris": 5628
+ },
+ "revolver": {
+  "base": "revolver",
+  "iron": [
+   0,
+   0.205,
+   0.0705
+  ],
+  "muzzle": [
+   0,
+   0.217,
+   0.0405
+  ],
+  "rail": [
+   0,
+   0.1,
+   0.066
+  ],
+  "scope": null,
+  "stock_y": -0.0843,
+  "tris": 4016
+ },
+ "rpg7": {
+  "base": "sniper",
+  "iron": [
+   -0.04,
+   0.4,
+   0.098
+  ],
+  "muzzle": [
+   0,
+   0.74,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.0,
+   0.076
+  ],
+  "scope": null,
+  "stock_y": -0.36,
+  "tris": 3304
+ },
+ "scar_h": {
+  "base": "rifle",
+  "iron": [
+   0,
+   0.31,
+   0.084
+  ],
+  "muzzle": [
+   0,
+   0.555,
+   0.038
+  ],
+  "rail": [
+   0,
+   0.03,
+   0.0715
+  ],
+  "scope": null,
+  "stock_y": -0.33,
+  "tris": 12352
+ },
+ "smg": {
+  "base": "smg",
+  "iron": [
+   0,
+   0.25,
+   0.073
+  ],
+  "muzzle": [
+   0,
+   0.31,
+   0.035
+  ],
+  "rail": [
+   0,
+   0.05,
+   0.0635
+  ],
+  "scope": null,
+  "stock_y": -0.288,
+  "tris": 7136
+ },
+ "sniper": {
+  "base": "sniper",
+  "iron": [
+   0,
+   0.14,
+   0.104
+  ],
+  "muzzle": [
+   0,
+   0.83,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.06,
+   0.0715
+  ],
+  "scope": [
+   0,
+   0.07,
+   0.104
+  ],
+  "stock_y": -0.36,
+  "tris": 11740
+ },
+ "spas12": {
+  "base": "shotgun",
+  "iron": [
+   0,
+   0.47,
+   0.08
+  ],
+  "muzzle": [
+   0,
+   0.53,
+   0.046
+  ],
+  "rail": [
+   0,
+   0.01,
+   0.0715
+  ],
+  "scope": null,
+  "stock_y": -0.328,
+  "tris": 4956
+ },
+ "ump45": {
+  "base": "smg",
+  "iron": [
+   0,
+   0.2,
+   0.077
+  ],
+  "muzzle": [
+   0,
+   0.302,
+   0.036
+  ],
+  "rail": [
+   0,
+   0.06,
+   0.0655
+  ],
+  "scope": null,
+  "stock_y": -0.3,
+  "tris": 8264
+ },
+ "usp_tactical": {
+  "base": "pistol",
+  "iron": [
+   0,
+   0.17,
+   0.0735
+  ],
+  "muzzle": [
+   0,
+   0.35,
+   0.042
+  ],
+  "rail": [
+   0,
+   0.06,
+   0.064
+  ],
+  "scope": null,
+  "stock_y": -0.0626,
+  "tris": 3428
+ },
+ "vss_vintorez": {
+  "base": "sniper",
+  "iron": [
+   0,
+   0.1,
+   0.094
+  ],
+  "muzzle": [
+   0,
+   0.6,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.04,
+   0.064
+  ],
+  "scope": [
+   0,
+   0.04,
+   0.094
+  ],
+  "stock_y": -0.36,
+  "tris": 4804
+ }
+}

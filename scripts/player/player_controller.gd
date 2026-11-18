@@ -240,6 +240,7 @@ var _bolt_rel_played: bool = false
 # Baked Blender clips (ViewmodelAnimLib): MagPivot-parent -> ArmL-parent space, gun body rest
 var _mag_to_arm_parent: Transform3D = Transform3D.IDENTITY
 var _gun_model_base_pos: Vector3 = Vector3.ZERO
+var _vm_stock_len: float = 0.0 # how far the stock reaches behind the grip (m)
 var grenade_anim_t: float = -1.0
 var grenade_spawn_t: float = -1.0
 var knife_rig: Node3D
@@ -3311,6 +3312,7 @@ func _equip_weapon_model(w_id: String) -> void:
 			if arm_p and mag_p and arm_p != mag_p:
 				_mag_to_arm_parent = arm_p.global_transform.affine_inverse() * mag_p.global_transform
 		WeaponRigBuilder.decorate_viewmodel(gun_model, w_id, cfg)
+		_vm_stock_len = _measure_stock_len(gun_model)
 		TacticalSkin.apply_viewmodel_sleeves(gun_model, GameState.selected_camo)
 		_mark_viewmodel(gun_model)
 		var base_ads: Vector3 = cfg.get("ads_pos", Vector3(0.0, -0.075, -0.32))
@@ -3660,6 +3662,8 @@ func _animate_viewmodels(delta: float) -> void:
 		# The game's hip pose sits low-right; while canted, frame the mag well
 		# higher and nearer the center so the swap stays on screen.
 		target_pos += RELOAD_FRAMING * clampf(wr_pos.y / 0.025, 0.0, 1.0)
+		# Long stocks swing into the lens while canted: ease the gun forward.
+		target_pos.z -= 0.7 * maxf(0.0, _vm_stock_len - 0.2) * clampf(wr_pos.y / 0.025, 0.0, 1.0)
 		cam_anim_pos += ViewmodelAnimLib.pos(sr, "Camera_Bone")
 		cam_anim_rot += ViewmodelAnimLib.rot(sr, "Camera_Bone")
 	elif is_reloading:
@@ -3809,6 +3813,19 @@ func _hand_clip_offset(hand_off: Vector3) -> Vector3:
 	var target: Vector3 = _mag_to_arm_parent * (mag_rest * rel)
 	var w := smoothstep(0.0, 0.06, hand_off.length())
 	return (target - (arm["pos"] as Vector3)) * w
+
+
+# Rear extent of the gun meshes (arms excluded), in the model's own space.
+func _measure_stock_len(model: Node3D) -> float:
+	var back := 0.0
+	for m in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		if mi.mesh == null or WeaponRigBuilder._is_arm_or_hand(mi):
+			continue
+		var xf := model.global_transform.affine_inverse() * mi.global_transform if mi.is_inside_tree() else mi.transform
+		var b: AABB = xf * mi.get_aabb()
+		back = maxf(back, b.end.z)
+	return back
 
 
 func _mark_viewmodel(n: Node) -> void:
