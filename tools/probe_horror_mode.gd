@@ -238,7 +238,8 @@ func _shot_warden() -> void:
 	player.global_position = best
 	_aim(best + Vector3(0, 1.6, 0), target)
 	print("PROBE warden at %s state=%s, camera at %s" % [
-		str(wp.snapped(Vector3.ONE * 0.1)), str(w.call("state_label")) if w.has_method("state_label") else "?",
+		str(wp.snapped(Vector3.ONE * 0.1)),
+		str(w.call("state_label")) if w.has_method("state_label") else ("state#%d" % int(w.get("state")) if w.get("state") != null else "?"),
 		str(best.snapped(Vector3.ONE * 0.1))])
 	await _shot("warden")
 	player.global_position = _snap_to_floor(player.global_position)

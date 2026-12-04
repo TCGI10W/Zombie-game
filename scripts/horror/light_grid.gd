@@ -43,7 +43,11 @@ func register_bank(zone_id: String, lights: Array, fixtures: Array, color: Color
 		ol.light_color = color
 		ol.light_energy = 0.0
 		ol.omni_range = rng
-		ol.omni_attenuation = 1.25
+		# Godot's omni falloff is pow(distance, -attenuation): at 1.25 the lamps
+		# hung 4.9 m over the floor put ~0.13 of their energy on the ground, so a
+		# room with "LAMPS 9/9" rendered black. 0.6 keeps a readable floor pool
+		# under every lamp and still falls to nothing at the range edge.
+		ol.omni_attenuation = 0.6
 		ol.shadow_enabled = false
 		ol.light_volumetric_fog_energy = 0.55
 		ls.append(ol)
@@ -118,6 +122,31 @@ func kill_bank(zone_id: String, instant: bool = false) -> void:
 
 func relight_bank(zone_id: String, instant: bool = false) -> void:
 	set_bank(zone_id, true, instant)
+
+
+## Relight every switchable bank that is not already lit or striking.
+## Round start uses this instead of `dark_zones()` so a bank that is still
+## stuttering out (DYING) when the round flips cannot be skipped and stay dark
+## for the whole next round.
+func relight_all(instant: bool = false) -> void:
+	for z in banks:
+		if bool(banks[z]["permanent"]):
+			continue
+		var st: int = banks[z]["state"]
+		if st == State.LIT or st == State.WARMING:
+			continue
+		set_bank(z, true, instant)
+
+
+## How many switchable banks there are (the HUD's "LAMPS x/y" denominator).
+## Counting only lit + dark made the readout read "LAMPS 0/0" for the ~1.4 s
+## after every round start, while every bank was still striking (WARMING).
+func bank_count() -> int:
+	var n := 0
+	for z in banks:
+		if not bool(banks[z]["permanent"]):
+			n += 1
+	return n
 
 
 ## Gloom Wisps drink a bank: it sags for `seconds` and then recovers by itself.

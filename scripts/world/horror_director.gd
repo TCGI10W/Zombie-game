@@ -236,6 +236,9 @@ func _build_fx() -> void:
 	_caption.add_theme_color_override("font_color", Color(0.82, 0.84, 0.88))
 	_caption.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	_caption.add_theme_constant_override("outline_size", 6)
+	# Bottom-aligned over the full rect put the line on the very bottom pixel
+	# row, underneath the HUD's flashlight meter. Lift it clear of that bar.
+	_caption.offset_bottom = -84.0
 	_caption.modulate.a = 0.0
 	layer.add_child(_caption)
 
@@ -323,7 +326,7 @@ func objective_text() -> String:
 	var total := 0
 	if grid:
 		lit = grid.lit_zones().size()
-		total = grid.lit_zones().size() + grid.dark_zones().size()
+		total = grid.bank_count()
 	match state:
 		State.DORMANT:
 			return "LAMPS %d/%d  •  THE NIGHT IS YOUNG" % [lit, total]
@@ -434,8 +437,7 @@ func _on_round_changed(round_num: int) -> void:
 	_blackout_restore.clear()
 	# Every night starts with the building lit: a breath, and a readable goal.
 	if grid:
-		for z in grid.dark_zones():
-			grid.relight_bank(z)
+		grid.relight_all()
 	_log_line("ROUND %d begins: all banks relit, budget=%.1f" % [round_num, budget])
 	# `_enter` only resets the dwell clock when the state actually changes, so
 	# a round that starts while we are already in the target state would
@@ -874,8 +876,7 @@ func _tick_warden_watchdog(delta: float) -> void:
 func _start_dawn() -> void:
 	_dead = true
 	if grid:
-		for z in grid.dark_zones():
-			grid.relight_bank(z, true)
+		grid.relight_all(true)
 	if _warden and is_instance_valid(_warden):
 		_warden.banish(false)
 	_emit_banner("DAWN. THE LAMPLIGHTER IS GONE.", Color(1.0, 0.86, 0.55))
