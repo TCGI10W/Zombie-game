@@ -31,6 +31,22 @@
   ],
   "size": 2048
  },
+ "ar15_carbine": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
  "aug_a3": {
   "orm": 1024,
   "roles": [
@@ -95,7 +111,39 @@
   ],
   "size": 2048
  },
+ "compact_smg": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
  "crossbow_fury": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "deagle_50": {
   "orm": 1024,
   "roles": [
    "primary",
@@ -208,6 +256,22 @@
   "size": 2048
  },
  "kar98k_marksman": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "lmg": {
   "orm": 1024,
   "roles": [
    "primary",
@@ -415,6 +479,22 @@
   ],
   "size": 2048
  },
+ "rifle": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
  "rpg7": {
   "orm": 1024,
   "roles": [
@@ -432,6 +512,38 @@
   "size": 2048
  },
  "scar_h": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "service_pistol": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "shotgun": {
   "orm": 1024,
   "roles": [
    "primary",
@@ -512,6 +624,38 @@
   "size": 2048
  },
  "usp_tactical": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "vector_45": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "volt": {
   "orm": 1024,
   "roles": [
    "primary",

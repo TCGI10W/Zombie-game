@@ -235,6 +235,15 @@ static func _add_socket(parent: Node3D, sock_name: String, pos: Vector3, label_t
 	return n
 
 
+## True for an iron-sight part.  Godot turns the glTF exporter's "FrontPost.001"
+## into "FrontPost_001", so a plain name comparison never matches the models.
+static func _is_iron_mesh(nm: String) -> bool:
+	for k in ["FrontPost", "FrontSight", "RearSight", "RearEar", "RearBase", "Iron_Sights"]:
+		if nm == k or nm.begins_with(k + "_") or nm.begins_with(k + "."):
+			return true
+	return false
+
+
 ## Spec points of a native weapon model (empty dict for the legacy shared meshes).
 ## Keys: muzzle, rail, iron, optional scope (positions in the model root's space).
 static func native_spec(gun_model: Node) -> Dictionary:
@@ -529,7 +538,7 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 			mi.visible = false
 			continue
 		var nm := mi.name
-		if hide_irons and nm in ["FrontPost", "FrontSight", "RearSight", "RearSight.001", "RearEar", "RearEar.001", "Bead", "RearBase", "Iron_Sights"]:
+		if hide_irons and (_is_iron_mesh(nm) or nm == "Bead" or nm.begins_with("Bead_")):
 			mi.visible = false
 			continue
 		else:
@@ -550,7 +559,7 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 			mi.material_override = accent_mat
 		elif nm in ["Mag", "Magazine"]:
 			mi.material_override = dark_mat
-		elif nm in ["FrontPost", "RearEar", "RearEar.001", "FrontSight", "RearSight", "RearSight.001"]:
+		elif _is_iron_mesh(nm):
 			mi.material_override = dark_mat
 		else:
 			mi.material_override = primary_mat if idx % 3 != 2 else accent_mat

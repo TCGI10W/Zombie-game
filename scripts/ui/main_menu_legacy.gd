@@ -23,9 +23,9 @@ const GUNSMITH_ORIGIN := Vector3(18.0, 6.0, 0.0)
 const MAP_HOLO_ORIGIN := Vector3(-18.0, 6.0, 0.0)
 
 const OPERATOR_WEAPONS := {
-	"ravager": {"id": "shotgun", "icon": "shotgun", "label": "TRENCH-12 SHOTGUN", "model": "res://assets/models/vm_shotgun.glb"},
-	"alchemist": {"id": "smg", "icon": "smg", "label": "KURZ-9 TAC SMG", "model": "res://assets/models/vm_smg.glb"},
-	"warden": {"id": "lmg", "icon": "lmg", "label": "RAZORBACK LMG", "model": "res://assets/models/vm_lmg.glb"},
+	"ravager": {"id": "shotgun", "icon": "shotgun", "label": "TRENCH-12 SHOTGUN", "model": "res://assets/models/weapons/vm_shotgun.gltf"},
+	"alchemist": {"id": "smg", "icon": "smg", "label": "KURZ-9 TAC SMG", "model": "res://assets/models/weapons/vm_smg.gltf"},
+	"warden": {"id": "lmg", "icon": "lmg", "label": "RAZORBACK LMG", "model": "res://assets/models/weapons/vm_lmg.gltf"},
 }
 
 const MODES := {
