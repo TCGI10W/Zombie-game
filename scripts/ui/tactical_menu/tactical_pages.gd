@@ -17,7 +17,7 @@ const PVE_ORDER: Array[String] = ["casual", "infinite", "horror", "overdrive"]
 const PVE_MODES := {
 	"casual": {"name": "CASUAL", "desc": "Lit night outpost. Hold out to Round 20 and slay the Progenitor, or evac from Round 8."},
 	"infinite": {"name": "INFINITE", "desc": "Lit night siege. No final boss, no ceiling: waves escalate until the bunker falls."},
-	"horror": {"name": "HORROR", "desc": "Pitch-dark blackout. Sight and footstep AI, carrion crows, corpse mutations."},
+	"horror": {"name": "HORROR", "desc": "Blackwater Sanatorium. The lamp grid fails; crank the breakers. Gloom wisps eat the light, the Lamplighter walks you down. Twelve nights, then dawn."},
 	"overdrive": {"name": "OVERDRIVE", "desc": "Zero-horror solar arena: kill-chain ranks, Blitz Pods, mutators and boss drafts."},
 }
 const PLAYER_CAPS := [[12, "12P"], [16, "16P"], [24, "24P"], [32, "32P"]]

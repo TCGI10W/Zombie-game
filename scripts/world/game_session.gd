@@ -1,6 +1,7 @@
 extends Node3D
 
 const PvpMapArenaScript := preload("res://scripts/world/pvp_map_arena.gd")
+const HorrorArenaScript := preload("res://scripts/world/horror_arena.gd")
 
 var arena: BunkerArena
 var player: PlayerController
@@ -26,7 +27,11 @@ func _ready() -> void:
 		else:
 			arena = BunkerArena.new()
 	else:
-		arena = BunkerArena.new()
+		if GameState.is_horror_mode():
+			# HORROR gets its own arena: Blackwater Sanatorium.
+			arena = HorrorArenaScript.new()
+		else:
+			arena = BunkerArena.new()
 	arena.name = "BunkerArena"
 	add_child(arena)
 
@@ -48,14 +53,12 @@ func _ready() -> void:
 	hud.name = "GameHUD"
 	add_child(hud)
 
-	var weather_node: Weather = null
 	if not is_pvp:
 		var weather := Weather.new()
 		weather.name = "Weather"
 		add_child(weather)
 		weather.setup(arena.world_env)
 		wave_mgr.weather = weather
-		weather_node = weather
 		var atmo: Node3D = (load("res://scripts/world/atmosphere.gd") as GDScript).new()
 		atmo.name = "Atmosphere"
 		add_child(atmo)
@@ -81,10 +84,6 @@ func _ready() -> void:
 		horror.name = "Horror"
 		add_child(horror)
 		horror.setup(arena, player, hud, wave_mgr)
-		var crow_mgr: Node3D = (load("res://scripts/world/crow_flock_manager.gd") as GDScript).new()
-		crow_mgr.name = "CrowFlockManager"
-		add_child(crow_mgr)
-		crow_mgr.setup(arena, player, wave_mgr, weather_node)
 
 	var ng: NetGame = null
 	if Net.is_online():

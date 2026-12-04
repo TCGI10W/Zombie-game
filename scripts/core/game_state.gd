@@ -1053,6 +1053,16 @@ func get_boss_config(round_num: int) -> Dictionary:
 		c["color"] = Color(1.0, 0.82, 0.25)
 		c["final"] = true
 		return c
+	if is_horror_mode() and round_num == HORROR_FINAL_ROUND:
+		var hc: Dictionary = _boss_config(4 + 15).duplicate()
+		hc["name"] = "THE MATRON — LAST WARD"
+		hc["subtitle"] = "SHE HAS KEPT THIS BUILDING DARK FOR NINE NIGHTS // KILL HER TO BRING DAWN"
+		hc["max_hp"] = roundf(float(hc["max_hp"]) * 2.0)
+		hc["damage"] = roundf(float(hc["damage"]) * 1.15)
+		hc["scale"] = float(hc.get("scale", 1.2)) * 1.22
+		hc["color"] = Color(0.72, 0.5, 1.0)
+		hc["final"] = true
+		return hc
 	return _boss_config(round_num)
 
 
@@ -1217,6 +1227,18 @@ const OVERDRIVE_DIFFICULTIES := [
 	{"hp": 1.80, "dmg": 1.70, "speed": 1.36, "crowd": 2.00, "special": 2.60, "boss": 1.65, "regen": 0.85, "points": 1.60, "score": 3.50, "horror": 0.0, "mutators": 2, "boss_traits": 2, "twin_every": 3, "combo_window": 3.6},
 ]
 const FINAL_ROUND := 20
+## HORROR is a tighter, authored run: twelve rounds, then dawn.
+const HORROR_FINAL_ROUND := 12
+
+
+## The round the current mode ends on (HORROR is a 12-round run, casual 20).
+func final_round() -> int:
+	return HORROR_FINAL_ROUND if is_horror_mode() else FINAL_ROUND
+
+
+## True when `round_num` is the run's final round for the current mode.
+func is_final_round(round_num: int) -> bool:
+	return round_num == final_round()
 const META_UNLOCKS := [
 	{"level": 2, "id": "points_250", "text": "+250 STARTING POINTS"},
 	{"level": 3, "id": "grenade", "text": "+1 STARTING GRENADE"},
@@ -1347,6 +1369,12 @@ func is_horror_mode() -> bool:
 	return game_mode == "horror"
 
 
+## Set true to make the horror director write user://horror_director.log and
+## echo its state transitions / scare budget to stdout (used by the
+## verification harness).
+var horror_debug_log: bool = false
+
+
 func is_pvp() -> bool:
 	return game_mode == "pvp"
 
@@ -1465,13 +1493,30 @@ func diff(key: String) -> float:
 	return float(DIFFICULTIES[clampi(difficulty, 0, DIFFICULTIES.size() - 1)].get(key, 1.0))
 
 
-# How frightening the game is on this mode & difficulty (0..1)
-# Horror blackout / sensory infected / carrion crows are exclusive to HORROR mode.
+# How frightening the game is on this mode & difficulty (0..1).
+# HORROR mode only. The value is the difficulty's own "horror" number and is
+# NOT clamped to 0.80..1.0 any more: the old clamp made every difficulty below
+# "Hard" run identical and left every `h < 0.25` / `h < 0.3` branch in the
+# director permanently false.
 func horror() -> float:
 	if not is_horror_mode():
 		return 0.0
 	var raw := diff("horror") if DIFFICULTIES[clampi(difficulty, 0, DIFFICULTIES.size() - 1)].has("horror") else 0.85
-	return clampf(raw, 0.80, 1.0)
+	return clampf(raw, 0.0, 1.0)
+
+
+## The same thing rescaled to 0..1 across the difficulty table (Easy .. Extinction),
+## so callers can scale a number without hard-coding the table's endpoints.
+func horror_t() -> float:
+	if not is_horror_mode():
+		return 0.0
+	var lo := 0.65
+	var hi := 1.0
+	for d in DIFFICULTIES:
+		if d.has("horror"):
+			lo = minf(lo, float(d["horror"]))
+			hi = maxf(hi, float(d["horror"]))
+	return clampf((horror() - lo) / maxf(0.001, hi - lo), 0.0, 1.0)
 
 
 func diff_hp_mult() -> float:
@@ -1504,11 +1549,20 @@ func diff_lines(i: int) -> Array[String]:
 	pct.call("Your health regen", "regen")
 	pct.call("Points earned", "points")
 	if is_horror_mode():
-		var hr := clampf(float(d.get("horror", 0.85)), 0.80, 1.0)
-		var bits: Array[String] = ["pitch-black blackout", "tactical flashlight", "LOS & sound infected", "carrion crows & 6s corpse mutations", "fear & hallucinations", "something follows you"]
-		if hr >= 0.92:
-			bits.append("hidden zombie count")
-		out.append("Survival Horror %d%%: %s" % [roundi(hr * 100.0), ", ".join(bits)])
+		var hr := clampf(float(d.get("horror", 0.85)), 0.0, 1.0)
+		var ht := clampf((hr - 0.65) / 0.35, 0.0, 1.0)
+		var bits: Array[String] = [
+			"failing lamp grid you must re-crank",
+			"gloom wisps that eat the lights",
+			"the Lamplighter stalks you",
+		]
+		if ht >= 0.35:
+			bits.append("dread that costs you the HUD")
+		if ht >= 0.7:
+			bits.append("longer blackouts, tougher Lamplighter")
+		if ht >= 0.9:
+			bits.append("every room can go dark at once")
+		out.append("Night Shift %d%%: %s" % [roundi(hr * 100.0), ", ".join(bits)])
 	else:
 		out.append("Night Outpost: lit streetlamps & interior lights ON")
 	if out.is_empty():
