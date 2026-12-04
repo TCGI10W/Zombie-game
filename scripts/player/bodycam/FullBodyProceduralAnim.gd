@@ -41,6 +41,13 @@ const BODY_SHADOW_LAYER := 1 << 19 # layer 20: the rest of the body, shadow only
 @export var lift_sprint: float = 0.20
 @export var stance_half_width: float = 0.105
 @export var idle_half_width: float = 0.150
+## How far the ankle may lift off the ground at the back of the stance phase
+## (heel rise).  This is what lets a leg reach behind the hip without the
+## pelvis having to sink.
+@export var heel_rise: float = 0.09
+## Hard cap on how far the pelvis may be pulled down to keep a foot reachable.
+## Without it an unreachable stride collapses the whole body.
+@export var max_pelvis_fix: float = 0.05
 
 @export_group("Body")
 @export var lean_angle: float = 0.20
@@ -264,7 +271,6 @@ func _solve() -> void:
 	# foot travels backwards under the body: no sliding by construction.
 	var cycle: float = 2.0 * maxf(stride, 0.3)
 	var travel: float = duty * cycle
-
 	# --- pelvis -------------------------------------------------------------
 	var bob: float = -cos(ph * TAU * 2.0) * lerpf(0.010, 0.030, run_t) * _move_w
 	var sway: float = sin(ph * TAU) * lerpf(0.012, 0.022, run_t) * _move_w
@@ -285,8 +291,26 @@ func _solve() -> void:
 
 	# --- leg targets --------------------------------------------------------
 	var leg_len: float = (_l1 + _l2) * 0.992
-	var half_w: float = lerpf(idle_half_width, stance_half_width, _move_w)
+	# The planted foot travels `duty * cycle` under the body.  A leg of length
+	# `leg_len` can only span so much of that from a given pelvis height, so cap
+	# the duty factor instead of letting the pelvis sink to make an impossible
+	# stride reachable: the leftover becomes flight time, which is what a real
+	# run at these speeds has anyway.  No sliding, because the stance travel is
+	# still exactly the distance the body covers during the stance.
+	var up0: int = _b.get("LeftUpperLeg", -1)
+	var joint_y: float = hips_pos.y
+	if up0 >= 0:
+		joint_y += (_rest[up0] as Transform3D).origin.y - rest_hips.origin.y
 	var ankle_y: float = _ankle_height()
+	var gap_front: float = joint_y - ankle_y
+	var gap_back: float = joint_y - (ankle_y + heel_rise)
+	var reach_front: float = sqrt(maxf(leg_len * leg_len - gap_front * gap_front, 0.0))
+	var reach_back: float = sqrt(maxf(leg_len * leg_len - gap_back * gap_back, 0.0))
+	var travel_max: float = maxf(reach_front + reach_back, 0.10)
+	duty = clampf(minf(duty, travel_max / cycle), 0.08, 1.0)
+	travel = duty * cycle
+
+	var half_w: float = lerpf(idle_half_width, stance_half_width, _move_w)
 	var targets: Array[Vector3] = []
 	var joints: Array[Vector3] = []
 	var leg_up: Array[int] = []
@@ -301,7 +325,12 @@ func _solve() -> void:
 		joints[i] = hips_pos + hips_rot * ((_rest[up_i] as Transform3D).origin - rest_hips.origin)
 		var foot_ph: float = fposmod(ph + (0.0 if i == 0 else 0.5), 1.0)
 		var base := Vector3(sgn * half_w, 0.0, 0.0)
-		var t: Vector3 = _gait_foot(foot_ph, duty, travel, lift, base)
+		# The stride offset only exists while the body is actually travelling.
+		# Without the _move_w weight a standing player is left doing the splits a
+		# full stride apart, which drags the pelvis down ~0.4 m to keep both feet
+		# reachable.  `along` is linear in `travel`, so scaling travel is the same
+		# as blending the whole gait foot back onto the neutral stance.
+		var t: Vector3 = _gait_foot(foot_ph, duty, travel * _move_w, lift, base, heel_rise * _move_w)
 		t = t.lerp(_stance_foot(sgn, i), _slide)
 		t = t.lerp(_prone_foot(sgn), _prone)
 		t = t.lerp(_air_foot(sgn, base), _air * 0.85)
@@ -320,12 +349,24 @@ func _solve() -> void:
 			var need_y: float = targets[i].y + sqrt(leg_len * leg_len - horiz * horiz)
 			if joints[i].y > need_y:
 				drop_fix = maxf(drop_fix, joints[i].y - need_y)
+	drop_fix = minf(drop_fix, max_pelvis_fix)
 	if drop_fix > 0.0:
 		hips_pos.y -= drop_fix
 		for i in 2:
 			if leg_up[i] < 0:
 				continue
 			joints[i] = hips_pos + hips_rot * ((_rest[leg_up[i]] as Transform3D).origin - rest_hips.origin)
+
+	# Anything still out of reach is pulled in rather than stretched: a foot
+	# that slides a little at the very end of a stride reads far better than a
+	# shin that grows.
+	for i in 2:
+		if leg_up[i] < 0:
+			continue
+		var dv2: Vector3 = targets[i] - joints[i]
+		var dl: float = dv2.length()
+		if dl > leg_len:
+			targets[i] = joints[i] + dv2 / dl * leg_len
 
 	# --- torso --------------------------------------------------------------
 	skeleton.set_bone_global_pose(hips_i, Transform3D(hips_rot * rest_hips.basis, hips_pos))
@@ -425,11 +466,15 @@ func _ankle_height() -> float:
 	return (_rest[ft] as Transform3D).origin.y if ft >= 0 else 0.07
 
 
-func _gait_foot(ph: float, duty: float, travel: float, lift: float, base: Vector3) -> Vector3:
+func _gait_foot(ph: float, duty: float, travel: float, lift: float, base: Vector3, rise: float = 0.0) -> Vector3:
 	var along: float
 	var up: float = 0.0
 	if ph < duty:
 		along = (0.5 - ph / maxf(duty, 0.001)) * travel
+		# Heel rise: the ankle climbs as the foot rolls onto the toe behind the
+		# hip.  This is what lets the trailing leg reach without sinking.
+		var back: float = clampf(-along / maxf(travel * 0.5, 0.001), 0.0, 1.0)
+		up = rise * back * back
 	else:
 		var u: float = (ph - duty) / maxf(1.0 - duty, 0.001)
 		along = (-0.5 + u * u * (3.0 - 2.0 * u)) * travel
