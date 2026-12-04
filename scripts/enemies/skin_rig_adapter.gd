@@ -188,34 +188,39 @@ static func tint_operator_holo(root: Node, accent: Color) -> void:
 
 
 var _skip: int = 0
-var _last_phys: int = -1
+var _rig: Object = null
+var _rig_checked: bool = false
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not is_instance_valid(skel) or not skel.is_visible_in_tree():
 		return # hidden (dead, sunk): nothing to draw
-	# The rig and ragdoll move the joints in physics steps (60/s); copying them
-	# again on frames in between (144 Hz screens) is wasted work.
-	var pf := Engine.get_physics_frames()
-	if pf == _last_phys:
-		return
-	_last_phys = pf
-	# Far away or behind the camera: update the pose less often
+	if not _rig_checked:
+		_rig_checked = true
+		if proxy_root != null and proxy_root.has_meta("zombie_rig"):
+			_rig = proxy_root.get_meta("zombie_rig")
 	var cam := get_viewport().get_camera_3d()
+	var d2 := 0.0
+	var every := 1
 	if cam:
-		var to := skel.global_position - cam.global_position
-		var d2 := to.length_squared()
-		var every := 1
-		if d2 > 900.0:
+		d2 = (skel.global_position - cam.global_position).length_squared()
+		# Only genuinely distant zombies are throttled, and never below ~20 Hz.
+		# Everything a player can actually watch is synced on every frame, so
+		# nothing pops or skips.
+		if d2 > 3600.0: # > 60 m
 			every = 3
-		elif d2 > 225.0:
+		elif d2 > 1600.0: # > 40 m
 			every = 2
-		if d2 > 16.0 and to.dot(-cam.global_basis.z) < 0.0:
-			every = 4
+	if every > 1:
 		_skip += 1
 		if _skip < every:
 			return
-		_skip = 0
+	_skip = 0
+	# The rig poses the joints in physics steps (60/s). On faster displays
+	# re-evaluate the pose at the current render time so the limbs stay smooth
+	# instead of updating in visible 60 Hz steps.
+	if delta < 0.0125 and d2 < 900.0 and _rig != null and is_instance_valid(_rig):
+		_rig.advance(delta)
 	sync_now()
 
 

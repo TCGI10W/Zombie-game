@@ -1756,9 +1756,16 @@ func _rig_death(was_headshot: bool) -> void:
 	var kind := "crumple"
 	var tw := create_tween()
 	tw.set_parallel(true)
+	# The rig plays an authored death clip that carries the body to the ground
+	# itself (ZombieRig.death_hips_w). Only fall back to tipping the whole
+	# model over when there is no clip-driven rig (bosses).
+	var clip_death: bool = rig != null and rig.death_hips_w > 0.5
 	if is_crawler:
 		kind = "flat"
-		tw.tween_property(visual_root, "position:y", -0.05, 0.3)
+		if clip_death:
+			tw.tween_interval(1.0)
+		else:
+			tw.tween_property(visual_root, "position:y", -0.05, 0.3)
 	else:
 		# Shot from the front falls backward, from behind falls forward
 		var local_from := global_basis.inverse() * last_hit_from
@@ -1770,19 +1777,23 @@ func _rig_death(was_headshot: bool) -> void:
 		else:
 			kind = "forward"
 		var fall_time := randf_range(0.5, 0.7)
-		match kind:
-			"back":
-				tw.tween_property(visual_root, "rotation:x", deg_to_rad(84.0), fall_time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-			"forward":
-				tw.tween_property(visual_root, "rotation:x", deg_to_rad(-84.0), fall_time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-			_:
-				var side := -1.0 if randf() < 0.5 else 1.0
-				tw.tween_property(visual_root, "position:y", -0.45, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-				tw.tween_property(visual_root, "rotation:z", deg_to_rad(80.0) * side, 0.45).set_delay(0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-		if kind != "crumple":
-			tw.tween_property(visual_root, "position:y", 0.14, fall_time)
-			tw.tween_property(visual_root, "rotation:y", randf_range(-0.4, 0.4), fall_time)
-	rig.set_dead_pose(kind)
+		if clip_death:
+			tw.tween_interval(1.0)
+		else:
+			match kind:
+				"back":
+					tw.tween_property(visual_root, "rotation:x", deg_to_rad(84.0), fall_time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+				"forward":
+					tw.tween_property(visual_root, "rotation:x", deg_to_rad(-84.0), fall_time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+				_:
+					var side := -1.0 if randf() < 0.5 else 1.0
+					tw.tween_property(visual_root, "position:y", -0.45, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+					tw.tween_property(visual_root, "rotation:z", deg_to_rad(80.0) * side, 0.45).set_delay(0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			if kind != "crumple":
+				tw.tween_property(visual_root, "position:y", 0.14, fall_time)
+				tw.tween_property(visual_root, "rotation:y", randf_range(-0.4, 0.4), fall_time)
+	if rig:
+		rig.set_dead_pose(kind)
 	var crow_mgr := get_tree().get_first_node_in_group("crow_manager") if GameState.is_horror_mode() else null
 	if crow_mgr and crow_mgr.has_method("register_corpse") and not is_boss and not is_bloater and not is_reborn:
 		_corpse_persisting = true
