@@ -327,6 +327,11 @@ const BODYCAM_LENS_LAYER := -2 # under PostFX (-1), HorrorFX (0) and the HUD
 var bodycam_tuning: BodycamMovementTuning = BodycamMovementTuning.new()
 var bodycam_rig: BodycamCameraRig
 var bodycam_feel: BodycamWeaponFeel
+# Own body: the real skinned operator (legs + shadow) and the skinned FP arms.
+var fp_body: FPBody
+var fp_arms: FPArmsRig
+var _body_land: float = 0.0
+var _fp_stress_t: float = 0.0
 var _bodycam_lens: CanvasLayer
 var _bodycam_lens_mat: ShaderMaterial
 var _prev_stance_id: int = 0
@@ -413,6 +418,10 @@ func _ready() -> void:
 func _on_appearance_changed() -> void:
 	if is_instance_valid(gun_model):
 		TacticalSkin.apply_viewmodel_sleeves(gun_model, GameState.selected_camo)
+	if is_instance_valid(fp_arms) and fp_arms.ready_to_draw:
+		TacticalSkin.apply_viewmodel_sleeves(fp_arms, GameState.selected_camo)
+	if is_instance_valid(fp_body) and fp_body.is_built():
+		TacticalSkin.apply_viewmodel_sleeves(fp_body.model, GameState.selected_camo)
 	if is_instance_valid(knife_rig):
 		TacticalSkin.apply_viewmodel_sleeves(knife_rig, GameState.selected_camo)
 	if is_instance_valid(grenade_rig):
@@ -469,7 +478,10 @@ func _build_camera_and_viewmodels() -> void:
 	flashlight.shadow_enabled = true
 	flashlight.shadow_bias = 0.035
 	flashlight.shadow_blur = 1.4
+	# The legs (BODY_LAYER) must be lit or they are pitch black in the dark, but
+	# the shadows-only body (BODY_SHADOW_LAYER) must never cast into the beam.
 	flashlight.light_cull_mask = WORLD_NO_VM_MASK
+	flashlight.shadow_caster_mask = WORLD_NO_VM_MASK & ~FullBodyProceduralAnim.BODY_SHADOW_LAYER
 	flashlight.light_volumetric_fog_energy = 0.45
 	flashlight.visible = true
 	flash_pivot.add_child(flashlight)
@@ -497,6 +509,18 @@ func _build_camera_and_viewmodels() -> void:
 	flashlight_bounce.visible = false
 	flash_pivot.add_child(flashlight_bounce)
 	flashlight_on = not GameState.is_pvp() and not GameState.is_overdrive()
+
+	# Own body: real skinned operator (visible legs + full shadow) and the
+	# skinned first-person arms that replace the frozen viewmodel arm meshes.
+	fp_body = FPBody.new()
+	fp_body.name = "OwnBody"
+	add_child(fp_body)
+	fp_body.build(bodycam_rig)
+	fp_arms = FPArmsRig.new()
+	fp_arms.name = "FPArms"
+	camera.add_child(fp_arms)
+	if fp_body.is_built():
+		TacticalSkin.apply_viewmodel_sleeves(fp_body.model, GameState.selected_camo)
 
 	tac_laser_beam = MeshInstance3D.new()
 	var lbm := CylinderMesh.new()
@@ -691,6 +715,84 @@ func _update_bodycam(_delta: float) -> void:
 		bodycam_rig.add_landing(0.10)
 	if is_instance_valid(_bodycam_lens_mat):
 		_bodycam_lens_mat.set_shader_parameter("strength", lerpf(1.0, 0.42, aim_ctrl.ads_weight))
+	_update_own_body(_delta)
+	_update_fp_hands(_delta)
+
+
+## Feeds the procedural body animator from the real movement state.
+func _update_own_body(delta: float) -> void:
+	if not is_instance_valid(fp_body) or not fp_body.is_built():
+		return
+	var a: FullBodyProceduralAnim = fp_body.anim
+	if a == null:
+		return
+	var show: bool = not is_dead and not extracted and not is_monster_form
+	fp_body.visible = show
+	if not show:
+		return
+	a.velocity = velocity
+	a.facing_yaw = global_rotation.y
+	a.aim_pitch = head_pivot.rotation.x
+	a.aim_yaw_offset = 0.0
+	a.grounded = is_on_floor()
+	a.gait_phase = bob_phase
+	a.stride = 1.56 if is_tac_sprinting else (1.44 if is_sprinting else (1.16 if is_crouch_sprinting else (0.94 if is_crouching else (0.72 if is_prone else 1.24))))
+	a.lean = bodycam_rig.lean_amount if bodycam_rig != null else 0.0
+	a.landing = _body_land
+	a.mantle_t = clampf(_mantle_t / maxf(_mantle_dur, 0.01), 0.0, 1.0) if _mantle_active else -1.0
+	a.hold_weapon = not (knife_timer > 0.0 or grenade_anim_t >= 0.0)
+	if is_downed:
+		a.stance = FullBodyProceduralAnim.Stance.DOWNED
+	elif is_prone:
+		a.stance = FullBodyProceduralAnim.Stance.PRONE
+	elif is_diving:
+		a.stance = FullBodyProceduralAnim.Stance.DIVE
+	elif is_sliding:
+		a.stance = FullBodyProceduralAnim.Stance.SLIDE
+	elif not is_on_floor():
+		a.stance = FullBodyProceduralAnim.Stance.AIR
+	elif is_tac_sprinting:
+		a.stance = FullBodyProceduralAnim.Stance.TAC_SPRINT
+	elif is_crouch_sprinting:
+		a.stance = FullBodyProceduralAnim.Stance.CROUCH_SPRINT
+	elif is_sprinting:
+		a.stance = FullBodyProceduralAnim.Stance.SPRINT
+	elif is_crouching:
+		a.stance = FullBodyProceduralAnim.Stance.CROUCH
+	else:
+		a.stance = FullBodyProceduralAnim.Stance.STAND
+	a.update_body(delta)
+
+
+## Drives the skinned first-person hands: trigger finger, and the support hand
+## actually carrying the magazine through a reload.
+func _update_fp_hands(delta: float) -> void:
+	if not is_instance_valid(fp_arms) or not fp_arms.is_attached():
+		return
+	fp_arms.visible = gun_rig != null and gun_rig.visible and not is_dead and not is_monster_form
+	fp_arms.set_trigger(clampf(1.0 - fire_anim_t / 0.09, 0.0, 1.0))
+	# Right hand stays wrapped on the grip; the index only moves with the trigger.
+	fp_arms.set_curl("R", -1, FPArmsRig.REST_CURL)
+	fp_arms.set_curl("R", 0, FPArmsRig.REST_TRIGGER_CURL)
+	var left_curl: float = FPArmsRig.REST_CURL
+	var carry := Vector3.ZERO
+	var carry_rot := Vector3.ZERO
+	if is_reloading:
+		var pr: float = 1.0 - clampf(reload_timer / maxf(0.01, reload_total), 0.0, 1.0)
+		# Reach for the magazine, squeeze it, pull it out and away, come back.
+		var grab: float = smoothstep(0.08, 0.20, pr) * (1.0 - smoothstep(0.80, 0.94, pr))
+		left_curl = lerpf(FPArmsRig.REST_CURL, 0.96, grab)
+		var out: float = smoothstep(0.16, 0.30, pr) * (1.0 - smoothstep(0.60, 0.74, pr))
+		carry = Vector3(-0.012, -0.085, 0.045) * out
+		carry_rot = Vector3(-0.30, 0.0, 0.35) * out
+	elif _inspect_t >= 0.0:
+		var iw: float = sin(clampf(_inspect_t / 2.65, 0.0, 1.0) * PI)
+		left_curl = lerpf(FPArmsRig.REST_CURL, 0.55, iw)
+	elif swap_state != 0:
+		left_curl = FPArmsRig.REST_CURL * 0.8
+	fp_arms.set_curl("L", -1, left_curl)
+	fp_arms.set_hand_offset("L", Transform3D(Basis.from_euler(carry_rot, EULER_ORDER_XYZ), carry))
+	var _unused: float = delta
 
 
 ## Per-weapon recoil pattern (deterministic per weapon id) and kick weight.
@@ -1458,6 +1560,7 @@ func _handle_movement(delta: float) -> void:
 			bodycam_feel.on_landed(impact)
 		if bodycam_rig != null:
 			bodycam_rig.add_landing(k)
+		_body_land = maxf(_body_land, k)
 		if impact > 3.0:
 			hard_land_impact = impact > 5.0
 			cam_spring_vel.y -= clampf(impact * 0.09, 0.2, 1.1)
@@ -1470,6 +1573,7 @@ func _handle_movement(delta: float) -> void:
 			if GameState.is_horror_mode() and is_inside_tree() and impact > 4.5:
 				ZombieEnemy.broadcast_sound(get_tree(), global_position, 12.5, true, "land")
 	was_on_floor = now_floor
+	_body_land = maxf(0.0, _body_land - delta * 4.0)
 	_land_pitch = lerpf(_land_pitch, 0.0, 1.0 - exp(-9.0 * delta))
 
 	# Subtle exertion breathing cue when winded or after a heavy impact
@@ -3303,6 +3407,8 @@ func get_current_weapon_id() -> String:
 
 
 func _equip_weapon_model(w_id: String) -> void:
+	if is_instance_valid(fp_arms):
+		fp_arms.detach_weapon()
 	if is_instance_valid(gun_model):
 		gun_model.get_parent().remove_child(gun_model)
 		gun_model.queue_free()
@@ -3332,6 +3438,9 @@ func _equip_weapon_model(w_id: String) -> void:
 		_vm_stock_len = _measure_stock_len(gun_model)
 		TacticalSkin.apply_viewmodel_sleeves(gun_model, GameState.selected_camo)
 		_mark_viewmodel(gun_model)
+		if is_instance_valid(fp_arms):
+			fp_arms.attach_weapon(gun_model)
+			TacticalSkin.apply_viewmodel_sleeves(fp_arms, GameState.selected_camo)
 		var base_ads: Vector3 = cfg.get("ads_pos", Vector3(0.0, -0.075, -0.32))
 		var sight_anchor := gun_model.find_child("SightAnchor", true, false) as Node3D
 		if is_instance_valid(sight_anchor):

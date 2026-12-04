@@ -17,3 +17,6 @@ tools/freesound_cache/
 
 import_log.txt
 game_log.txt
+
+# Verification screenshots from tools/probe_*.gd (regenerate, do not commit)
+.qoder_shots/
