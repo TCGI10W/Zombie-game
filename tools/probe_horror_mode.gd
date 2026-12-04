@@ -108,6 +108,13 @@ func _initialize() -> void:
 			full_log = true
 	_backup_file(SAVE_PATH)
 	_backup_file(RUN_SAVE_PATH)
+	if shot_dir != "":
+		# A run that sees fewer state changes than the previous one would
+		# otherwise leave stale, mislabelled PNGs sitting next to the new set.
+		DirAccess.make_dir_recursive_absolute(shot_dir)
+		for f in DirAccess.get_files_at(shot_dir):
+			if f.ends_with(".png"):
+				DirAccess.remove_absolute(shot_dir.path_join(f))
 	_run.call_deferred()
 
 
