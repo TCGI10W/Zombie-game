@@ -20,3 +20,5 @@ game_log.txt
 
 # Verification screenshots from tools/probe_*.gd (regenerate, do not commit)
 .qoder_shots/
+# Godot import sidecars for the committed preview images (regenerated on import)
+docs/**/*.import
