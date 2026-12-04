@@ -88,6 +88,7 @@ S = {
     "monster_roar": ("beast roar", 1, 5, "shot", 0),
     "monster_slam": ("ground impact", 0.4, 4, "shot", 0),
     "pain_drug": ("syringe", 0.2, 4, "shot", 0),
+    "perk_drink": ("insulin pen", 0.2, 6, "shot", 0),
     "player_cough": ("cough", 0.4, 3, "shot", 0),
     "player_downed": ("male pain groan", 0.5, 3.5, "shot", 0),
     "player_hurt": ("male grunt pain", 0.15, 1.5, "shot", 0),
@@ -125,7 +126,7 @@ S = {
 }
 # Max kept length for one-shots (seconds); loops keep LOOP_LEN
 CAP = {"zombie_step_1": 0.32, "zombie_step_2": 0.32, "player_step_1": 0.35, "player_step_2": 0.35, "boss_step": 0.6, "exfil_siren": 6.0, "bell_far": 6.0, "thunder_far": 7.0, "train_horn": 4.0, "lightning_strike": 4.0, "grenade_explode": 3.0,
-       "exfil_success": 6.0, "radio_call": 4.0, "boss_roar": 3.5, "monster_roar": 3.0}
+       "exfil_success": 6.0, "radio_call": 4.0, "boss_roar": 3.5, "monster_roar": 3.0, "perk_drink": 1.6}
 # Extra loudness on top of the old level (old synthesized steps were very quiet)
 GAIN = {"zombie_step_1": 2.2, "zombie_step_2": 2.2, "boss_step": 1.6}
 LOOP_LEN = {"heli_loop": 4.0, "hum_loop": 4.0, "flare_burn": 4.0}

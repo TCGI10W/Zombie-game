@@ -125,6 +125,7 @@ All sound effects come from [Freesound](https://freesound.org) under the **Creat
 | monster_slam | [BODY FALL - V HVY - DIRT](https://freesound.org/people/leonelmail/sounds/504626/) | leonelmail |
 | music_box | [Creepy Music Box](https://freesound.org/people/Mr_KeybOred/sounds/414490/) | Mr_KeybOred |
 | pain_drug | [Syringe single pop.m4a](https://freesound.org/people/Coniela/sounds/458423/) | Coniela |
+| perk_drink | [Insulin Pen - 34 units](https://freesound.org/people/MutilatorBCB/sounds/692581/) | MutilatorBCB |
 | player_breath_1 | [Female Breathing Heavily (2)](https://freesound.org/people/OwlStorm/sounds/151215/) | OwlStorm |
 | player_breath_2 | [Heavy Breathing](https://freesound.org/people/Under7dude/sounds/163383/) | Under7dude |
 | player_breath_3 | [Male_Breath_Fast_Loop_Stereo.wav](https://freesound.org/people/Nox_Sound/sounds/554907/) | Nox_Sound |
