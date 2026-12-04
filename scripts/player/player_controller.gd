@@ -1449,31 +1449,31 @@ func _handle_movement(delta: float) -> void:
 			elif _jump_buf_t > 0.0 and _coyote_t > 0.0:
 				_jump_buf_t = 0.0
 				_coyote_t = 0.0
-				if is_crouching and not is_sliding and not is_crouch_sprinting and _can_stand_up():
+				# A crouched jump leaves the ground low and lands low, so it also
+				# works under a ceiling you could not stand up in.
+				var keep_crouch: bool = is_crouching and not is_sliding
+				_jump_chain = mini(4, _jump_chain + 1) if _jump_fatigue_t > 0.0 else 1
+				_jump_fatigue_t = 1.15
+				var fatigue_mult: float = 1.0 - 0.14 * float(_jump_chain - 1)
+				velocity.y = JUMP_VEL * fatigue_mult * (1.42 if _od_has_mutator("low_grav") else 1.0)
+				GameState.play_sfx("player_jump", -12.0, randf_range(0.94, 1.08))
+				_takeoff_h_speed = maxf(Vector2(velocity.x, velocity.z).length(), walk_speed * 0.65)
+				stamina = maxf(0.0, stamina - 0.08)
+				stamina_regen_delay = maxf(stamina_regen_delay, 0.5)
+				is_crouch_sprinting = false
+				is_crouching = keep_crouch
+				if GameState.is_horror_mode() and is_inside_tree():
+					ZombieEnemy.broadcast_sound(get_tree(), global_position, 11.0, true, "jump")
+				vm_vel.y -= 0.32
+				cam_spring_vel.y -= 0.25
+				if bodycam_feel != null:
+					bodycam_feel.on_jumped(fatigue_mult)
+				if bodycam_rig != null:
+					bodycam_rig.on_jumped(fatigue_mult)
+				if is_sliding:
+					is_sliding = false
 					is_crouching = false
-				elif not is_crouching or _can_stand_up():
-					_jump_chain = mini(4, _jump_chain + 1) if _jump_fatigue_t > 0.0 else 1
-					_jump_fatigue_t = 1.15
-					var fatigue_mult: float = 1.0 - 0.14 * float(_jump_chain - 1)
-					velocity.y = JUMP_VEL * fatigue_mult * (1.42 if _od_has_mutator("low_grav") else 1.0)
-					GameState.play_sfx("player_jump", -12.0, randf_range(0.94, 1.08))
-					_takeoff_h_speed = maxf(Vector2(velocity.x, velocity.z).length(), walk_speed * 0.65)
-					stamina = maxf(0.0, stamina - 0.08)
-					stamina_regen_delay = maxf(stamina_regen_delay, 0.5)
-					is_crouch_sprinting = false
-					is_crouching = false
-					if GameState.is_horror_mode() and is_inside_tree():
-						ZombieEnemy.broadcast_sound(get_tree(), global_position, 11.0, true, "jump")
-					vm_vel.y -= 0.32
-					cam_spring_vel.y -= 0.25
-					if bodycam_feel != null:
-						bodycam_feel.on_jumped(fatigue_mult)
-					if bodycam_rig != null:
-						bodycam_rig.on_jumped(fatigue_mult)
-					if is_sliding:
-						is_sliding = false
-						is_crouching = false
-						slide_cd = 0.45
+					slide_cd = 0.45
 
 	if not on_floor:
 		if was_on_floor and velocity.y <= 0.5:

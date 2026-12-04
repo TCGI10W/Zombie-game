@@ -151,7 +151,9 @@ func _bolt_segment(parent: Node3D, a: Vector3, b: Vector3, radius: float, glow: 
 func set_storm(on: bool) -> void:
 	storm = on
 	_next_ambient = 3.0 if on else randf_range(40.0, 90.0)
-	if env == null:
+	# HORROR: the director owns the Environment, and this tween would drag
+	# ambient back to the value captured before it ever ran.
+	if env == null or GameState.is_horror_mode():
 		return
 	var tw := create_tween()
 	tw.set_parallel(true)

@@ -21,6 +21,11 @@ enum State { LIT, DYING, DARK, WARMING }
 
 const STUTTER_MIN := 0.06
 const STUTTER_MAX := 0.16
+## A dead bank keeps a cold residual pool so a dark room still has shape
+## instead of going to pure black. Dread reads `level`, not energy, so the
+## room still counts as dark.
+const DARK_FLOOR := 0.13
+const DARK_GLOW := Color(0.36, 0.44, 0.62)
 ## A lamp's usable floor pool is 80% of its omni_range; the outer 40% of that
 ## pool is a soft edge rather than a hard cut.
 const POOL_REACH := 0.80
@@ -354,8 +359,8 @@ func _apply_bank(b: Dictionary, _delta: float) -> void:
 		var l: OmniLight3D = ls[i]
 		if not is_instance_valid(l):
 			continue
-		l.light_energy = base * k
-		l.light_color = col if k > 0.05 else Color(0.45, 0.10, 0.07)
+		l.light_energy = base * maxf(k, DARK_FLOOR)
+		l.light_color = col if k > 0.05 else DARK_GLOW
 	for i in range(fx.size()):
 		var f: MeshInstance3D = fx[i]
 		if not is_instance_valid(f) or i >= mats.size():

@@ -139,6 +139,17 @@ func _ready() -> void:
 			post_fx.set_shader_parameter("contrast", 1.04)
 			post_fx.set_shader_parameter("shadow_tint", Vector3(0.002, 0.004, 0.010))
 			post_fx.set_shader_parameter("highlight_tint", Vector3(0.99, 1.0, 1.02))
+		else:
+			# HORROR: the grade pivots on 0.5, so any contrast above 1.0 sends
+			# everything under ~0.05 to pure black and a dark room stops being
+			# low light. Keep the pivot honest and let the horror pass do the mood.
+			post_fx.set_shader_parameter("grain", 0.030)
+			post_fx.set_shader_parameter("vignette", 0.30)
+			post_fx.set_shader_parameter("aberration", 0.0006)
+			post_fx.set_shader_parameter("saturation", 0.80)
+			post_fx.set_shader_parameter("contrast", 1.02)
+			post_fx.set_shader_parameter("shadow_tint", Vector3(0.010, 0.014, 0.022))
+			post_fx.set_shader_parameter("highlight_tint", Vector3(0.98, 0.97, 0.93))
 		rect.material = post_fx
 		layer.add_child(rect)
 

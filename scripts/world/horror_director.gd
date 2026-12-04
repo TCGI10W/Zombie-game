@@ -200,7 +200,7 @@ func _apply_environment() -> void:
 	_env = arena.get("world_env") as Environment
 	if _env == null:
 		return
-	_env.ambient_light_energy = lerpf(0.30, 0.17, ht)
+	_env.ambient_light_energy = lerpf(0.62, 0.48, ht)
 	_env.tonemap_exposure = lerpf(1.06, 0.96, ht)
 	_env.volumetric_fog_density = lerpf(0.022, 0.040, ht)
 	_env_fog = _env.volumetric_fog_density
@@ -209,7 +209,7 @@ func _apply_environment() -> void:
 	_env.adjustment_contrast = lerpf(1.02, 1.10, ht)
 	for d in arena.find_children("*", "DirectionalLight3D", true, false):
 		var dl := d as DirectionalLight3D
-		dl.light_energy = lerpf(0.34, 0.20, ht)
+		dl.light_energy = lerpf(0.44, 0.30, ht)
 		dl.light_color = dl.light_color.lerp(Color(0.62, 0.70, 0.86), 0.4 * ht)
 
 

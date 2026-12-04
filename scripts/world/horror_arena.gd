@@ -188,7 +188,7 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.070, 0.086, 0.110)
+	env.ambient_light_color = Color(0.150, 0.185, 0.250)
 	env.ambient_light_energy = 0.20
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.0

@@ -46,7 +46,9 @@ void fragment() {
 		uv.x += (hash(vec2(band * 1.7, TIME)) - 0.5) * 0.10 * tear * g;
 	}
 
-	float split = 0.0012 + dread * 0.0032 + min(glitch, 0.7) * 0.014 + snuff * 0.012;
+	// Channel split stays in the "lens" range: readable at every Dread level,
+	// and the HUD (drawn above this pass) keeps clean text.
+	float split = 0.0006 + dread * 0.0010 + min(glitch, 0.7) * 0.004 + snuff * 0.006;
 	vec2 off = normalize(c + 0.0001) * split * (0.4 + r2 * 3.0);
 	vec3 col;
 	col.r = texture(screen_tex, uv + off).r;
