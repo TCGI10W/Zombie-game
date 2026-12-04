@@ -65,8 +65,10 @@ class_name BossProceduralAnim
 ##                  (the existing `to_local(player_pos + Vector3(0, 1.45, 0))`)
 ##                  or Vector3.ZERO for "no target"
 ##
-## start_attack(kind := ATTACK_SLAM, length := -1.0) -> void
+## start_attack(kind := -1, length := -1.0) -> void
 ##     Plays an authored wind-up / strike / recovery over the upper body.
+##     kind -1 uses the profile default; otherwise ATTACK_SLAM / ATTACK_SWIPE_R /
+##     ATTACK_SWIPE_L / ATTACK_LUNGE / ATTACK_AIM.
 ##     Emits attack_windup(kind), attack_impact(kind) on the damage frame and
 ##     attack_finished(kind). length <= 0 uses the profile default.
 ##
@@ -79,8 +81,9 @@ class_name BossProceduralAnim
 ##     death_finished() at the end. The final pose is held until reset().
 ##
 ## hit(strength, from_local, region := "torso") -> void
-##     Additive flinch on top of anything else (region: head / torso / arm /
-##     leg). Cheap, call it for every bullet.
+##     Additive flinch on top of anything else. region is one of "head",
+##     "torso", "arm_l", "arm_r", "leg_l", "leg_r" (the same zone names the
+##     boss hurtboxes use). Cheap, call it for every bullet.
 ##
 ## reset() -> void     re-plants both feet (after a teleport / spawn).
 ## is_attacking() / is_dead() / get_state() for game logic and debugging.
@@ -322,7 +325,14 @@ func bind(model: Node3D, profile_name_in: String = "upright", size_in: float = 1
 		if kn:
 			knee_rest[i] = kn.position
 			knee_len[i] = kn.position.length()
-			shin_len[i] = maxf(0.15, leg_len[i] - knee_len[i])
+			# measure the shin from its own geometry (the sole below the knee)
+			var kpts := _collect_points(kn)
+			var klow := 0.0
+			for q in kpts:
+				klow = minf(klow, q.x)
+			shin_len[i] = maxf(0.15, -klow if klow < -0.05 else leg_len[i] - knee_len[i])
+			# a jointed leg can reach further than the rigid hull suggests
+			leg_len[i] = maxf(leg_len[i], knee_len[i] + shin_len[i])
 		else:
 			knee_len[i] = 0.0
 			shin_len[i] = 0.0
@@ -721,16 +731,14 @@ func _apply_two_bone(i: int, piv: Node3D, p: Vector3, _theta_hint: float) -> voi
 	# knee bend from the law of cosines
 	var cos_a := clampf((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist), -1.0, 1.0)
 	var bend := acos(cos_a)
-	var y_plane := -sqrt(maxf(dir.x * dir.x + dir.y * dir.y, 0.0001))
 	var phi := clampf(atan2(dir.x, -dir.y), -0.45, 0.45)
-	var theta_target := atan2(dir.z, y_plane)
-	var knee_dir := Vector3(0.0, 0.0, -1.0)  # knees bend forward
-	var thigh_pitch := theta_target + bend
+	# pitch of the hip -> foot line measured from "straight down" (+ = forward)
+	var theta_target := atan2(-dir.z, -dir.y)
+	var thigh_pitch := theta_target + bend          # knees bend forward
 	var knee_pitch := -(PI - acos(clampf((l1 * l1 + l2 * l2 - dist * dist) / (2.0 * l1 * l2), -1.0, 1.0)))
 	var b := Basis(Vector3.BACK, phi) * Basis(Vector3.RIGHT, thigh_pitch)
 	piv.transform = Transform3D(b, piv.position)
 	kn.transform = Transform3D(Basis(Vector3.RIGHT, knee_pitch), knee_rest[i])
-	var _unused := knee_dir
 
 
 func _lowest_point(i: int, theta: float) -> Vector2:
