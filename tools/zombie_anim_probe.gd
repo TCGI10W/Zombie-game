@@ -13,6 +13,9 @@ const SkinRigAdapterScript := preload("res://scripts/enemies/skin_rig_adapter.gd
 const HitboxRigScript := preload("res://scripts/core/hitbox_rig.gd")
 const RagdollScript := preload("res://scripts/enemies/ragdoll.gd")
 const Anim := preload("res://scripts/enemies/zombie_anim.gd")
+# hound_enemy.gd references the Net autoload, which is not registered yet when
+# this script is preloaded by --script, so it is loaded lazily instead.
+const HOUND_PATH := "res://scripts/enemies/hound_enemy.gd"
 
 const MODELS := [
 	"res://assets/models/zombie_walker_v2.glb",
@@ -33,6 +36,15 @@ func _init() -> void:
 
 func _run() -> void:
 	print("=== zombie animation probe ===")
+	# A script that failed to compile still loads as a resource, so check every
+	# dependency up front instead of letting it blow up halfway through.
+	for s in [ZombieRigScript, SkinRigAdapterScript, HitboxRigScript, RagdollScript, Anim]:
+		if not s.can_instantiate():
+			_fail("script did not compile: %s" % s.resource_path)
+	if _errors > 0:
+		print("=== FAIL: %d errors, %d rig frames ===" % [_errors, _frames])
+		quit(1)
+		return
 	if not Anim.ensure_loaded():
 		push_error("clip library failed to load")
 		quit(1)
@@ -62,6 +74,7 @@ func _run() -> void:
 
 	await _hitbox_test()
 	await _ragdoll_test()
+	await _hound_test()
 
 	print("=== %s: %d errors, %d rig frames ===" % ["PASS" if _errors == 0 else "FAIL", _errors, _frames])
 	quit(0 if _errors == 0 else 1)
@@ -311,6 +324,95 @@ func _ragdoll_test() -> void:
 			return
 	rd.queue_free()
 	body.queue_free()
+	await process_frame
+
+
+func _hound_test() -> void:
+	print("-- hound gallop test")
+	var hs: GDScript = ResourceLoader.load(HOUND_PATH, "", ResourceLoader.CACHE_MODE_REPLACE)
+	if hs == null or not hs.can_instantiate():
+		_fail("hound_enemy.gd did not compile")
+		return
+	var h = hs.new()
+	root.add_child(h)
+	h.set_physics_process(false)
+	h.setup_hound(1)
+	await process_frame
+	if h._legs.is_empty():
+		_fail("hound leg geometry was not built")
+		h.queue_free()
+		return
+	# Skip the materialise tween so the paws are measured at full size.
+	h.visual_root.scale = Vector3.ONE * h.model_scale
+	print("   legs built: %d  l1=%.3f l2=%.3f paw_h=%.3f" % [h._legs.size(), h._legs[0]["l1"], h._legs[0]["l2"], h._legs[0]["paw_h"]])
+	var worst_slip := 0.0
+	var worst_sink := 0.0
+	var min_y := 99.0
+	var max_y := -99.0
+	var prev: Array[Vector3] = []
+	var prev_contact: Array[float] = []
+	var stance_frames := 0
+	var expect := 7.0 * DT
+	for i in 240:
+		h._animate_hound(DT, 7.0, false)
+		for li in h._legs.size():
+			var leg: Dictionary = h._legs[li]
+			var n: Node3D = leg["paw"]
+			var q := n.quaternion
+			if is_nan(q.x) or is_nan(q.y) or is_nan(q.z) or is_nan(q.w):
+				_fail("hound paw quaternion is NaN")
+				h.queue_free()
+				return
+			var gp := n.global_position
+			if is_nan(gp.x) or is_nan(gp.y) or is_nan(gp.z):
+				_fail("hound paw position is NaN")
+				h.queue_free()
+				return
+			min_y = minf(min_y, gp.y)
+			max_y = maxf(max_y, gp.y)
+			# A planted paw must not slide: while it is on the ground it has to
+			# travel backwards at exactly the body's speed. Only frames where
+			# the paw was already planted are compared, the landing frame is
+			# where the swing ends and is not a slide.
+			var c := float(leg["contact"])
+			if i > 30 and c > 0.5 and prev.size() == h._legs.size() and prev_contact[li] > 0.5:
+				stance_frames += 1
+				worst_slip = maxf(worst_slip, absf((gp.z - prev[li].z) - expect))
+				worst_sink = maxf(worst_sink, absf(gp.y - float(leg["paw_h"]) * h.model_scale))
+		prev.clear()
+		prev_contact.clear()
+		for leg in h._legs:
+			prev.append((leg["paw"] as Node3D).global_position)
+			prev_contact.append(float(leg["contact"]))
+	print("   paw height range %.3f..%.3f m" % [min_y, max_y])
+	print("   planted paws: %d stance frames, worst backward slip %.4f m/frame (body moves %.4f), worst height error %.4f m" % [stance_frames, worst_slip, expect, worst_sink])
+	if min_y < -0.05 or max_y > 0.6:
+		_fail("hound paws left the ground band (%.3f..%.3f)" % [min_y, max_y])
+	if stance_frames == 0:
+		_fail("no planted paws were observed")
+	elif worst_slip > expect * 0.05:
+		_fail("planted paws slide: %.4f m per frame against a %.4f m body step" % [worst_slip, expect])
+	elif worst_sink > 0.02:
+		_fail("planted paws leave the ground by %.4f m" % worst_sink)
+	h.leap_t = 0.0
+	for i in 40:
+		h._animate_hound(DT, 0.0, false)
+	h.leap_t = -1.0
+	h.stun_timer = 1.0
+	for i in 30:
+		h._animate_hound(DT, 0.0, true)
+	h.stun_timer = 0.0
+	for i in 30:
+		h._animate_hound(DT, 0.0, false)
+	for nm in h.pv:
+		var pn: Node3D = h.pv[nm]
+		var pq := pn.quaternion
+		if is_nan(pq.x) or is_nan(pq.y) or is_nan(pq.z) or is_nan(pq.w):
+			_fail("hound pivot %s went NaN after the pose switch" % nm)
+			h.queue_free()
+			return
+	print("   leap / stun / stalk poses ok")
+	h.queue_free()
 	await process_frame
 
 

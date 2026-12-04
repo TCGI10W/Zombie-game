@@ -12,6 +12,13 @@ const MODEL := "res://assets/models/enemy_hound.glb"
 const PIVOTS := ["Body", "Neck", "Head", "Jaw", "Tail", "TailTip",
 	"FrontUpperL", "FrontLowerL", "FrontPawL", "FrontUpperR", "FrontLowerR", "FrontPawR",
 	"HindUpperL", "HindLowerL", "HindPawL", "HindUpperR", "HindLowerR", "HindPawR"]
+# Rotary gallop geometry. STRIDE is the ground covered per cycle and DUTY the
+# fraction of the cycle each paw spends planted, so a planted paw has to travel
+# DUTY * STRIDE backwards in model space to stay glued to the ground. That
+# travel has to fit inside the leg's reach, which is what caps these numbers.
+const GALLOP_STRIDE := 1.75
+const GALLOP_DUTY := 0.27
+const GALLOP_BODY_DROP := 0.12
 
 var pv: Dictionary = {}
 var body_rest: Vector3 = Vector3.ZERO
@@ -25,6 +32,16 @@ var appear_t: float = 0.45
 var _ember_mat: StandardMaterial3D
 var _turn_bank: float = 0.0
 var _hound_prev_yaw: float = 0.0
+# Leg geometry for the planted-foot gallop (built in setup_hound)
+var _legs: Array = []
+var _hound_pitch: float = 0.0
+var _hound_pitch_v: float = 0.0
+var _tail_lag: float = 0.0
+var _tail_lag_v: float = 0.0
+var _prev_hvel: Vector3 = Vector3.ZERO
+# 0..1 ramp that blends the leg pivots from whatever pose they were in into
+# the planted-foot IK solution, so switching gait does not pop.
+var _ik_w: float = 0.0
 
 
 func setup_hound(round_num: int) -> void:
@@ -78,6 +95,7 @@ func setup_hound(round_num: int) -> void:
 			(m as MeshInstance3D).layers = 2
 	if pv.has("Body"):
 		body_rest = (pv["Body"] as Node3D).position
+	_build_leg_geo()
 	_hurtboxes = HitboxRig.attach_hound(self, pv)
 
 	_build_status_vfx(0.9, Color(1.0, 0.45, 0.1))
@@ -99,6 +117,38 @@ func setup_hound(round_num: int) -> void:
 
 func head_y() -> float:
 	return global_position.y + 0.72 * model_scale
+
+
+## Rest geometry of the four two-bone legs. The pivots all have identity rest
+## rotations, so their local offsets are already character-space directions.
+func _build_leg_geo() -> void:
+	_legs.clear()
+	# Rotary gallop: the forelegs land a beat apart, the hind legs half a
+	# stride later (phase in cycles).
+	for e in [["Front", "L", 0.0], ["Front", "R", 0.13], ["Hind", "L", 0.52], ["Hind", "R", 0.64]]:
+		var up := pv.get(e[0] + "Upper" + e[1]) as Node3D
+		var lo := pv.get(e[0] + "Lower" + e[1]) as Node3D
+		var pw := pv.get(e[0] + "Paw" + e[1]) as Node3D
+		if up == null or lo == null or pw == null:
+			continue
+		var d_up := lo.position
+		var d_lo := pw.position
+		_legs.append({
+			"up": up, "lo": lo, "paw": pw,
+			"hip": up.position,
+			"l1": maxf(0.1, d_up.length()),
+			"l2": maxf(0.1, d_lo.length()),
+			"f_up_inv": ZombieRigScript._frame(d_up, Vector3.LEFT).inverse(),
+			"f_lo_inv": ZombieRigScript._frame(d_lo, Vector3.LEFT).inverse(),
+			"rest_x": up.position.x,
+			"rest_z": up.position.z,
+			"paw_h": body_rest.y + up.position.y + d_up.y + d_lo.y,
+			"phase": float(e[2]),
+			"contact": 0.0,
+			"from_up": Quaternion.IDENTITY,
+			"from_lo": Quaternion.IDENTITY,
+			"from_paw": Quaternion.IDENTITY,
+		})
 
 
 func _physics_process(delta: float) -> void:
@@ -213,6 +263,8 @@ func _animate_hound(delta: float, spd: float, stunned: bool) -> void:
 	var tgt: Dictionary = {}
 	var body_off := Vector3.ZERO
 	var t := _anim_t
+	_update_hound_springs(delta)
+	var use_ik := false
 	if leap_t >= 0.0:
 		# Lunge: forelegs reach, hind legs drive back, jaws gape mid-air
 		var a := leap_t
@@ -247,36 +299,29 @@ func _animate_hound(delta: float, spd: float, stunned: bool) -> void:
 		tgt["Tail"] = Vector3(0.7, 0, 0)
 		body_off.y = -0.13
 	elif spd > 0.6:
-		# Rotary gallop: forelegs a beat apart, hind legs half a stride later
-		var stride := 1.75
-		gallop += TAU * (spd / stride) * delta
-		var g := gallop
-		var sw := clampf(spd / 7.0, 0.35, 1.0)
-		for sd in ["L", "R"]:
-			var fth := g + (0.0 if sd == "L" else 0.13 * TAU)
-			var hth := g + (0.52 if sd == "L" else 0.64) * TAU
-			tgt["FrontUpper" + sd] = Vector3(0.78 * sw * sin(fth), 0, 0)
-			tgt["FrontLower" + sd] = Vector3(-1.25 * sw * maxf(0.0, cos(fth)), 0, 0)
-			tgt["FrontPaw" + sd] = Vector3(0.75 * sw * maxf(0.0, cos(fth)), 0, 0)
-			tgt["HindUpper" + sd] = Vector3(0.72 * sw * sin(hth), 0, 0)
-			tgt["HindLower" + sd] = Vector3(-0.95 * sw * maxf(0.0, cos(hth)), 0, 0)
-			tgt["HindPaw" + sd] = Vector3(0.85 * sw * maxf(0.0, cos(hth)), 0, 0)
-		var pitch := 0.1 * sw * sin(g + 0.6)
-		var yaw_v: float = wrapf(rotation.y - _hound_prev_yaw, -PI, PI) / maxf(delta, 0.001)
-		_hound_prev_yaw = rotation.y
-		_turn_bank = lerpf(_turn_bank, clampf(-yaw_v * 0.055, -0.28, 0.28), clampf(delta * 10.0, 0.0, 1.0))
-		tgt["Body"] = Vector3(pitch, 0, _turn_bank)
-		tgt["Neck"] = Vector3(-0.12 - pitch * 0.9, 0, 0)
-		tgt["Head"] = Vector3(0.05 + 0.04 * sin(2.0 * g), 0, 0)
-		tgt["Jaw"] = Vector3(-0.18 - 0.16 * maxf(0.0, sin(2.0 * g)), 0, 0)
-		tgt["Tail"] = Vector3(-0.4 + 0.15 * sin(2.0 * g), 0.1 * sin(g), 0)
-		tgt["TailTip"] = Vector3(0.25 * sin(2.0 * g + 1.0), 0, 0)
-		body_off.y = 0.045 * sw * absf(sin(g))
-		var half := int(floor(g / PI))
-		if half != _last_half:
-			_last_half = half
-			_step_count += 1
-			_play_3d_footstep(_step_count)
+		if _legs.is_empty():
+			# No leg pivots (model missing): fall back to a plain sine gallop.
+			var stride := GALLOP_STRIDE
+			gallop += TAU * (spd / stride) * delta
+			var g := gallop
+			var sw := clampf(spd / 7.0, 0.35, 1.0)
+			for sd in ["L", "R"]:
+				var fth := g + (0.0 if sd == "L" else 0.13 * TAU)
+				var hth := g + (0.52 if sd == "L" else 0.64) * TAU
+				tgt["FrontUpper" + sd] = Vector3(0.78 * sw * sin(fth), 0, 0)
+				tgt["FrontLower" + sd] = Vector3(-1.25 * sw * maxf(0.0, cos(fth)), 0, 0)
+				tgt["FrontPaw" + sd] = Vector3(0.75 * sw * maxf(0.0, cos(fth)), 0, 0)
+				tgt["HindUpper" + sd] = Vector3(0.72 * sw * sin(hth), 0, 0)
+				tgt["HindLower" + sd] = Vector3(-0.95 * sw * maxf(0.0, cos(hth)), 0, 0)
+				tgt["HindPaw" + sd] = Vector3(0.85 * sw * maxf(0.0, cos(hth)), 0, 0)
+			tgt["Body"] = Vector3(0.1 * sw * sin(g + 0.6), 0, _turn_bank)
+			tgt["Neck"] = Vector3(-0.12, 0, 0)
+			tgt["Head"] = Vector3(0.05, 0, 0)
+			tgt["Jaw"] = Vector3(-0.18, 0, 0)
+			tgt["Tail"] = Vector3(-0.4, 0, 0)
+			body_off.y = 0.045 * sw * absf(sin(g))
+		else:
+			use_ik = true
 	else:
 		# Stalking crouch: hackles up, head low, jaw snapping
 		var br := sin(t * 3.0)
@@ -295,12 +340,133 @@ func _animate_hound(delta: float, spd: float, stunned: bool) -> void:
 		body_off.y = -0.06 + br * 0.008
 
 	var k := clampf(16.0 * delta, 0.0, 1.0)
+	if use_ik and not _legs.is_empty():
+		_pose_gallop_ik(delta, spd, k)
+		return
+	_ik_w = 0.0
 	for nm in pv:
 		var n: Node3D = pv[nm]
 		n.rotation = n.rotation.lerp(tgt.get(nm, Vector3.ZERO), k)
 	if pv.has("Body"):
 		var b: Node3D = pv["Body"]
 		b.position = b.position.lerp(body_rest + body_off, k)
+
+
+## Springs that give the body weight: it pitches into acceleration and the
+## tail and head lag behind turns.
+func _update_hound_springs(delta: float) -> void:
+	var hv := Vector3(velocity.x, 0.0, velocity.z)
+	var acc := (hv - _prev_hvel) / maxf(delta, 0.001)
+	_prev_hvel = hv
+	var acc_f := clampf(-(global_basis.inverse() * acc).z, -30.0, 30.0)
+	_hound_pitch_v += (-_hound_pitch * 90.0 - _hound_pitch_v * 11.0 + acc_f * 0.9) * delta
+	# Clamped so the planted paws always stay inside the legs' reach.
+	_hound_pitch = clampf(_hound_pitch + _hound_pitch_v * delta, -0.12, 0.12)
+	var yaw_v: float = wrapf(rotation.y - _hound_prev_yaw, -PI, PI) / maxf(delta, 0.001)
+	_hound_prev_yaw = rotation.y
+	_tail_lag_v += (-_tail_lag * 60.0 - _tail_lag_v * 7.0 + yaw_v * 0.9) * delta
+	_tail_lag = clampf(_tail_lag + _tail_lag_v * delta, -0.5, 0.5)
+	_turn_bank = lerpf(_turn_bank, clampf(-yaw_v * 0.055, -0.16, 0.16), clampf(delta * 10.0, 0.0, 1.0))
+
+
+## Rotary gallop with planted paws: each paw stays put in model space for its
+## whole stance and travels exactly as far as the body does, so nothing skates.
+func _pose_gallop_ik(delta: float, spd: float, k: float) -> void:
+	# The pivots live inside visual_root, which is scaled by model_scale, so the
+	# model-space stride has to be divided by that scale for a planted paw to
+	# stay put in the world.
+	var sm := spd / maxf(0.05, model_scale)
+	gallop += TAU * (sm / GALLOP_STRIDE) * delta
+	var g := gallop
+	var sw := clampf(spd / 7.0, 0.35, 1.0)
+	var duty := GALLOP_DUTY
+	var travel := duty * GALLOP_STRIDE # how far the body moves over a planted paw
+	var fwd := travel * 0.46
+	var back := travel * 0.54
+	var lift := 0.17 * sw
+
+	# Crouched for reach, one suspension per stride, pitching with each bound.
+	var bob := 0.02 * sw * cos(g + 0.4)
+	var pitch := 0.06 * sw * sin(g + 0.6) + _hound_pitch
+	var body_off := Vector3(0.0, -GALLOP_BODY_DROP + bob, 0.0)
+	var body_q := Quaternion.from_euler(Vector3(pitch, 0.0, _turn_bank))
+	var body_b := Basis(body_q)
+	var body_pos := body_rest + body_off
+	if pv.has("Body"):
+		var b: Node3D = pv["Body"]
+		b.position = b.position.lerp(body_pos, k)
+		b.quaternion = b.quaternion.slerp(body_q, k)
+		body_pos = b.position
+		body_b = Basis(b.quaternion)
+
+	# The legs themselves are solved exactly - smoothing them would drag the
+	# planted paws across the ground - so only the entry into the gait is
+	# blended, over a tenth of a second.
+	if _ik_w <= 0.0:
+		for leg in _legs:
+			leg["from_up"] = (leg["up"] as Node3D).quaternion
+			leg["from_lo"] = (leg["lo"] as Node3D).quaternion
+			leg["from_paw"] = (leg["paw"] as Node3D).quaternion
+	_ik_w = minf(1.0, _ik_w + delta / 0.12)
+	var w := _ik_w * _ik_w * (3.0 - 2.0 * _ik_w)
+
+	for leg in _legs:
+		var hip_c: Vector3 = body_pos + body_b * (leg["hip"] as Vector3)
+		var u := fposmod(g / TAU + float(leg["phase"]), 1.0)
+		var f := 0.0
+		var up := 0.0
+		var curl := 0.0
+		if u < duty:
+			var s := u / duty
+			f = fwd + (-back - fwd) * s
+			curl = 0.35 * smoothstep(0.55, 1.0, s) # rolling onto the toes
+			leg["contact"] = 1.0
+		else:
+			var s2 := (u - duty) / (1.0 - duty)
+			var e := s2 * s2 * (3.0 - 2.0 * s2)
+			f = -back + (fwd + back) * e
+			up = lift * sin(PI * s2)
+			curl = 0.35 * (1.0 - smoothstep(0.0, 0.3, s2)) + 0.75 * sin(PI * s2)
+			leg["contact"] = 0.0
+		var target := Vector3(float(leg["rest_x"]), float(leg["paw_h"]) + up, float(leg["rest_z"]) - f)
+		var pole := hip_c + Vector3(0.0, 0.15, -1.0) # knees drive forward
+		var r: Array = ZombieRigScript._two_bone(hip_c, target, pole, float(leg["l1"]), float(leg["l2"]))
+		var knee: Vector3 = r[0]
+		var end: Vector3 = r[1]
+		var n: Vector3 = r[3]
+		var g_up: Basis = ZombieRigScript._frame(knee - hip_c, n) * (leg["f_up_inv"] as Basis)
+		var g_lo: Basis = ZombieRigScript._frame(end - knee, n) * (leg["f_lo_inv"] as Basis)
+		var d_up: Basis = body_b.inverse() * g_up
+		var d_lo: Basis = g_up.inverse() * g_lo
+		# Keep the paw level with the ground, tucked back while it swings.
+		var d_paw: Basis = g_lo.inverse() * Basis.from_euler(Vector3(curl, 0.0, 0.0))
+		var n_up: Node3D = leg["up"]
+		var n_lo: Node3D = leg["lo"]
+		var n_pw: Node3D = leg["paw"]
+		n_up.quaternion = (leg["from_up"] as Quaternion).slerp(d_up.get_rotation_quaternion(), w)
+		n_lo.quaternion = (leg["from_lo"] as Quaternion).slerp(d_lo.get_rotation_quaternion(), w)
+		n_pw.quaternion = (leg["from_paw"] as Quaternion).slerp(d_paw.get_rotation_quaternion(), w)
+
+	# Spine chain: the head stays level against the body pitch, the tail streams
+	# behind and whips with the turn.
+	_set_pivot("Neck", Vector3(-0.14 - pitch * 0.9, 0.0, 0.0), k)
+	_set_pivot("Head", Vector3(0.06 + 0.04 * sin(2.0 * g), 0.0, 0.0), k)
+	_set_pivot("Jaw", Vector3(-0.18 - 0.16 * maxf(0.0, sin(2.0 * g)), 0.0, 0.0), k)
+	_set_pivot("Tail", Vector3(-0.42 + 0.14 * sin(2.0 * g), 0.1 * sin(g) + _tail_lag, 0.0), k)
+	_set_pivot("TailTip", Vector3(0.24 * sin(2.0 * g + 1.0), _tail_lag * 0.8, 0.0), k)
+
+	var half := int(floor(g / PI))
+	if half != _last_half:
+		_last_half = half
+		_step_count += 1
+		_play_3d_footstep(_step_count)
+
+
+func _set_pivot(pname: String, e: Vector3, k: float) -> void:
+	var n: Node3D = pv.get(pname)
+	if n == null:
+		return
+	n.quaternion = n.quaternion.slerp(Quaternion.from_euler(e), k)
 
 
 func _die(was_headshot: bool) -> void:
