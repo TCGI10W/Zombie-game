@@ -18,10 +18,15 @@ config/icon="res://icon.svg"
 
 [autoload]
 
+AudioEngine="*res://scripts/core/audio/audio_engine.gd"
 GameState="*res://scripts/core/game_state.gd"
 MaterialLib="*res://scripts/core/materials.gd"
 FX="*res://scripts/core/fx.gd"
 Net="*res://scripts/core/net.gd"
+
+[audio]
+
+buses/default_bus_layout="res://default_bus_layout.tres"
 
 [display]
 

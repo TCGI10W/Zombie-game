@@ -133,6 +133,7 @@ var pending_hit_t: float = -1.0
 var last_damage_kind: String = "bullet"
 var last_hit_from: Vector3 = Vector3.ZERO
 var _flesh_sfx_cd: float = 0.0
+var _pain_sfx_cd: float = 0.0
 var _step_count: int = 0
 var ragdolled: bool = false
 var last_hit_point: Vector3 = Vector3.ZERO
@@ -514,11 +515,23 @@ func _build_3d_audio(height: float) -> void:
 func _play_3d_roar(clip_name: String, pitch: float = 1.0) -> void:
 	if not roar_audio_3d or is_dead:
 		return
-	var stream := GameState.get_sfx_stream(clip_name)
-	if stream:
-		roar_audio_3d.stream = stream
-		roar_audio_3d.pitch_scale = pitch * voice_pitch
-		roar_audio_3d.play()
+	# Routed through the audio engine: variation group + raycast occlusion
+	AudioEngine.play_3d_on(roar_audio_3d, clip_name, pitch * voice_pitch, NAN, true, get_instance_id())
+
+
+## Pain vocal: a zombie that gets shot should sound like it.  Budgeted by
+## GameState so a horde does not turn into a wall of screaming.
+func _play_3d_pain(strength: float = 1.0) -> void:
+	if not roar_audio_3d or is_dead or is_boss:
+		return
+	if _pain_sfx_cd > 0.0:
+		return
+	if not GameState.request_zombie_vocal(0.55):
+		return
+	_pain_sfx_cd = randf_range(0.55, 0.95)
+	var clip := "zombie_pain"
+	var p := randf_range(0.9, 1.18) * voice_pitch
+	AudioEngine.play_3d_on(roar_audio_3d, clip, p, -4.0 * strength, true, get_instance_id())
 
 
 func _play_3d_footstep(step_index: int) -> void:
@@ -534,15 +547,11 @@ func _play_3d_footstep(step_index: int) -> void:
 			if (d > 10.0 and step_index % 2 == 1) or (d > 16.0 and step_index % 4 != 0):
 				return
 	var clip := "boss_step" if is_boss else ("zombie_step_1" if (step_index % 2 == 0) else "zombie_step_2")
-	var stream := GameState.get_sfx_stream(clip)
-	if stream:
-		step_audio_3d.stream = stream
-		var base_p := 0.88 if is_boss else (1.0 if is_sprinter else 0.86) # lower = heavier, dragging walk
-		step_audio_3d.pitch_scale = base_p * randf_range(0.92, 1.08)
-		if GameState.step_volume <= 0.001:
-			return
-		step_audio_3d.volume_db = (12.0 if is_boss else 10.0) + linear_to_db(GameState.step_volume)
-		step_audio_3d.play()
+	if GameState.step_volume <= 0.001:
+		return
+	var base_p := 0.88 if is_boss else (1.0 if is_sprinter else 0.86) # lower = heavier, dragging walk
+	var db := (12.0 if is_boss else 10.0) + linear_to_db(GameState.step_volume)
+	AudioEngine.play_3d_on(step_audio_3d, clip, base_p * randf_range(0.92, 1.08), db, true, get_instance_id())
 	if is_boss and (boss_type == "gorilla" or boss_type == "juggernaut") and is_instance_valid(target_player):
 		if global_position.distance_to(target_player.global_position) < 9.5 and target_player.has_method("add_camera_shake"):
 			target_player.add_camera_shake(0.06)
@@ -652,6 +661,7 @@ func _physics_process(delta: float) -> void:
 	if is_boss and Net.is_online():
 		_net_sync_fx()
 	_flesh_sfx_cd = maxf(0.0, _flesh_sfx_cd - delta)
+	_pain_sfx_cd = maxf(0.0, _pain_sfx_cd - delta)
 	_leg_cripple = maxf(0.0, _leg_cripple - delta * 0.08)
 	_yaw_rate = lerpf(_yaw_rate, wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.001), clampf(10.0 * delta, 0.0, 1.0))
 	_prev_yaw = rotation.y
@@ -1107,7 +1117,8 @@ func _update_laser_sight() -> void:
 
 
 func _fire_boss_bullet() -> void:
-	GameState.play_sfx("enemy_gunshot", -3.0, randf_range(0.94, 1.06))
+	# Positional: you should hear which direction the shot came from
+	AudioEngine.play_3d("enemy_gunshot", global_position + Vector3(0, 1.5 * model_scale, 0), -3.0, randf_range(0.94, 1.06), 9.0, 60.0, AudioEngine.BUS_WORLD)
 	if node_arm_r:
 		node_arm_r.rotation.x = deg_to_rad(14.0)
 
@@ -1578,6 +1589,13 @@ func _hit_feedback(hit_pos: Vector3, dmg: float, is_headshot: bool, kind: String
 	if _flesh_sfx_cd <= 0.0 and kind != "explosive" and kind != "shield":
 		_flesh_sfx_cd = 0.07
 		GameState.play_sfx("flesh_hit", -9.0, randf_range(0.85, 1.15))
+	# A zombie that gets shot reacts: pain vocal, more likely the harder it is hit
+	if kind != "shield" and hp > 0.0:
+		var pain_chance := clampf(0.28 + dmg * 0.004, 0.28, 0.85)
+		if is_headshot:
+			pain_chance = 1.0
+		if randf() < pain_chance:
+			_play_3d_pain(1.0 if is_headshot else 0.7)
 
 	# Where did it come from? (the shooter, or the hit point for blasts)
 	var src := hit_pos
@@ -1667,13 +1685,9 @@ func _die(was_headshot: bool) -> void:
 	died.emit(self, was_headshot)
 	_net_notify_death(was_headshot)
 
-	# Death gurgle + blood pool
-	if roar_audio_3d:
-		var st := GameState.get_sfx_stream("zombie_death")
-		if st and not is_boss:
-			roar_audio_3d.stream = st
-			roar_audio_3d.pitch_scale = randf_range(0.85, 1.15)
-			roar_audio_3d.play()
+	# Death gurgle + blood pool (randomized over the whole death group)
+	if roar_audio_3d and not is_boss:
+		AudioEngine.play_3d_on(roar_audio_3d, "zombie_death", randf_range(0.85, 1.15), NAN, false, get_instance_id())
 	FX.blood_decal(Vector3(global_position.x, global_position.y + 0.02, global_position.z), Vector3.UP, 1.6 if is_boss else 1.2)
 
 	if rig == null:
@@ -2032,6 +2046,7 @@ func net_remote_die(was_headshot: bool, point: Vector3, from_dir: Vector3, dmg: 
 
 func _puppet_process(delta: float) -> void:
 	_flesh_sfx_cd = maxf(0.0, _flesh_sfx_cd - delta)
+	_pain_sfx_cd = maxf(0.0, _pain_sfx_cd - delta)
 	_leg_cripple = maxf(0.0, _leg_cripple - delta * 0.08)
 	if hit_flash_timer > 0.0:
 		hit_flash_timer -= delta
@@ -2482,12 +2497,12 @@ func _commander_fx_local(kind: String, pos: Vector3, amount: float) -> void:
 				_tier_light.omni_range = 4.5
 
 
-# A plain sound that gets quieter with distance from the camera
+# A positional world sound: real 3D attenuation, distance low-pass and occlusion
 func _sfx_at(clip: String, pos: Vector3, db: float, pitch: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	var d := cam.global_position.distance_to(pos) if cam else 0.0
 	if d < 50.0:
-		GameState.play_sfx(clip, db - d * 0.45, pitch)
+		AudioEngine.play_3d(clip, pos, db + 6.0, pitch, 7.0, 50.0, AudioEngine.BUS_ZOMBIES)
 
 
 func _flash_light(pos: Vector3, col: Color, energy: float) -> void:
