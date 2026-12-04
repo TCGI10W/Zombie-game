@@ -1305,6 +1305,7 @@ func _handle_movement(delta: float) -> void:
 					_jump_fatigue_t = 1.15
 					var fatigue_mult: float = 1.0 - 0.14 * float(_jump_chain - 1)
 					velocity.y = JUMP_VEL * fatigue_mult * (1.42 if _od_has_mutator("low_grav") else 1.0)
+					GameState.play_sfx("player_jump", -12.0, randf_range(0.94, 1.08))
 					_takeoff_h_speed = maxf(Vector2(velocity.x, velocity.z).length(), walk_speed * 0.65)
 					stamina = maxf(0.0, stamina - 0.08)
 					stamina_regen_delay = maxf(stamina_regen_delay, 0.5)
@@ -1460,7 +1461,11 @@ func _handle_movement(delta: float) -> void:
 		if impact > 3.0:
 			hard_land_impact = impact > 5.0
 			cam_spring_vel.y -= clampf(impact * 0.09, 0.2, 1.1)
-			GameState.play_sfx("player_step_1", -6.0, 0.8)
+			# Real landing thud on whatever we just hit, plus gear rattle
+			var land_surf := _surface_under_feet()
+			GameState.play_footstep(land_surf, -5.0, randf_range(0.88, 0.98))
+			GameState.play_sfx("player_land", -6.0, randf_range(0.92, 1.06))
+			GameState.play_sfx("gear_rustle", -13.0, randf_range(0.9, 1.1))
 			footstep_triggered.emit(clampf(impact / LAND_IMPACT_REF, 0.3, 1.5))
 			if GameState.is_horror_mode() and is_inside_tree() and impact > 4.5:
 				ZombieEnemy.broadcast_sound(get_tree(), global_position, 12.5, true, "land")
@@ -1491,7 +1496,11 @@ func _handle_movement(delta: float) -> void:
 				bodycam_feel.on_footstep(side, (1.25 if is_sprinting else stance_scale) * GameState.viewmodel_bob)
 			footstep_triggered.emit(clampf(h_speed / maxf(sprint_speed, 0.1), 0.2, 1.3) * stance_scale)
 			var vol := -16.0 if is_prone else (-10.5 if is_crouch_sprinting else (-13.0 if is_crouching else (-8.0 if is_sprinting else -11.0)))
-			GameState.play_sfx("player_step_1" if step_index % 2 == 0 else "player_step_2", vol, randf_range(0.9, 1.1))
+			# Surface-aware step: concrete / metal / wood / gravel / dirt
+			var surf := _surface_under_feet()
+			GameState.play_footstep(surf, vol, randf_range(0.9, 1.1))
+			if step_index % 3 == 0:
+				GameState.play_sfx("gear_rustle", -17.0 if is_crouching else -13.0, randf_range(0.9, 1.12))
 			if GameState.is_horror_mode() and is_inside_tree():
 				var step_rad := 1.0 if is_prone else (4.2 if is_crouch_sprinting else (1.8 if is_crouching else (14.5 if is_sprinting else 6.5)))
 				ZombieEnemy.broadcast_sound(get_tree(), global_position, step_rad, is_sprinting, "step")
@@ -1608,6 +1617,13 @@ func _slide_cancel() -> void:
 	is_crouching = not _can_stand_up()
 	is_crouch_sprinting = false
 	cam_spring_vel.y += 0.3 # crisp pop back up
+
+
+## What is under the player's boots?  One cheap downward ray per step/landing.
+func _surface_under_feet() -> String:
+	if not is_inside_tree() or get_world_3d() == null:
+		return "concrete"
+	return GameState.surface_under(get_world_3d().direct_space_state, global_position + Vector3(0.0, 0.35, 0.0), [get_rid()])
 
 
 func _start_slide(dir: Vector3, entry_speed: float, crouch_speed: float) -> void:
@@ -1869,7 +1885,8 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 		pitch_s *= 1.2
 	elif upgraded.has(w_id):
 		pitch_s *= 0.9
-	GameState.play_sfx(w_cfg["sfx"], -2.0, pitch_s)
+	# Layered fire: body recording + mechanical action + indoor/outdoor tail.
+	GameState.play_gun_fire(w_cfg, pitch_s, -2.0)
 	fire_anim_t = 0.0
 	_play_gun_clip(String(w_cfg.get("anim_fire", "")))
 	shots_fired += 1
@@ -2357,7 +2374,7 @@ func _start_reload() -> void:
 	else:
 		var empty_mult := 1.18 if int(mag_ammo[w_id]) == 0 else 1.0
 		reload_total = float(w_cfg["reload_time"]) * empty_mult / speed
-		GameState.play_sfx("reload", -2.0, clampf(speed, 0.8, 1.6))
+		GameState.play_foley("cloth", String(w_cfg.get("class", "rifle")), -6.0, clampf(speed, 0.8, 1.6))
 	reload_timer = reload_total
 	var r_clip := String(w_cfg.get("anim_reload_empty" if reload_was_empty else "anim_reload", ""))
 	if r_clip != "":
@@ -2372,7 +2389,7 @@ func _reload_step() -> void:
 		if int(mag_ammo[w_id]) < int(w_cfg["mag_size"]) and int(reserve_ammo[w_id]) > 0:
 			mag_ammo[w_id] += 1
 			reserve_ammo[w_id] -= 1
-			GameState.play_sfx("shell_insert", -3.0, randf_range(0.95, 1.05))
+			GameState.play_foley("shell", String(w_cfg.get("class", "shotgun")), -3.0, randf_range(0.95, 1.05))
 			recoil_kick.z -= 0.03
 		if int(mag_ammo[w_id]) >= int(w_cfg["mag_size"]) or int(reserve_ammo[w_id]) <= 0:
 			is_reloading = false
@@ -2404,7 +2421,7 @@ func _begin_swap(new_slot: int) -> void:
 	if is_instance_valid(_gun_anim):
 		_gun_anim.stop()
 	is_ads = false
-	GameState.play_sfx("weapon_swap", -5.0, 1.0)
+	GameState.play_foley("cloth", String(get_weapon_cfg(get_current_weapon_id()).get("class", "rifle")), -5.0, 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -3888,7 +3905,7 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 	if pump_t >= 0.0 and pump_t <= 0.36:
 		pump_off.z = 0.085 * sin(pump_t / 0.36 * PI)
 	if prev_pump < 0.0 and pump_t >= 0.0:
-		GameState.play_sfx("pump_rack", -4.0, 1.0)
+		GameState.play_foley("pump", "shotgun", -4.0, 1.0)
 	if prev_pump < 0.16 and pump_t >= 0.16 and pump_eject:
 		pump_eject = false
 		_eject_casing(true)
@@ -3903,7 +3920,7 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 		bolt_rot.z = 1.1 * lift
 		bolt_off.z += 0.09 * pull
 	if prev_bolt < 0.0 and bolt_t >= 0.0:
-		GameState.play_sfx("bolt_cycle", -4.0, 1.0)
+		GameState.play_foley("bolt", "sniper", -4.0, 1.0)
 	if prev_bolt < 0.28 and bolt_t >= 0.28:
 		_eject_casing(false)
 
@@ -3939,13 +3956,13 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 				cover_rot.x = 0.75 * smoothstep(5.0, 18.0, rf) * (1.0 - smoothstep(92.0, 112.0, rf))
 			if not _mag_out_played and rf >= 34.0:
 				_mag_out_played = true
-				GameState.play_sfx("mag_out", -4.0, randf_range(0.95, 1.05))
+				GameState.play_foley("cyl" if w_id == "revolver" else "mag_out", String(cfg.get("class", "rifle")), -4.0, randf_range(0.95, 1.05))
 			if not _mag_in_played and rf >= 83.0:
 				_mag_in_played = true
-				GameState.play_sfx("mag_in", -3.0, randf_range(0.95, 1.05))
+				GameState.play_foley("cyl" if w_id == "revolver" else "mag_in", String(cfg.get("class", "rifle")), -3.0, randf_range(0.95, 1.05))
 			if reload_was_empty and not _bolt_rel_played and rf >= 102.0:
 				_bolt_rel_played = true
-				GameState.play_sfx("pump_rack", -5.0, 1.32)
+				GameState.play_foley("bolt", String(cfg.get("class", "rifle")), -5.0, 1.32)
 		else:
 			var drop := smoothstep(0.12, 0.3, pr) * (1.0 - smoothstep(0.52, 0.72, pr))
 			var hand := smoothstep(0.1, 0.38, pr) * (1.0 - smoothstep(0.62, 0.85, pr))
@@ -3961,18 +3978,18 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 				cover_rot.x = 0.75 * smoothstep(0.04, 0.14, pr) * (1.0 - smoothstep(0.84, 0.94, pr))
 			if not _mag_out_played and pr >= 0.15:
 				_mag_out_played = true
-				GameState.play_sfx("mag_out", -4.0, randf_range(0.95, 1.05))
+				GameState.play_foley("cyl" if w_id == "revolver" else "mag_out", String(cfg.get("class", "rifle")), -4.0, randf_range(0.95, 1.05))
 			if not _mag_in_played and pr >= 0.68:
 				_mag_in_played = true
 				vm_vel.y += 0.22
 				vm_rot_vel.x += 1.6
-				GameState.play_sfx("mag_in", -3.0, randf_range(0.95, 1.05))
+				GameState.play_foley("cyl" if w_id == "revolver" else "mag_in", String(cfg.get("class", "rifle")), -3.0, randf_range(0.95, 1.05))
 			if reload_was_empty and pr > 0.8:
 				if not _bolt_rel_played:
 					_bolt_rel_played = true
 					vm_rot_vel.x -= 1.4
 					vm_vel.z += 0.15
-					GameState.play_sfx("pump_rack", -5.0, 1.32)
+					GameState.play_foley("bolt", String(cfg.get("class", "rifle")), -5.0, 1.32)
 				var charge := sin(clampf((pr - 0.8) / 0.15, 0.0, 1.0) * PI)
 				slide_off.z = maxf(slide_off.z, 0.032 * charge)
 				bolt_off.z = maxf(bolt_off.z, 0.05 * charge)

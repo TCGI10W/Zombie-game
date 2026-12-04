@@ -375,9 +375,6 @@ func stat_total_cost() -> int:
 	return total
 
 
-var _sfx_cache: Dictionary = {}
-var _sfx_players: Array[AudioStreamPlayer] = []
-var _sfx_next_idx: int = 0
 var _zombie_roar_cooldown: float = 0.0
 var _zombie_roar_slots: Array[float] = []
 
@@ -407,29 +404,10 @@ func _process(delta: float) -> void:
 
 
 func _setup_audio_buses() -> void:
-	# Master bus peak protection compressor so overlapping gunfire, slams & explosions never clip
-	if AudioServer.get_bus_effect_count(0) == 0:
-		var master_comp := AudioEffectCompressor.new()
-		master_comp.threshold = -3.5
-		master_comp.ratio = 10.0
-		master_comp.attack_us = 25.0
-		master_comp.release_ms = 90.0
-		master_comp.gain = 0.5
-		AudioServer.add_bus_effect(0, master_comp)
-
-	for bus_name in ["SFX", "Zombies"]:
-		if AudioServer.get_bus_index(bus_name) == -1:
-			var idx := AudioServer.bus_count
-			AudioServer.add_bus(idx)
-			AudioServer.set_bus_name(idx, bus_name)
-			AudioServer.set_bus_send(idx, "Master")
-			if bus_name == "Zombies":
-				var z_comp := AudioEffectCompressor.new()
-				z_comp.threshold = -8.0
-				z_comp.ratio = 4.5
-				z_comp.attack_us = 80.0
-				z_comp.release_ms = 140.0
-				AudioServer.add_bus_effect(idx, z_comp)
+	# The bus layout now lives in default_bus_layout.tres and is owned by the
+	# AudioEngine autoload (reverb send, occlusion low-pass, gun/zombie glue).
+	# ensure_ready() is idempotent: it only fills in whatever the layout lacks.
+	AudioEngine.ensure_ready()
 
 
 func request_zombie_vocal(duration: float = 1.0) -> bool:
@@ -630,11 +608,7 @@ func write_save() -> void:
 func apply_volume() -> void:
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.0001, master_volume)))
 	AudioServer.set_bus_mute(0, master_volume <= 0.001)
-	for bus in ["SFX", "Zombies"]:
-		var bi := AudioServer.get_bus_index(bus)
-		if bi >= 0:
-			AudioServer.set_bus_volume_db(bi, linear_to_db(maxf(0.0001, sfx_volume)))
-			AudioServer.set_bus_mute(bi, sfx_volume <= 0.001)
+	AudioEngine.apply_sfx_volume(sfx_volume)
 
 
 # Saves progress for this run. Returns true if this run beat the best round
@@ -914,63 +888,43 @@ func _bind_mouse(action: String, button: MouseButton) -> void:
 
 
 func _preload_audio() -> void:
-	var names := [
-		"gun_pistol", "gun_rifle", "gun_shotgun", "enemy_gunshot", "reload",
-		"monster_roar", "monster_rend", "monster_slam", "pain_drug",
-		"gorilla_slam", "zombie_groan", "zombie_step_1", "zombie_step_2",
-		"boss_step", "zombie_roar_1", "zombie_roar_2", "zombie_attack_roar",
-		"boss_roar", "buy_ching",
-		"gun_smg", "gun_lmg", "gun_sniper", "gun_revolver", "gun_volt",
-		"knife_swing", "knife_hit", "grenade_explode", "grenade_pin",
-		"crate_open", "crate_reveal", "furnace_burn", "level_up", "dry_fire",
-		"board_repair", "board_tear", "door_open", "player_hurt", "weapon_swap",
-		"slide", "player_step_1", "player_step_2", "shell_insert",
-		"flesh_hit", "hit_flesh", "ricochet", "gore_splat", "shell_tink", "zombie_death", "pump_rack", "bolt_cycle",
-		"mag_out", "mag_in", "power_on", "trap_zap", "electrocute", "skull_shatter",
-		"heartbeat", "hit_tick", "kill_confirm", "low_ammo_tick",
-		"rain_loop", "rain_indoor_loop", "roof_rain_loop", "wind_loop", "fire_loop", "hum_loop",
-		"creak", "drip", "crow", "bell_far", "train_horn", "scream_far",
-		"hound_growl", "hound_bark", "hound_howl", "hound_bite", "hound_death",
-		"lightning_strike", "thunder_far", "bloater_pop", "player_cough", "player_downed", "second_wind",
-		"heli_loop", "flare_ignite", "flare_burn", "radio_call", "radio_beep", "exfil_siren",
-		"carpenter", "powerup_spawn",
-		"breath_panic", "whisper_eerie", "metal_scrape", "fluorescent_buzz",
-		"flashlight_click", "headshot_crunch", "boss_blackout", "gun_suppressed",
-		"jumpscare_sting", "stalker_shriek", "whisper_1", "whisper_2", "whisper_3", "music_box", "knock",
-		"glitch_burst", "breath_loop", "static_loop", "tinnitus_loop", "dread_loop"
-	]
-	for n in names:
-		var path := "res://assets/audio/%s.wav" % n
-		if ResourceLoader.exists(path):
-			_sfx_cache[n] = load(path)
-	for i in range(36):
-		var p := AudioStreamPlayer.new()
-		p.bus = &"SFX"
-		add_child(p)
-		_sfx_players.append(p)
+	# AudioEngine already scanned res://assets/audio and built every variation
+	# group; this only keeps the old hub working if the autoload is missing.
+	AudioEngine.ensure_ready()
 
 
 func get_sfx_stream(sfx_name: String) -> AudioStream:
-	return _sfx_cache.get(sfx_name, null)
+	return AudioEngine.get_stream(sfx_name)
 
 
 func play_sfx(sfx_name: String, volume_db: float = 0.0, pitch_scale: float = 1.0) -> void:
-	if not _sfx_cache.has(sfx_name):
-		return
-	for p in _sfx_players:
-		if not p.playing:
-			p.stream = _sfx_cache[sfx_name]
-			p.volume_db = volume_db
-			p.pitch_scale = pitch_scale
-			p.play()
-			return
-	# Fallback round-robin so long stings on slot 0 aren't repeatedly cut off
-	var p_rr := _sfx_players[_sfx_next_idx % _sfx_players.size()]
-	_sfx_next_idx = (_sfx_next_idx + 1) % _sfx_players.size()
-	p_rr.stream = _sfx_cache[sfx_name]
-	p_rr.volume_db = volume_db
-	p_rr.pitch_scale = pitch_scale
-	p_rr.play()
+	AudioEngine.play_2d(sfx_name, volume_db, pitch_scale)
+
+
+## Layered weapon fire: body + mechanical action + indoor/outdoor tail.
+func play_gun_fire(w_cfg: Dictionary, pitch_scale: float = 1.0, volume_db: float = -2.0) -> void:
+	AudioEngine.play_gun_fire(w_cfg, pitch_scale, volume_db)
+
+
+## Per-class reload foley (mag_out / mag_in / bolt / pump / shell / cyl / cloth).
+func play_foley(kind: String, wclass: String, volume_db: float = -3.0, pitch_scale: float = 1.0) -> void:
+	AudioEngine.play_foley(kind, wclass, volume_db, pitch_scale)
+
+
+## Surface-aware player footstep (concrete / metal / wood / gravel / dirt).
+func play_footstep(surface: String, volume_db: float = -11.0, pitch_scale: float = 1.0) -> void:
+	AudioEngine.play_footstep(surface, volume_db, pitch_scale)
+
+
+## Positional one-shot from the engine's pooled 3D emitters.
+func play_sfx_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch_scale: float = 1.0,
+		unit_size: float = 6.0, max_distance: float = 45.0, bus: StringName = &"World") -> void:
+	AudioEngine.play_3d(sfx_name, world_pos, volume_db, pitch_scale, unit_size, max_distance, bus)
+
+
+## Detect the surface under a point (used for footsteps and landings).
+func surface_under(space: PhysicsDirectSpaceState3D, from: Vector3, exclude: Array[RID] = []) -> String:
+	return AudioEngine.surface_at(space, from, exclude)
 
 
 func reset_run() -> void:
