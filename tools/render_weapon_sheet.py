@@ -15,7 +15,10 @@ from mathutils import Vector
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 argv = sys.argv[sys.argv.index("--") + 1:]
-OUT = argv[0]
+# Blender resolves relative render paths against its own cwd (the drive root
+# after read_factory_settings), not the shell's, so always go absolute here.
+OUT = os.path.abspath(argv[0])
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
 IDS = argv[1].split(",")
 ARMS = "--arms" in argv
 BAKED = "--baked" in argv

@@ -250,6 +250,8 @@ var _rec_lock: bool = false
 var _gun_action: String = "auto"
 var _cyl_angle: float = 0.0
 var _cyl_vel: float = 0.0
+var _cyl_offset: float = 0.0
+var _cyl_reload_turned: bool = false
 var _hammer_t: float = 9.0
 var _trigger_t: float = 9.0
 var _eject_delay: float = -1.0
@@ -1920,13 +1922,20 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 	fire_anim_t = 0.0
 	_play_gun_clip(String(w_cfg.get("anim_fire", "")))
 	shots_fired += 1
+	# The shot is what arms the moving parts: hammer falls, trigger is held back,
+	# and the gas impulse drives the carrier rearward against its spring.
+	_hammer_t = 0.0
+	_trigger_t = 0.0
+	if _gun_action == "auto" and not _rec_lock and _rec_travel > 0.0:
+		_rec_v += _rec_j / _rec_m
 	if w_id in ["shotgun", "spas12"]:
 		pump_t = -0.14
 		pump_eject = true
 	elif w_id in ["sniper", "awm_magnum", "kar98k_marksman"]:
 		bolt_t = -0.22
 	elif String(w_cfg.get("projectile", "")) == "" and not w_id in ["revolver", "volt"]:
-		_eject_casing(false)
+		# Queue it: the brass should leave once the port has actually opened.
+		_queue_eject(false, 0.022)
 
 	# Muzzle flash & gunshot wake signal
 	var flash_col := Color(1.0, 0.72, 0.30)
@@ -3957,7 +3966,11 @@ func _setup_gun_action(w_id: String, cfg: Dictionary) -> void:
 	_rec_x = 0.0
 	_rec_v = 0.0
 	_rec_lock = false
-	_cyl_angle = 0.0
+	# shots_fired is global, so start the cylinder already indexed to it rather
+	# than letting the spring spin it through every chamber fired on other guns.
+	_cyl_offset = 0.0
+	_cyl_reload_turned = false
+	_cyl_angle = float(shots_fired) * PI / 3.0
 	_cyl_vel = 0.0
 	_hammer_t = 9.0
 	_trigger_t = 9.0
@@ -4036,11 +4049,12 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 	var hold_open := false # bolt catch holding the carrier back during a reload
 	var driven_x := -1.0 # reload clip drives the carrier directly
 
-	# Hammer: falls in ~30 ms on the shot, then a small rebound off the frame
+	# Hammer: the models sit cocked at rest, so a shot swings the spur FORWARD
+	# onto the firing pin (negative X), holds, then the action re-cocks it.
 	_hammer_t += delta
-	var h_fall := _ease_out(_hammer_t / 0.03)
-	var h_reb := clampf((_hammer_t - 0.03) / 0.10, 0.0, 1.0)
-	var hammer_rot := Vector3(0.6 * (1.0 - h_fall) + 0.07 * sin(h_reb * PI) * (1.0 - h_reb), 0, 0)
+	var h_fall := smoothstep(0.0, 0.012, _hammer_t)
+	var h_recock := smoothstep(0.055, 0.130, _hammer_t)
+	var hammer_rot := Vector3(-0.52 * h_fall * (1.0 - h_recock), 0, 0)
 	_trigger_t += delta
 	var trigger_rot := Vector3(-0.30 * clampf(1.0 - _trigger_t / 0.10, 0.0, 1.0), 0, 0)
 
@@ -4062,6 +4076,9 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 	if prev_pump < PUMP_TIME * 0.84 and pump_t >= PUMP_TIME * 0.84:
 		vm_vel.z -= 0.06
 		vm_rot_vel.x -= 0.5
+	# The bolt rides the fore-end on a pump gun
+	if _gun_action == "pump" and has_bolt:
+		bolt_off.z = maxf(bolt_off.z, pump_off.z * 0.85)
 
 	# Bolt-action cycle: lift (hand hits the stop), pull, push into battery, lock.
 	var prev_bolt := bolt_t
@@ -4195,8 +4212,15 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 	if not cyl.is_empty():
 		var n: Node3D = cyl["node"]
 		n.position = cyl["pos"] + cyl_off
-		var target_spin := float(shots_fired) * PI / 3.0 + (TAU if is_reloading else 0.0)
-		n.rotation.z = lerpf(n.rotation.z, target_spin, clampf(14.0 * delta, 0.0, 1.0))
+		# One chamber per shot, indexed on a spring so it clicks round instead of
+		# ramping; a reload adds a permanent full turn for the swing-out.
+		if is_reloading and not _cyl_reload_turned:
+			_cyl_reload_turned = true
+			_cyl_offset += TAU
+		elif not is_reloading:
+			_cyl_reload_turned = false
+		_step_cyl_spring(float(shots_fired) * PI / 3.0 + _cyl_offset, delta)
+		n.rotation = cyl["rot"] + Vector3(0.0, 0.0, _cyl_angle)
 	var coil: Dictionary = _part("CoilPivot")
 	if not coil.is_empty():
 		(coil["node"] as Node3D).rotation.z += delta * (1.5 + 25.0 * k_fire)
