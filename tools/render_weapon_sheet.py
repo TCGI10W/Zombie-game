@@ -1,6 +1,9 @@
 """Render side + 3/4 previews of built weapon GLBs into one contact sheet.
 
-    D:\\blender.exe -b --factory-startup -P tools/render_weapon_sheet.py -- <out.png> id,id,... [--arms]
+    D:\\blender.exe -b --factory-startup -P tools/render_weapon_sheet.py -- <out.png> id,id,... [--arms] [--baked] [--cw=400] [--ch=240]
+
+``--baked`` applies the per-weapon maps written by tools/bake_weapon_textures.py
+instead of the flat WPN_<role> placeholder colours.
 """
 
 import math
@@ -12,10 +15,68 @@ from mathutils import Vector
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 argv = sys.argv[sys.argv.index("--") + 1:]
-OUT = argv[0]
+# Blender resolves relative render paths against its own cwd (the drive root
+# after read_factory_settings), not the shell's, so always go absolute here.
+OUT = os.path.abspath(argv[0])
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
 IDS = argv[1].split(",")
 ARMS = "--arms" in argv
-CW, CH = 400, 240
+BAKED = "--baked" in argv
+CW = int(next((a.split("=")[1] for a in argv if a.startswith("--cw=")), 400))
+CH = int(next((a.split("=")[1] for a in argv if a.startswith("--ch=")), 240))
+TEX_DIR = os.path.join(REPO, "assets", "models", "weapons", "textures")
+# sRGB tints the runtime multiplies over the neutral primary / accent bake
+TINT = {"primary": (0.22, 0.23, 0.25), "accent": (0.16, 0.17, 0.19)}
+
+
+def _lin(c):
+    return tuple(((x / 12.92) if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4) for x in c)
+
+
+def apply_baked(wid):
+    """Rebuild every WPN_<role> material from the baked albedo/normal/ORM maps."""
+    paths = {}
+    for key in ("albedo", "normal", "orm"):
+        p = os.path.join(TEX_DIR, "%s_%s.jpg" % (wid, key))
+        if not os.path.exists(p):
+            return False
+        img = bpy.data.images.load(p)
+        img.colorspace_settings.name = "sRGB" if key == "albedo" else "Non-Color"
+        paths[key] = img
+    for mat in bpy.data.materials:
+        if not mat.name.startswith("WPN_"):
+            continue
+        role = mat.name[4:]
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        nt.links.new(bsdf.outputs[0], out.inputs[0])
+        alb = nt.nodes.new("ShaderNodeTexImage")
+        alb.image = paths["albedo"]
+        if role in TINT:
+            mix = nt.nodes.new("ShaderNodeMixRGB")
+            mix.blend_type = "MULTIPLY"
+            mix.inputs[0].default_value = 1.0
+            mix.inputs[2].default_value = _lin(TINT[role]) + (1.0,)
+            nt.links.new(alb.outputs[0], mix.inputs[1])
+            nt.links.new(mix.outputs[0], bsdf.inputs["Base Color"])
+        else:
+            nt.links.new(alb.outputs[0], bsdf.inputs["Base Color"])
+        orm = nt.nodes.new("ShaderNodeTexImage")
+        orm.image = paths["orm"]
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(orm.outputs[0], sep.inputs[0])
+        nt.links.new(sep.outputs[1], bsdf.inputs["Roughness"])
+        nt.links.new(sep.outputs[2], bsdf.inputs["Metallic"])
+        nrm = nt.nodes.new("ShaderNodeTexImage")
+        nrm.image = paths["normal"]
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nt.links.new(nrm.outputs[0], nm.inputs["Color"])
+        nt.links.new(nm.outputs[0], bsdf.inputs["Normal"])
+    return True
+
 
 tiles = []
 for wid in IDS:
@@ -25,6 +86,8 @@ for wid in IDS:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=path)
     sc = bpy.context.scene
+    if BAKED and not apply_baked(wid):
+        print("NO BAKED MAPS for", wid)
     for o in list(sc.objects):
         if o.type == "MESH" and o.name.startswith("GhostArm") and not ARMS:
             bpy.data.objects.remove(o, do_unlink=True)

@@ -225,8 +225,57 @@ var _cam_extra_applied: Vector2 = Vector2.ZERO
 var grenade_rig: Node3D
 
 # Viewmodel moving parts (from the gun GLB): name -> {node, pos, rot}
-const VM_PARTS := ["SlidePivot", "BoltPivot", "PumpPivot", "MagPivot", "CylinderPivot", "CoverPivot", "HammerPivot", "ArmL", "ArmR", "CoilPivot"]
+const VM_PARTS := ["SlidePivot", "BoltPivot", "PumpPivot", "MagPivot", "CylinderPivot", "CoverPivot", "HammerPivot", "TriggerPivot", "ArmL", "ArmR", "CoilPivot"]
+# Arsenal GLBs name their moving parts after the part instead of a pivot.
+const VM_PART_ALIASES := {
+	"SlidePivot": ["SlidePivot", "Slide"],
+	"BoltPivot": ["BoltPivot", "Bolt_Carrier"],
+	"MagPivot": ["MagPivot", "Magazine"],
+	"TriggerPivot": ["TriggerPivot", "Trigger"],
+}
 var vm_parts: Dictionary = {}
+# Arsenal models are authored barrel-down and wrapped in a node rotated 180 deg
+# about Y, so their local X / Z are mirrored: offsets are flipped per axis.
+var _part_flip: Vector3 = Vector3.ONE
+# Recoil spring that drives the slide / bolt carrier. x is rearward travel in
+# metres, v rearward velocity in m/s; the spring pulls it back into battery.
+var _rec_x: float = 0.0
+var _rec_v: float = 0.0
+var _rec_m: float = 0.6
+var _rec_k: float = 4200.0
+var _rec_c: float = 40.0
+var _rec_j: float = 0.0
+var _rec_travel: float = 0.0
+var _rec_lock: bool = false
+var _gun_action: String = "auto"
+var _cyl_angle: float = 0.0
+var _cyl_vel: float = 0.0
+var _cyl_offset: float = 0.0
+var _cyl_reload_turned: bool = false
+var _hammer_t: float = 9.0
+var _trigger_t: float = 9.0
+var _eject_delay: float = -1.0
+var _eject_shell: bool = false
+var _eject_w_id: String = ""
+# mass (kg), recoil spring rate (N/m), damping ratio and the drive factor that
+# scales the gas impulse so the carrier just reaches its rearward stop.
+const GUN_SPRING := {
+	"pistol": {"travel": 0.032, "mass": 0.36, "k": 4000.0, "zeta": 0.30, "drive": 1.62},
+	"smg": {"travel": 0.030, "mass": 0.46, "k": 3600.0, "zeta": 0.32, "drive": 1.62},
+	"rifle": {"travel": 0.030, "mass": 0.64, "k": 4200.0, "zeta": 0.30, "drive": 1.62},
+	"br": {"travel": 0.030, "mass": 0.70, "k": 4400.0, "zeta": 0.32, "drive": 1.62},
+	"shotgun": {"travel": 0.030, "mass": 0.58, "k": 3300.0, "zeta": 0.34, "drive": 1.62},
+	"lmg": {"travel": 0.030, "mass": 0.95, "k": 5200.0, "zeta": 0.32, "drive": 1.62},
+	"sniper": {"travel": 0.030, "mass": 0.55, "k": 3600.0, "zeta": 0.36, "drive": 1.62},
+}
+# Weapons whose action is not a plain self-loading cycle.
+const GUN_ACTION := {
+	"shotgun": "pump", "spas12": "pump", "benelli_m4": "pump",
+	"sniper": "bolt", "awm_magnum": "bolt", "kar98k_marksman": "bolt",
+	"revolver": "revolver",
+}
+const PUMP_TIME := 0.34
+const BOLT_TIME := 0.62
 var _gun_anim: AnimationPlayer
 var fire_anim_t: float = 9.0
 var pump_t: float = 9.0
@@ -1994,13 +2043,23 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 	fire_anim_t = 0.0
 	_play_gun_clip(String(w_cfg.get("anim_fire", "")))
 	shots_fired += 1
-	if w_id in ["shotgun", "spas12"]:
+	# The shot is what arms the moving parts: hammer falls, trigger is held back,
+	# and the gas impulse drives the carrier rearward against its spring.
+	_hammer_t = 0.0
+	_trigger_t = 0.0
+	if _gun_action == "auto" and not _rec_lock and _rec_travel > 0.0:
+		_rec_v += _rec_j / _rec_m
+	# Key the manual actions off GUN_ACTION rather than an id list: benelli_m4 is
+	# a pump gun that used to sit in the table and never cycle because the shot
+	# only armed shotgun/spas12 by name.
+	if _gun_action == "pump":
 		pump_t = -0.14
 		pump_eject = true
-	elif w_id in ["sniper", "awm_magnum", "kar98k_marksman"]:
+	elif _gun_action == "bolt":
 		bolt_t = -0.22
-	elif String(w_cfg.get("projectile", "")) == "" and not w_id in ["revolver", "volt"]:
-		_eject_casing(false)
+	elif String(w_cfg.get("projectile", "")) == "" and _gun_action != "revolver" and w_id != "volt":
+		# Queue it: the brass should leave once the port has actually opened.
+		_queue_eject(false, 0.022)
 
 	# Muzzle flash & gunshot wake signal
 	var flash_col := Color(1.0, 0.72, 0.30)
@@ -3424,9 +3483,16 @@ func _equip_weapon_model(w_id: String) -> void:
 		_cache_gun_animation()
 		vm_parts.clear()
 		for pn in VM_PARTS:
-			var n := gun_model.find_child(pn, true, false) as Node3D
-			if n:
-				vm_parts[pn] = {"node": n, "pos": n.position, "rot": n.rotation}
+			var names: Array = VM_PART_ALIASES.get(pn, [pn])
+			for cand in names:
+				var n := gun_model.find_child(cand, true, false) as Node3D
+				if n:
+					vm_parts[pn] = {"node": n, "pos": n.position, "rot": n.rotation}
+					break
+		_part_flip = Vector3.ONE
+		if gun_model.get_node_or_null("ArsenalOrient") != null or gun_model.name == "ArsenalWeapon":
+			_part_flip = Vector3(-1.0, 1.0, -1.0)
+		_setup_gun_action(w_id, cfg)
 		_gun_model_base_pos = gun_model.position
 		_mag_to_arm_parent = Transform3D.IDENTITY
 		if vm_parts.has("ArmL") and vm_parts.has("MagPivot"):
@@ -3961,11 +4027,36 @@ func _mark_viewmodel(n: Node) -> void:
 		mi.layers = VIEWMODEL_LAYER
 
 
+## Where spent brass leaves the gun: the model's Spec_Eject empty when it has
+## one, otherwise a point derived from the muzzle socket (arsenal GLBs), and
+## finally the old hard-coded rig-space point for the legacy viewmodels.
+func _eject_origin() -> Vector3:
+	var fallback := _vm_model_root.to_global(Vector3(0.035, 0.045, -0.06))
+	if not is_instance_valid(gun_model) or not gun_model.is_inside_tree():
+		return fallback
+	var ej := gun_model.find_child("Spec_Eject", true, false) as Node3D
+	if ej != null:
+		return ej.global_position
+	var mz := gun_model.find_child("Socket_Muzzle", true, false) as Node3D
+	if mz != null:
+		var m := gun_model.global_transform.affine_inverse() * mz.global_position
+		return gun_model.to_global(Vector3(0.030, m.y + 0.010, m.z * 0.52))
+	return fallback
+
+
 func _eject_casing(is_shell: bool) -> void:
 	if not is_instance_valid(gun_rig) or not gun_rig.visible:
 		return
-	var origin := _vm_model_root.to_global(Vector3(0.035, 0.045, -0.06))
+	var origin := _eject_origin()
 	FX.casing(origin, _vm_model_root.global_basis.x, _vm_model_root.global_basis.y, is_shell)
+
+
+## Queue a casing so it leaves the gun when the port is actually open instead of
+## on the same frame as the shot.
+func _queue_eject(is_shell: bool, delay: float) -> void:
+	_eject_delay = delay
+	_eject_shell = is_shell
+	_eject_w_id = get_current_weapon_id()
 
 
 func _part(name: String) -> Dictionary:
@@ -3977,8 +4068,87 @@ func _set_part(name: String, pos_off: Vector3, rot_off: Vector3) -> void:
 	if d.is_empty() or not is_instance_valid(d["node"]):
 		return
 	var n: Node3D = d["node"]
-	n.position = d["pos"] + pos_off
-	n.rotation = d["rot"] + rot_off
+	n.position = d["pos"] + pos_off * _part_flip
+	n.rotation = d["rot"] + rot_off * _part_flip
+
+
+## Pick the action type and the recoil-spring constants for the weapon that was
+## just equipped.  Heavier carriers and softer springs cycle more slowly.
+func _setup_gun_action(w_id: String, cfg: Dictionary) -> void:
+	_gun_action = String(GUN_ACTION.get(w_id, "auto"))
+	var cls := String(cfg.get("class", "rifle"))
+	var sp: Dictionary = GUN_SPRING.get(cls, GUN_SPRING["rifle"])
+	_rec_travel = float(sp["travel"])
+	_rec_m = float(sp["mass"])
+	_rec_k = float(sp["k"])
+	var omega := sqrt(_rec_k / _rec_m)
+	_rec_c = 2.0 * float(sp["zeta"]) * sqrt(_rec_k * _rec_m)
+	_rec_j = float(sp["drive"]) * _rec_travel * _rec_m * omega
+	# Only a model that actually has a slide or bolt carrier can reciprocate.
+	if not vm_parts.has("SlidePivot") and not vm_parts.has("BoltPivot"):
+		_rec_travel = 0.0
+		_rec_j = 0.0
+	if vm_parts.has("SlidePivot"):
+		_rec_travel = minf(_rec_travel, 0.032)
+	else:
+		_rec_travel = minf(_rec_travel, 0.030)
+	_rec_x = 0.0
+	_rec_v = 0.0
+	_rec_lock = false
+	# shots_fired is global, so start the cylinder already indexed to it rather
+	# than letting the spring spin it through every chamber fired on other guns.
+	_cyl_offset = 0.0
+	_cyl_reload_turned = false
+	_cyl_angle = float(shots_fired) * PI / 3.0
+	_cyl_vel = 0.0
+	_hammer_t = 9.0
+	_trigger_t = 9.0
+	_eject_delay = -1.0
+
+
+## Integrate the recoil spring.  Sub-stepped so the stiff springs stay stable
+## at low frame rates.  x is clamped at 0 (battery) and at full travel (rear
+## stop), with a small bounce off the stop.
+func _step_recoil_spring(delta: float) -> void:
+	if _rec_travel <= 0.0:
+		_rec_x = 0.0
+		_rec_v = 0.0
+		return
+	if _rec_lock:
+		_rec_x = move_toward(_rec_x, _rec_travel * 0.96, delta * 2.6)
+		_rec_v = 0.0
+		return
+	var steps := maxi(1, int(ceil(delta / 0.002)))
+	var h := delta / float(steps)
+	for i in steps:
+		_rec_v += (-_rec_k * _rec_x - _rec_c * _rec_v) / _rec_m * h
+		_rec_x += _rec_v * h
+		if _rec_x <= 0.0:
+			_rec_x = 0.0
+			_rec_v = 0.0
+		elif _rec_x >= _rec_travel:
+			_rec_x = _rec_travel
+			if _rec_v > 0.0:
+				_rec_v = -_rec_v * 0.22
+
+
+## Critically damped-ish spring used for the revolver cylinder indexing.
+func _step_cyl_spring(target: float, delta: float) -> void:
+	var steps := maxi(1, int(ceil(delta / 0.004)))
+	var h := delta / float(steps)
+	for i in steps:
+		_cyl_vel += ((target - _cyl_angle) * 1300.0 - _cyl_vel * 58.0) * h
+		_cyl_angle += _cyl_vel * h
+
+
+static func _ease_out(t: float) -> float:
+	var u := 1.0 - clampf(t, 0.0, 1.0)
+	return 1.0 - u * u * u
+
+
+static func _ease_in(t: float) -> float:
+	var u := clampf(t, 0.0, 1.0)
+	return u * u * u
 
 
 # Slides, bolts, pumps, cylinders, magazines and the left hand.
@@ -3987,11 +4157,13 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 		return
 	var w_id := get_current_weapon_id()
 	fire_anim_t += delta
-	var k_fire := clampf(1.0 - fire_anim_t / 0.075, 0.0, 1.0)
 	var empty := int(mag_ammo[w_id]) <= 0 and pap_timer <= 0.0
+	var has_slide := vm_parts.has("SlidePivot")
+	var has_bolt := vm_parts.has("BoltPivot")
+	var lockable := _gun_action == "auto" and String(cfg.get("class", "rifle")) in ["pistol", "smg", "rifle", "br", "lmg"]
 
-	var slide_off := Vector3(0, 0, 0.032 * k_fire)
-	var bolt_off := Vector3(0, 0, 0.03 * k_fire)
+	var slide_off := Vector3.ZERO
+	var bolt_off := Vector3.ZERO
 	var bolt_rot := Vector3.ZERO
 	var mag_off := Vector3.ZERO
 	var mag_rot := Vector3.ZERO
@@ -4003,31 +4175,52 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 	var pump_off := Vector3.ZERO
 	var cyl_off := Vector3.ZERO
 	var cover_rot := Vector3.ZERO
-	var hammer_rot := Vector3(0.6 * clampf(1.0 - fire_anim_t / 0.25, 0.0, 1.0), 0, 0)
+	var hold_open := false # bolt catch holding the carrier back during a reload
+	var driven_x := -1.0 # reload clip drives the carrier directly
 
-	if empty and not is_reloading and w_id == "pistol":
-		slide_off.z = 0.032 # slide locks back on an empty pistol
+	# Hammer: the models sit cocked at rest, so a shot swings the spur FORWARD
+	# onto the firing pin (negative X), holds, then the action re-cocks it.
+	_hammer_t += delta
+	var h_fall := smoothstep(0.0, 0.012, _hammer_t)
+	var h_recock := smoothstep(0.055, 0.130, _hammer_t)
+	var hammer_rot := Vector3(-0.52 * h_fall * (1.0 - h_recock), 0, 0)
+	_trigger_t += delta
+	var trigger_rot := Vector3(-0.30 * clampf(1.0 - _trigger_t / 0.10, 0.0, 1.0), 0, 0)
 
-	# Pump-action cycle
+	# Pump-action cycle: fast rearward stroke, short dwell, forward stroke that
+	# accelerates into battery (a hard stop, not a sine wave).
 	var prev_pump := pump_t
 	pump_t += delta
-	if pump_t >= 0.0 and pump_t <= 0.36:
-		pump_off.z = 0.085 * sin(pump_t / 0.36 * PI)
+	if pump_t >= 0.0 and pump_t <= PUMP_TIME:
+		var b := pump_t / PUMP_TIME
+		var back := _ease_out(b / 0.34)
+		var fwd := _ease_in((b - 0.42) / 0.44)
+		pump_off.z = 0.085 * (back - fwd)
+		pump_off.y = -0.006 * (back - fwd)
 	if prev_pump < 0.0 and pump_t >= 0.0:
 		GameState.play_foley("pump", "shotgun", -4.0, 1.0)
 	if prev_pump < 0.16 and pump_t >= 0.16 and pump_eject:
 		pump_eject = false
 		_eject_casing(true)
+	if prev_pump < PUMP_TIME * 0.84 and pump_t >= PUMP_TIME * 0.84:
+		vm_vel.z -= 0.06
+		vm_rot_vel.x -= 0.5
+	# The bolt rides the fore-end on a pump gun
+	if _gun_action == "pump" and has_bolt:
+		bolt_off.z = maxf(bolt_off.z, pump_off.z * 0.85)
 
-	# Bolt-action cycle
+	# Bolt-action cycle: lift (hand hits the stop), pull, push into battery, lock.
 	var prev_bolt := bolt_t
 	bolt_t += delta
-	if bolt_t >= 0.0 and bolt_t <= 0.62:
-		var b := bolt_t / 0.62
-		var lift := smoothstep(0.0, 0.18, b) * (1.0 - smoothstep(0.82, 1.0, b))
-		var pull := smoothstep(0.2, 0.42, b) * (1.0 - smoothstep(0.55, 0.78, b))
+	if bolt_t >= 0.0 and bolt_t <= BOLT_TIME:
+		var b := bolt_t / BOLT_TIME
+		var lift := _ease_out(b / 0.16) * (1.0 - _ease_out((b - 0.70) / 0.14))
+		var pull := smoothstep(0.18, 0.40, b) * (1.0 - _ease_in((b - 0.46) / 0.24))
+		var settle := sin(clampf((b - 0.70) / 0.30, 0.0, 1.0) * PI) * 0.06
 		bolt_rot.z = 1.1 * lift
 		bolt_off.z += 0.09 * pull
+		bolt_off.y = -0.004 * lift
+		bolt_rot.z += settle
 	if prev_bolt < 0.0 and bolt_t >= 0.0:
 		GameState.play_foley("bolt", "sniper", -4.0, 1.0)
 	if prev_bolt < 0.28 and bolt_t >= 0.28:
@@ -4057,10 +4250,8 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 			if reload_was_empty:
 				# Rig bolt travel is -0.068 on Y; in the game the carrier locks back along +Z
 				var back := clampf(-ViewmodelAnimLib.pos(sr, "Bolt_Carrier").z / 0.068, 0.0, 1.0)
-				if w_id == "pistol":
-					slide_off.z = maxf(slide_off.z, 0.032 * back)
-				else:
-					bolt_off.z = maxf(bolt_off.z, 0.05 * back)
+				driven_x = back * _rec_travel
+				hold_open = rf < 102.0
 			if w_id == "lmg":
 				cover_rot.x = 0.75 * smoothstep(5.0, 18.0, rf) * (1.0 - smoothstep(92.0, 112.0, rf))
 			if not _mag_out_played and rf >= 34.0:
@@ -4073,14 +4264,22 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 				_bolt_rel_played = true
 				GameState.play_foley("bolt", String(cfg.get("class", "rifle")), -5.0, 1.32)
 		else:
-			var drop := smoothstep(0.12, 0.3, pr) * (1.0 - smoothstep(0.52, 0.72, pr))
+			# Generic reload: the magazine is released and falls under gravity, a
+			# fresh one is driven up the well and stops dead when it seats.
+			var t_out := clampf((pr - 0.12) / 0.22, 0.0, 1.0)
+			var u_in := clampf((pr - 0.46) / 0.22, 0.0, 1.0)
+			var fall := -0.30 * t_out * t_out
+			var rise := -0.30 * (1.0 - u_in * u_in)
+			var drop := fall if pr < 0.44 else rise
+			var tilt := t_out * (1.0 - u_in)
 			var hand := smoothstep(0.1, 0.38, pr) * (1.0 - smoothstep(0.62, 0.85, pr))
 			if w_id == "volt":
-				mag_off = Vector3(0, -0.06, 0.16) * drop
+				mag_off = Vector3(0, -0.06, 0.16) * (drop / -0.30)
 			elif w_id == "revolver":
 				cyl_off = Vector3(-0.045, 0, 0) * smoothstep(0.08, 0.2, pr) * (1.0 - smoothstep(0.8, 0.92, pr))
 			else:
-				mag_off = Vector3(0, -0.3, 0.02) * drop
+				mag_off = Vector3(0, drop, 0.02 * (1.0 - u_in))
+				mag_rot = Vector3(0.20 * tilt, 0.0, 0.10 * tilt)
 			arm_l_off = Vector3(-0.03, -0.17, 0.12) * hand
 			arm_l_rot = Vector3(-0.4, 0.0, 0.3) * hand
 			if w_id == "lmg":
@@ -4093,21 +4292,40 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 				vm_vel.y += 0.22
 				vm_rot_vel.x += 1.6
 				GameState.play_foley("cyl" if w_id == "revolver" else "mag_in", String(cfg.get("class", "rifle")), -3.0, randf_range(0.95, 1.05))
-			if reload_was_empty and pr > 0.8:
-				if not _bolt_rel_played:
+			if reload_was_empty and lockable:
+				# The bolt catch keeps the carrier open until the hand releases it
+				hold_open = pr < 0.80
+				if not hold_open and not _bolt_rel_played:
 					_bolt_rel_played = true
 					vm_rot_vel.x -= 1.4
 					vm_vel.z += 0.15
 					GameState.play_foley("bolt", String(cfg.get("class", "rifle")), -5.0, 1.32)
-				var charge := sin(clampf((pr - 0.8) / 0.15, 0.0, 1.0) * PI)
-				slide_off.z = maxf(slide_off.z, 0.032 * charge)
-				bolt_off.z = maxf(bolt_off.z, 0.05 * charge)
-	elif empty and w_id == "pistol":
-		slide_off.z = 0.032
 	elif _inspect_t >= 0.0:
 		var iw: float = sin(clampf(_inspect_t / 2.65, 0.0, 1.0) * PI)
 		arm_l_off = Vector3(-0.025, -0.06, 0.05) * iw
 		arm_l_rot = Vector3(0.18, 0.25, 0.14) * iw
+
+	# --- recoil spring: battery, bolt catch and the reload clip ---------------
+	if driven_x >= 0.0:
+		_rec_x = driven_x
+		_rec_v = 0.0
+		_rec_lock = false
+	else:
+		_rec_lock = hold_open or (empty and not is_reloading and lockable)
+		_step_recoil_spring(delta)
+	var k_fire := clampf(_rec_x / maxf(_rec_travel, 0.0001), 0.0, 1.0)
+	if has_slide:
+		slide_off.z = _rec_x
+	if has_bolt:
+		bolt_off.z = maxf(bolt_off.z, _rec_x)
+
+	# A queued casing leaves once the port has actually opened
+	if _eject_delay >= 0.0:
+		_eject_delay -= delta
+		if _eject_delay <= 0.0 or (has_slide or has_bolt) and _rec_x > _rec_travel * 0.35:
+			_eject_delay = -1.0
+			if _eject_w_id == w_id:
+				_eject_casing(_eject_shell)
 
 	_set_part("SlidePivot", slide_off, Vector3.ZERO)
 	_set_part("BoltPivot", bolt_off, bolt_rot)
@@ -4118,12 +4336,20 @@ func _animate_gun_parts(delta: float, cfg: Dictionary) -> void:
 	_set_part("ArmL", arm_l_off, arm_l_rot)
 	_set_part("CoverPivot", Vector3.ZERO, cover_rot)
 	_set_part("HammerPivot", Vector3.ZERO, hammer_rot)
+	_set_part("TriggerPivot", Vector3.ZERO, trigger_rot)
 	var cyl: Dictionary = _part("CylinderPivot")
 	if not cyl.is_empty():
 		var n: Node3D = cyl["node"]
 		n.position = cyl["pos"] + cyl_off
-		var target_spin := float(shots_fired) * PI / 3.0 + (TAU if is_reloading else 0.0)
-		n.rotation.z = lerpf(n.rotation.z, target_spin, clampf(14.0 * delta, 0.0, 1.0))
+		# One chamber per shot, indexed on a spring so it clicks round instead of
+		# ramping; a reload adds a permanent full turn for the swing-out.
+		if is_reloading and not _cyl_reload_turned:
+			_cyl_reload_turned = true
+			_cyl_offset += TAU
+		elif not is_reloading:
+			_cyl_reload_turned = false
+		_step_cyl_spring(float(shots_fired) * PI / 3.0 + _cyl_offset, delta)
+		n.rotation = cyl["rot"] + Vector3(0.0, 0.0, _cyl_angle)
 	var coil: Dictionary = _part("CoilPivot")
 	if not coil.is_empty():
 		(coil["node"] as Node3D).rotation.z += delta * (1.5 + 25.0 * k_fire)

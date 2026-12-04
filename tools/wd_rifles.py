@@ -6,24 +6,49 @@ from weapon_designs import design, irons, rifle_lower
 
 
 def ar_upper(K, y0, y1, z_top=0.062, role="primary", width=0.030, name="Upper"):
-    """Flat-top upper receiver with forward assist bump and ejection port."""
+    """Flat-top upper receiver with forward assist, brass deflector and ejection port."""
     K.prof(name, [(y0, 0.026), (y1, 0.026), (y1, z_top - 0.004), (y1 - 0.006, z_top), (y0 + 0.006, z_top), (y0, z_top - 0.006)], width, role, chamfer=0.005, chamfer_bot=0.0)
-    K.port(name + "Port", (y0 + y1) * 0.5 + 0.01, 0.040, 0.05, 0.014, width * 0.5)
+    up = K.last()
+    py = (y0 + y1) * 0.5 + 0.01
+    K.port(up, py, 0.040, 0.05, 0.014, width * 0.5)
     K.box(name + "Assist", (0.012, 0.03, 0.014), (width * 0.5 + 0.004, y0 + 0.03, 0.046), role, 0.003)
+    K.lathe(name + "AssistBtn", [(y0 + 0.018, 0.0062), (y0 + 0.024, 0.0062), (y0 + 0.026, 0.0052)], "barrel", 14, width * 0.5 + 0.004, 0.046, axis="Y")
+    K.box(name + "Deflector", (0.008, 0.012, 0.014), (width * 0.5 + 0.003, py - 0.034, 0.042), role, 0.002, rot=(math.radians(-22), "Z"))
+    K.box(name + "DustCover", (0.0022, 0.056, 0.016), (width * 0.5 + 0.0012, py + 0.002, 0.0265), "accent", 0.0008, rot=(math.radians(-24), "Y"))
+    K.pin(name + "_pinF", y1 - 0.02, 0.031, width * 0.5, 0.0024, "barrel")
+    K.pin(name + "_pinR", y0 + 0.012, 0.031, width * 0.5, 0.0024, "barrel")
+    K.serrations(up, y0 + 0.012, y0 + 0.04, 0.030, 0.05, width * 0.5, 6, 0.0009)
+    return up
 
 
 def ar_lower(K, y0, y1, role="primary", width=0.031, magwell_y=0.085):
     K.prof("Lower", [(y0, 0.026), (y0, 0.0), (y0 + 0.03, -0.006), (magwell_y + 0.03, -0.006), (y1, 0.010), (y1, 0.026)], width, role, chamfer=0.004, chamfer_bot=0.004)
+    lo = K.last()
     K.prof("MagWell", [(magwell_y - 0.028, 0.002), (magwell_y + 0.030, 0.002), (magwell_y + 0.034, -0.022), (magwell_y - 0.03, -0.022)], width + 0.003, role, bevel=0.002, chamfer=0.002, chamfer_bot=0.0)
-    K.box("Selector", (0.004, 0.012, 0.006), (width * 0.5 + 0.001, y0 + 0.045, 0.014), "dark", 0.001)
+    mw = K.last()
+    K.mag_well(mw, magwell_y - 0.022, magwell_y + 0.024, 0.004, -0.022, width - 0.006)
+    K.selector_lever("Selector", width * 0.5 + 0.0002, y0 + 0.045, 0.014, 1)
     K.box("MagRelease", (0.004, 0.008, 0.008), (width * 0.5 + 0.001, magwell_y - 0.03, 0.006), "dark", 0.001)
+    K.box("BoltCatch", (0.003, 0.008, 0.016), (-width * 0.5 - 0.001, magwell_y - 0.036, 0.020), "dark", 0.001)
+    K.pin("LowerPinF", y1 - 0.012, 0.018, width * 0.5, 0.0026, "barrel")
+    K.pin("LowerPinR", y0 + 0.016, 0.016, width * 0.5, 0.0026, "barrel")
+    K.serrations(lo, y0 + 0.03, y0 + 0.075, 0.002, 0.022, width * 0.5, 9, 0.0008)
+    return lo
 
 
 def mlok_guard(K, y0, y1, z_bot=0.004, z_top=0.062, width=0.040, role="primary", n=5, name="Handguard"):
     K.prof(name, [(y0, z_bot + 0.004), (y0 + 0.004, z_bot), (y1 - 0.004, z_bot), (y1, z_bot + 0.004),
-                  (y1, z_top - 0.006), (y1 - 0.004, z_top), (y0 + 0.004, z_top), (y0, z_top - 0.006)], width, role, bevel=0.003, seg=3)
+                  (y1, z_top - 0.006), (y1 - 0.004, z_top), (y0 + 0.004, z_top), (y0, z_top - 0.006)], width, role, bevel=0.003, seg=3, chamfer=0.008, chamfer_bot=0.006)
     g = K._PARTS[-1][0]
-    K.slots(g, y0 + 0.02, y1 - 0.02, (z_bot + z_top) * 0.5 - 0.002, n, (width + 0.01, (y1 - y0 - 0.04) / n * 0.55, 0.008))
+    zc = (z_bot + z_top) * 0.5 - 0.002
+    K.slots(g, y0 + 0.02, y1 - 0.02, zc, n, (width + 0.01, (y1 - y0 - 0.04) / n * 0.55, 0.008))
+    # 45-degree lightening cuts on the upper flats + barrel-nut clamp screws
+    for side in (-1, 1):
+        for i in range(max(2, n - 1)):
+            yy = y0 + 0.03 + (y1 - y0 - 0.06) * (i + 0.5) / max(1, n - 1)
+            K.cut_slot(g, 0.018, 0.005, (side * width * 0.5, yy, z_top - 0.012), depth=0.012, axis="X", rot=(math.radians(side * 45), "Y"), seg=4)
+        for yy in (y0 + 0.012, y1 - 0.012):
+            K.screw("%s_sc%d_%d" % (name, side, int(yy * 1000)), (side * width * 0.5, yy, z_bot + 0.012), 0.0024, 0.001, "X", side, "barrel")
     return g
 
 
@@ -36,7 +61,7 @@ def m4_carbine(K):
     K.rail("UpperRail", -0.095, 0.105, 0.062)
     mlok_guard(K, 0.11, 0.38, 0.006, 0.062, 0.040, "primary", 5)
     K.rail("GuardRail", 0.115, 0.375, 0.062)
-    K.tube("Barrel", 0.0085, 0.38, 0.47, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.38, 0.47, bore, 0.0085, "barrel", "body", 16)
     K.box("GasBlk", (0.018, 0.018, 0.022), (0, 0.395, bore + 0.006), "dark", 0.002)
     K.flash_hider("Muzzle", 0.47, bore, 0.0105, 0.05)
     K.stock_buffer("Stock", -0.10, 0.06, 0.205, "accent")
@@ -58,11 +83,11 @@ def scar_h(K):
     up = K._PARTS[-1][0]
     K.slots(up, 0.16, 0.30, 0.034, 3, (0.05, 0.025, 0.012))
     K.rail("TopRail", -0.105, 0.325, 0.066)
-    K.rail("SideRail", 0.17, 0.29, 0.0, 0.017, 0.024)
+    K.rail("SideRail", 0.17, 0.29, 0.036, 0.017, 0.024)
     K.prof("Lower", [(-0.10, 0.026), (-0.10, 0.004), (0.12, -0.004), (0.12, 0.026)], 0.036, "accent", chamfer=0.004, chamfer_bot=0.004)
     K.prof("MagWell", [(0.045, 0.002), (0.115, 0.002), (0.118, -0.026), (0.045, -0.026)], 0.038, "accent", bevel=0.002, chamfer=0.002, chamfer_bot=0.0)
     K.box("ChargeHandle", (0.012, 0.02, 0.01), (-0.026, 0.20, 0.052), "dark", 0.002, "bolt")
-    K.tube("Barrel", 0.0095, 0.33, 0.50, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.33, 0.50, bore, 0.0095, "barrel", "body", 16)
     K.muzzle_brake("Brake", 0.50, bore, 0.0125, 0.055, "dark", 3)
     K.box("GasRegulator", (0.02, 0.024, 0.02), (0, 0.345, bore + 0.012), "dark", 0.002)
     K.prof("Stock", [(-0.11, 0.064), (-0.11, 0.010), (-0.17, 0.0), (-0.32, -0.04), (-0.335, -0.03), (-0.335, 0.064), (-0.32, 0.07), (-0.13, 0.07)], 0.034, "accent", bevel=0.004, seg=3, chamfer=0.009, chamfer_bot=0.009)
@@ -88,7 +113,7 @@ def famas_burst(K):
     K.slots(h, -0.16, 0.10, 0.073, 2, (0.04, 0.10, 0.018))
     K.rail("HandleRail", -0.15, 0.10, 0.094, 0.020)
     K.prof("Guard", [(0.12, -0.004), (0.25, 0.012), (0.25, -0.018), (0.12, -0.03)], 0.040, "accent", bevel=0.004, chamfer=0.011, chamfer_bot=0.011)
-    K.tube("Barrel", 0.0085, 0.25, 0.44, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.25, 0.44, bore, 0.0085, "barrel", "body", 16)
     K.flash_hider("Muzzle", 0.44, bore, 0.0115, 0.045)
     K.box("Cheek", (0.046, 0.14, 0.012), (0, -0.22, 0.064), "grip", 0.004)
     K.straight_mag("Mag", -0.13, 0.0, 0.13, 0.034, 0.022, "dark", tilt=-6.0)
@@ -109,7 +134,7 @@ def aug_a3(K):
     K.rail("Rail", -0.13, 0.10, 0.073)
     K.prof("GuardLoop", [(-0.07, -0.025), (0.06, -0.012), (0.075, -0.11), (0.05, -0.115), (0.045, -0.04), (-0.07, -0.04)], 0.03, "accent", bevel=0.004)
     K.tube("BarrelJacket", 0.016, 0.10, 0.25, "primary", 20, 0, bore)
-    K.tube("Barrel", 0.0085, 0.25, 0.42, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.25, 0.42, bore, 0.0085, "barrel", "body", 16)
     K.flash_hider("Muzzle", 0.42, bore, 0.011, 0.04)
     K.vgrip("FoldGrip", 0.25, bore - 0.014, 0.07, 0.012, "grip", angle=-18)
     K.straight_mag("Mag", -0.15, -0.02, 0.12, 0.034, 0.022, "dark", tilt=-8.0)
@@ -177,7 +202,7 @@ def mk14_ebr(K):
     K.slots(ch, 0.12, 0.38, 0.03, 5, (0.06, 0.03, 0.014))
     K.box("Receiver", (0.03, 0.2, 0.02), (0, 0.0, 0.07), "barrel", 0.003)
     K.rail("TopRail", -0.10, 0.39, 0.062)
-    K.tube("Barrel", 0.0095, 0.40, 0.60, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.40, 0.60, bore, 0.0095, "barrel", "body", 16)
     K.muzzle_brake("Brake", 0.60, bore, 0.012, 0.05, "dark", 3)
     K.tube("StockTube", 0.012, -0.30, -0.12, "dark", 16, 0, 0.034)
     K.tube("StockTube2", 0.009, -0.29, -0.12, "dark", 12, 0, 0.0)
@@ -197,17 +222,21 @@ def fal_osw(K):
     """Paratrooper battle rifle: tall receiver, carry handle, folding tube stock."""
     bore = 0.036
     K.prof("Receiver", [(-0.11, -0.004), (0.13, -0.004), (0.13, 0.058), (0.10, 0.066), (-0.08, 0.068), (-0.11, 0.06)], 0.034, "primary", bevel=0.003, chamfer=0.005, chamfer_bot=0.003)
-    K.port("Port", 0.04, 0.045, 0.06, 0.016, -0.017)
+    rc = K.last()
+    K.port(rc, 0.04, 0.045, 0.06, 0.016, -0.017)
+    K.pin("RecvPinA", -0.085, 0.012, 0.0172, 0.0026)
+    K.pin("RecvPinB", 0.11, 0.012, 0.0172, 0.0026)
+    K.serrations(rc, -0.09, -0.03, 0.02, 0.058, 0.0172, 7, 0.0009)
     K.carry_handle(-0.02, 0.09, 0.068, 0.022)
     K.prof("Guard", [(0.13, 0.002), (0.34, 0.006), (0.35, 0.058), (0.13, 0.062)], 0.042, "accent", bevel=0.004, seg=3, chamfer=0.011, chamfer_bot=0.011)
     g = K._PARTS[-1][0]
     K.slots(g, 0.16, 0.33, 0.04, 4, (0.05, 0.02, 0.006))
-    K.tube("Barrel", 0.009, 0.34, 0.53, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.34, 0.53, bore, 0.009, "barrel", "body", 16)
     K.box("GasBlk", (0.024, 0.03, 0.028), (0, 0.36, bore + 0.012), "dark", 0.002)
     K.muzzle_brake("Brake", 0.53, bore, 0.013, 0.06, "dark", 4)
     K.stock_skeleton("Stock", -0.11, 0.058, 0.22, 0.10, "dark", tube_r=0.009)
     K.straight_mag("Mag", 0.07, -0.004, 0.11, 0.05, 0.026, "dark", tilt=-6.0)
-    K.box("ChargeHandle", (0.01, 0.014, 0.02), (-0.026, 0.10, 0.04), "dark", 0.002, "bolt")
+    K.box("ChargeHandle", (0.01, 0.014, 0.02), (-0.021, 0.10, 0.04), "dark", 0.002, "bolt")
     K.text_mark("Mark", "PARA .308", (0.0172, -0.05, 0.02), 0.0045, "R")
     rifle_lower(K, -0.04, -0.004, 20.0, "accent")
     irons(K, -0.06, 0.37, 0.068, 0.062, 0.082)
@@ -225,13 +254,13 @@ def g3_auto(K):
     K.prof("Guard", [(0.14, 0.004), (0.33, 0.006), (0.34, 0.046), (0.14, 0.048)], 0.046, "accent", bevel=0.006, seg=3, chamfer=0.011, chamfer_bot=0.011)
     for i in range(6):
         K.box("GuardRib%d" % i, (0.048, 0.006, 0.03), (0, 0.16 + i * 0.03, 0.026), "accent", 0.002)
-    K.tube("Barrel", 0.0085, 0.33, 0.53, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.33, 0.53, bore, 0.0085, "barrel", "body", 16)
     K.flash_hider("Muzzle", 0.53, bore, 0.011, 0.05)
-    K.prof("FSHood", [(0.42, 0.05), (0.45, 0.05), (0.45, 0.085), (0.42, 0.085)], 0.022, "dark", bevel=0.002)
+    K.prof("FSHood", [(0.42, 0.040), (0.45, 0.040), (0.45, 0.075), (0.42, 0.075)], 0.022, "dark", bevel=0.002)
     K.stock_fixed("Stock", -0.10, 0.05, 0.23, 0.05, 0.11, 0.02, "accent", 0.038)
     K.curved_mag("Mag", 0.075, -0.004, 0.12, 0.044, 0.026, 12.0, "dark")
     K.rivets("Rv", [(-0.08, 0.01), (0.12, 0.01), (0.12, 0.04)], 0.0172)
     K.text_mark("Mark", "RD-3  7.62", (-0.0172, 0.02, 0.022), 0.0045, "L")
     rifle_lower(K, -0.04, -0.004, 18.0, "accent")
-    irons(K, -0.07, 0.435, 0.075, 0.075, 0.088)
+    irons(K, -0.07, 0.435, 0.052, 0.075, 0.088)
     return {"muzzle": (0, 0.58, bore), "rail": (0, 0.06, 0.080), "iron": (0, 0.435, 0.088)}

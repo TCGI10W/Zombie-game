@@ -1,0 +1,226 @@
+{
+ "aa12_auto": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "ak47": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "aug_a3": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "awm_magnum": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "barrett_amr": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "benelli_m4": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "crossbow_fury": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "double_barrel": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "fal_osw": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "famas_burst": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "g3_auto": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "glock18_auto": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "pistol": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "revolver": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ }
+}
