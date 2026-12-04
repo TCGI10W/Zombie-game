@@ -693,6 +693,16 @@ def build_boss_gun_zombie():
 # ---------------------------------------------------------------------------
 # 2. BOSS_GORILLA.GLB ("Apex Brute Bloodfang", model_scale=1.32)
 # ---------------------------------------------------------------------------
+def _sweep_ramp(z, z0=0.72, z1=1.12):
+    """Smooth 0..1 weight for the forward arm sweep.
+
+    The sweep used to switch on at a hard height, which tore every face that
+    straddled it into a flat plate hanging off the hand.
+    """
+    t = min(max((z - z0) / (z1 - z0), 0.0), 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
 def build_boss_gorilla():
     print("\n=== BUILDING boss_gorilla.glb ===")
     clear_scene()
@@ -711,8 +721,8 @@ def build_boss_gorilla():
             v.co.x *= 1.18
             if v.co.z > 1.25:
                 v.co.y += (v.co.z - 1.25) * 0.14
-            if abs(v.co.x) > 0.34 and v.co.z > 0.95:
-                v.co.y += (abs(v.co.x) - 0.34) * 0.38
+            if abs(v.co.x) > 0.34:
+                v.co.y += (abs(v.co.x) - 0.34) * 0.38 * _sweep_ramp(v.co.z)
         m.data.update()
 
     sanitize_materials(bf_meshes, max_res=1024, tint_mult=(0.82, 0.72, 0.68), rough_default=0.58)
@@ -910,8 +920,8 @@ def build_boss_phantom():
     _apply_all_armatures_and_orient_fwd_y(meshes, extra_scale=0.88, rot_z_deg=180.0)
     for m in meshes:
         for v in m.data.vertices:
-            if abs(v.co.x) > 0.24 and v.co.z > 0.95:
-                v.co.y += (abs(v.co.x) - 0.24) * 0.55
+            if abs(v.co.x) > 0.24:
+                v.co.y += (abs(v.co.x) - 0.24) * 0.55 * _sweep_ramp(v.co.z)
         m.data.update()
     sanitize_materials(meshes, max_res=1024, tint_mult=(0.22, 0.26, 0.36), rough_default=0.38, metal_default=0.50)
     body = join_meshes(meshes, "PhantomBody")
