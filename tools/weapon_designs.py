@@ -119,3 +119,5 @@ def revolver(K):
 import wd_rifles  # noqa: E402,F401
 import wd_compact  # noqa: E402,F401
 import wd_heavy  # noqa: E402,F401
+import wd_legacy_long  # noqa: E402,F401
+import wd_legacy_compact  # noqa: E402,F401
