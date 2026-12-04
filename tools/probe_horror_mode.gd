@@ -216,15 +216,17 @@ func _shot_zone(z: String) -> void:
 ## director-state screenshot shows the lit room instead of whatever wall the
 ## camera happened to be facing when the state flipped.
 func _stage_room() -> void:
-	if arena == null or player == null:
+	# Only the sanatorium knows about zones; in a normal mode the arena has no
+	# `zone_at()` and the end-of-run screenshot is taken wherever we stand.
+	if arena == null or player == null or not arena.has_method("zone_at"):
 		return
 	var z := String(arena.call("zone_at", player.global_position))
 	if z == "":
 		z = "atrium"
-	var centers: Dictionary = arena.get("zone_centers")
-	if not centers.has(z):
+	var centers: Variant = arena.get("zone_centers")
+	if not (centers is Dictionary) or not (centers as Dictionary).has(z):
 		return
-	var c: Vector3 = centers[z]
+	var c: Vector3 = (centers as Dictionary)[z]
 	var r: Rect2 = arena.call("_zone_rect", z)
 	var stand := _snap_to_floor(Vector3(c.x - r.size.x * 0.36, c.y, c.z - r.size.y * 0.36))
 	player.global_position = stand
