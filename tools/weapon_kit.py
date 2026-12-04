@@ -175,17 +175,10 @@ def _cutter(bm, name="cut"):
     return ob
 
 
-def _boolean(target, cutter, op="DIFFERENCE", pre=False):
-    """Add a boolean modifier.
-
-    ``pre`` puts it *before* the bevel (used for the chamfered cross-section,
-    whose edges should still be bevelled).  Normal cuts go *after* the bevel so
-    the bevel width can never collapse a thin slot or port, and they still land
-    before the weighted-normal modifier so shading stays correct.
-    """
+def _add_bool(target, cutter, op, pre, solver):
     md = target.modifiers.new("bool", "BOOLEAN")
     md.operation = op
-    md.solver = "EXACT"
+    md.solver = solver
     md.object = cutter
     if pre:
         target.modifiers.move(len(target.modifiers) - 1, 0)
@@ -197,6 +190,57 @@ def _boolean(target, cutter, op="DIFFERENCE", pre=False):
                 break
         target.modifiers.move(len(target.modifiers) - 1, idx)
     return md
+
+
+def _boolean_intact(target):
+    """True when the evaluated stack still covers the raw mesh's bounding box.
+
+    A slot / port / chamfer cut never shrinks a part's outer box, so a big
+    shrink (or an empty mesh) means the boolean solver returned garbage.
+    """
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(target.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+    n = len(me.polygons)
+    if n == 0:
+        bpy.data.meshes.remove(me)
+        return False
+    for axis in range(3):
+        raw = [v.co[axis] for v in target.data.vertices]
+        got = [v.co[axis] for v in me.vertices]
+        if not raw or not got:
+            bpy.data.meshes.remove(me)
+            return False
+        span = max(raw) - min(raw)
+        if span > 1e-4 and (max(got) - min(got)) < span * 0.75:
+            bpy.data.meshes.remove(me)
+            return False
+    bpy.data.meshes.remove(me)
+    return True
+
+
+def _boolean(target, cutter, op="DIFFERENCE", pre=False):
+    """Add a boolean modifier.
+
+    ``pre`` puts it *before* the bevel (used for the chamfered cross-section,
+    whose edges should still be bevelled).  Normal cuts go *after* the bevel so
+    the bevel width can never collapse a thin slot or port, and they still land
+    before the weighted-normal modifier so shading stays correct.
+
+    Blender's EXACT solver silently returns garbage (a single cutter box, or an
+    empty mesh) when the input is a bevelled boolean result, which used to
+    delete whole parts -- the smg shroud, both pistol frames and the
+    double-barrel forend.  So the result is verified and retried on the other
+    solvers, and the cut is dropped entirely if none of them survive: an uncut
+    part always beats a hole.
+    """
+    for solver in ("EXACT", "MANIFOLD", "FLOAT"):
+        md = _add_bool(target, cutter, op, pre, solver)
+        if _boolean_intact(target):
+            return md
+        target.modifiers.remove(md)
+    print("BOOL FALLBACK: %s left uncut (all solvers collapsed it)" % target.name)
+    return None
 
 
 def _box_bm(size, center, rot=None):
