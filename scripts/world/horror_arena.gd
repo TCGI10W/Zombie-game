@@ -324,7 +324,7 @@ func _build_roof() -> void:
 # Rooms
 # ---------------------------------------------------------------------------
 func _build_atrium() -> void:
-	var c := zone_centers["atrium"]
+	var c: Vector3 = zone_centers["atrium"]
 	# Reception desk ring
 	_add_static_box(c + Vector3(0, 0.55, -5.5), Vector3(7.0, 1.1, 0.9), m_wood)
 	_add_static_box(c + Vector3(-3.9, 0.55, -3.2), Vector3(0.9, 1.1, 5.4), m_wood)
@@ -335,7 +335,7 @@ func _build_atrium() -> void:
 	_add_sandbags(c + Vector3(0, 0, 8.4), 0.0)
 	_barrel(c + Vector3(-10.5, 0, -8.5))
 	_barrel(c + Vector3(10.6, 0, -8.0))
-	_fire_barrel(c + Vector3(-7.5, 0, 2.5))
+	_add_fire_barrel(c + Vector3(-7.5, 0, 2.5))
 	# Two rows of columns
 	for sx in [-1.0, 1.0]:
 		for k in range(3):
@@ -410,7 +410,7 @@ func _build_chapel() -> void:
 	# Confessional booth
 	_add_static_box(c + Vector3(-11.0, 1.25, 6.0), Vector3(2.6, 2.5, 2.0), m_wood)
 	_add_crate_stack(c + Vector3(11.0, 0, 7.0), 1)
-	_fire_barrel(c + Vector3(9.5, 0, -6.0))
+	_add_fire_barrel(c + Vector3(9.5, 0, -6.0))
 
 
 func _build_morgue() -> void:
@@ -472,7 +472,7 @@ func _build_laundry() -> void:
 	# Hanging sheets you have to walk around
 	for k in range(4):
 		_add_static_box(c + Vector3(-9.0 + float(k) * 6.0, 1.4, 3.0), Vector3(3.6, 2.8, 0.08), m_fence)
-	_fire_barrel(c + Vector3(-10.5, 0, -8.5))
+	_add_fire_barrel(c + Vector3(-10.5, 0, -8.5))
 
 
 func _build_yard() -> void:

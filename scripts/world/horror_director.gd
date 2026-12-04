@@ -145,6 +145,10 @@ func setup(p_arena: Node, p_player: Node3D, p_hud: Node, p_wave_mgr: Node) -> vo
 	_ring = _loop("tinnitus_loop")
 	_hiss = _loop("static_loop")
 	_log_line("START h=%.2f ht=%.2f max_budget=%.1f wisps=%d" % [h, ht, max_budget, swarm.max_wisps])
+	# GameSession builds the WaveManager (which emits round_changed for round 1)
+	# BEFORE this node exists, so the first round's "light the building" pass
+	# never reached us. Run it once by hand.
+	_on_round_changed(GameState.current_round)
 	_enter(State.DORMANT, "run start")
 
 
@@ -419,6 +423,10 @@ func _on_round_changed(round_num: int) -> void:
 		for z in grid.dark_zones():
 			grid.relight_bank(z)
 	_log_line("ROUND %d begins: all banks relit, budget=%.1f" % [round_num, budget])
+	# `_enter` only resets the dwell clock when the state actually changes, so
+	# a round that starts while we are already in the target state would
+	# otherwise inherit the previous round's elapsed time and flip instantly.
+	_state_t = 0.0
 	if round_num >= GameState.final_round() - 1:
 		_enter(State.CLIMAX, "final rounds")
 	else:
@@ -710,7 +718,8 @@ func _spawn_warden() -> void:
 func _pick_warden_spawn() -> Vector3:
 	if not is_instance_valid(player):
 		return Vector3.INF
-	var map := get_world_3d().navigation_map
+	var w3d := player.get_world_3d()
+	var map: RID = w3d.navigation_map
 	var base := player.global_position
 	var best := Vector3.INF
 	var best_score := -INF
@@ -724,7 +733,7 @@ func _pick_warden_spawn() -> Vector3:
 		if grid:
 			score -= grid.light_at(cand + Vector3(0, 1.0, 0)) * 3.0
 		var q := PhysicsRayQueryParameters3D.create(base + Vector3(0, 1.7, 0), cand + Vector3(0, 1.7, 0), 1)
-		if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+		if w3d.direct_space_state.intersect_ray(q).is_empty():
 			score -= 1.5 # never spawn it in plain sight
 		if score > best_score:
 			best_score = score
