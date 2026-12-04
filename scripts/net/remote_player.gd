@@ -73,6 +73,9 @@ var nameplate: Label3D
 var fire_audio: AudioStreamPlayer3D
 var _yaw_rate: float = 0.0
 var _prev_yaw: float = 0.0
+## Smoothed 0..1 blend that drops the shouldered weapon to a low ready while
+## sprinting, so the gun does not snap when the speed crosses the threshold.
+var _low_ready: float = 0.0
 var _flash_t: float = 0.0
 var _last_sfx_t: float = 0.0
 var _team_badge: MeshInstance3D
@@ -554,7 +557,9 @@ func _process(delta: float) -> void:
 	gun.visible = not is_dead and not is_downed
 	if gun.visible:
 		body_anim.weapon_aim_pitch = body_anim.aim_pitch
-		body_anim.weapon_low_ready = clampf((ground - 4.6) / 2.4, 0.0, 1.0) if not prone else 0.0
+		var low_target: float = clampf((ground - 4.6) / 2.4, 0.0, 1.0) if not prone else 0.0
+		_low_ready = lerpf(_low_ready, low_target, 1.0 - exp(-9.0 * delta))
+		body_anim.weapon_low_ready = _low_ready
 		body_anim.solve_now()
 		var sk_xf: Transform3D = global_transform.affine_inverse() * _skeleton.global_transform
 		gun.transform = sk_xf * body_anim.solved_weapon
