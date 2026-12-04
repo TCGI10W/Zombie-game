@@ -75,7 +75,7 @@
   ],
   "scope": null,
   "stock_y": -0.33,
-  "tris": 17756
+  "tris": 18571
  },
  "awm_magnum": {
   "base": "sniper",
@@ -213,7 +213,7 @@
   ],
   "scope": null,
   "stock_y": -0.33,
-  "tris": 13740
+  "tris": 14600
  },
  "fal_osw": {
   "base": "rifle",
@@ -265,7 +265,7 @@
   ],
   "scope": null,
   "stock_y": -0.33,
-  "tris": 19152
+  "tris": 19875
  },
  "g3_auto": {
   "base": "rifle",
@@ -291,7 +291,7 @@
   ],
   "scope": null,
   "stock_y": -0.33,
-  "tris": 14310
+  "tris": 15050
  },
  "glock18_auto": {
   "base": "pistol",
@@ -317,7 +317,7 @@
   ],
   "scope": null,
   "stock_y": -0.0802,
-  "tris": 10038
+  "tris": 11238
  },
  "honey_badger": {
   "base": "rifle",
@@ -395,7 +395,7 @@
   ],
   "scope": null,
   "stock_y": -0.34,
-  "tris": 20668
+  "tris": 21378
  },
  "m32_rotary": {
   "base": "shotgun",
@@ -577,7 +577,7 @@
   ],
   "scope": null,
   "stock_y": -0.251,
-  "tris": 18080
+  "tris": 18784
  },
  "p90_pdw": {
   "base": "smg",
@@ -603,7 +603,7 @@
   ],
   "scope": null,
   "stock_y": -0.296,
-  "tris": 13840
+  "tris": 14550
  },
  "pistol": {
   "base": "pistol",
@@ -759,7 +759,7 @@
   ],
   "scope": null,
   "stock_y": -0.288,
-  "tris": 19252
+  "tris": 19874
  },
  "sniper": {
   "base": "sniper",
@@ -867,7 +867,7 @@
   ],
   "scope": null,
   "stock_y": -0.0629,
-  "tris": 10594
+  "tris": 11794
  },
  "vss_vintorez": {
   "base": "sniper",
