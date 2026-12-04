@@ -1928,12 +1928,15 @@ func _fire_single_shot(w_id: String, w_cfg: Dictionary) -> void:
 	_trigger_t = 0.0
 	if _gun_action == "auto" and not _rec_lock and _rec_travel > 0.0:
 		_rec_v += _rec_j / _rec_m
-	if w_id in ["shotgun", "spas12"]:
+	# Key the manual actions off GUN_ACTION rather than an id list: benelli_m4 is
+	# a pump gun that used to sit in the table and never cycle because the shot
+	# only armed shotgun/spas12 by name.
+	if _gun_action == "pump":
 		pump_t = -0.14
 		pump_eject = true
-	elif w_id in ["sniper", "awm_magnum", "kar98k_marksman"]:
+	elif _gun_action == "bolt":
 		bolt_t = -0.22
-	elif String(w_cfg.get("projectile", "")) == "" and not w_id in ["revolver", "volt"]:
+	elif String(w_cfg.get("projectile", "")) == "" and _gun_action != "revolver" and w_id != "volt":
 		# Queue it: the brass should leave once the port has actually opened.
 		_queue_eject(false, 0.022)
 

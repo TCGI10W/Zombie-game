@@ -5,8 +5,11 @@ extends SceneTree
 ## godot --path . --resolution 1280x720 -s tools/probe_weapon_ingame.gd -- --out=<dir> [--only=a,b]
 ## Back up dead_protocol_save.cfg + run_save.cfg first.
 
-const CELL := Vector2i(320, 180)
-const COLS := 8
+var CELL := Vector2i(320, 180)
+var COLS := 8
+## --cell=640x360 and --cols=4 give a detail sheet of a --only= subset; the
+## defaults give a one-glance overview of the whole catalog.
+var _prefix := "ingame"
 
 var scene: Node3D
 var p: CharacterBody3D
@@ -42,6 +45,12 @@ func _grab() -> Image:
 
 func _run() -> void:
 	_out = _arg("out", _out)
+	_prefix = _arg("prefix", _prefix)
+	var cell_arg := _arg("cell", "")
+	if cell_arg != "":
+		var xy := cell_arg.split("x")
+		CELL = Vector2i(int(xy[0]), int(xy[1]))
+	COLS = int(_arg("cols", str(COLS)))
 	DirAccess.make_dir_recursive_absolute(_out)
 	p = (load("res://scripts/player/player_controller.gd") as GDScript).new() as CharacterBody3D
 	p.name = "Player"
@@ -94,6 +103,10 @@ func _run() -> void:
 		p.set("is_reloading", false)
 		i += 1
 	for v in sheets:
-		(sheets[v] as Image).save_png("%s/ingame_%s.png" % [_out, v])
+		var img: Image = sheets[v]
+		img.save_png("%s/%s_%s.png" % [_out, _prefix, v])
+		# The brief asks for fp_hip / fp_ads / fp_reload, the tool's own history
+		# uses ingame_*; write both so neither set of references goes stale.
+		img.save_png("%s/fp_%s.png" % [_out, v])
 	print("INGAME done")
 	quit()
