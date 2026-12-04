@@ -8,6 +8,7 @@ extends RefCounted
 # 2) 3rd-person world guns on PvP bots & remote players (build_world_gun)
 
 static var _mat_cache: Dictionary = {}
+static var _baked_ids: Dictionary = {}
 static var _tex_cache: Dictionary = {}
 
 const ARSENAL_DIR := "res://godot_weapons/"
@@ -256,40 +257,125 @@ static func native_spec(gun_model: Node) -> Dictionary:
 	return out
 
 
+## True when tools/bake_weapon_textures.py has written a texture set for this
+## weapon.  The manifest is read once and cached.
+static func _baked_available(w_id: String) -> bool:
+	if _baked_ids.is_empty():
+		var p := "res://assets/models/weapons/textures/baked.json"
+		if FileAccess.file_exists(p):
+			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(p))
+			if parsed is Dictionary:
+				for k in (parsed as Dictionary).keys():
+					_baked_ids[String(k)] = true
+	return _baked_ids.has(w_id)
+
+
+## Per-weapon baked PBR material (albedo / normal / ORM from
+## tools/bake_weapon_textures.py).  ``met`` and ``rough`` multiply the baked
+## channels so painted camos can flatten the steel underneath.
+static func _baked_mat(w_id: String, role: String, tint: Color, met: float = 1.0, rough: float = 1.0) -> StandardMaterial3D:
+	var key := "bk_%s_%s_%s_%.2f_%.2f" % [w_id, role, tint.to_html(false), met, rough]
+	if _mat_cache.has(key):
+		return _mat_cache[key] as StandardMaterial3D
+	var base := "res://assets/models/weapons/textures/%s_" % w_id
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = tint
+	mat.albedo_texture = _load_tex(base + "albedo.jpg")
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.normal_enabled = true
+	mat.normal_scale = 1.0
+	mat.normal_texture = _load_tex(base + "normal.jpg")
+	mat.roughness = clampf(rough, 0.0, 1.0)
+	mat.metallic = clampf(met, 0.0, 1.0)
+	var orm := _load_tex(base + "orm.jpg")
+	if orm != null:
+		mat.ao_enabled = true
+		mat.ao_texture = orm
+		mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		mat.ao_light_affect = 0.35
+		mat.roughness_texture = orm
+		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+		mat.metallic_texture = orm
+		mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	_mat_cache[key] = mat
+	return mat
+
+
+## Material for one WPN_<role> slot of a baked weapon, or null when the slot
+## should keep using the shared triplanar set (camo patterns on primary/accent).
+static func _baked_role_mat(w_id: String, role: String, camo_id: String, style: Dictionary) -> Material:
+	if role == "glow":
+		return _emissive_mat(Color(0.30, 0.85, 1.0), 1.6)
+	if camo_id != "factory" and role in ["primary", "accent"]:
+		# Camos are pattern textures: keep the triplanar camo albedo there and
+		# let the baked maps handle every other part of the gun.
+		return null
+	var tint := Color.WHITE
+	var met := 1.0
+	var rough := 1.0
+	match role:
+		"primary":
+			var t: Color = style.get("tint", Color(0.22, 0.23, 0.25))
+			var lum := t.r * 0.3 + t.g * 0.59 + t.b * 0.11
+			var sat := maxf(t.r, maxf(t.g, t.b)) - minf(t.r, minf(t.g, t.b))
+			if lum > 0.5 and sat < 0.1:
+				tint = Color(0.86, 0.88, 0.92)  # stainless
+				rough = 0.85
+			elif sat > 0.08 or lum > 0.34:
+				tint = t  # cerakote paint over steel
+				met = 0.15
+				rough = 1.10
+			else:
+				tint = t  # parkerized / blued steel
+		"accent":
+			tint = style.get("accent", Color(0.16, 0.17, 0.19))
+		"barrel", "dark", "grip", "wood", "brass", "red", "mark":
+			pass
+		_:
+			return null
+	return _baked_mat(w_id, role, tint, met, rough)
+
+
 ## Swap the WPN_<role> material slots of a native model for the shared
 ## triplanar PBR set, so every camo works and the armory shares one texture set.
-static func _apply_native_mats(mi: MeshInstance3D, mats: Dictionary, camo_id: String, style: Dictionary = {}) -> void:
+## When the weapon has a baked texture set the slots use the per-weapon maps
+## instead, falling back to the triplanar tiles for legacy models.
+static func _apply_native_mats(mi: MeshInstance3D, mats: Dictionary, camo_id: String, style: Dictionary = {}, w_id: String = "") -> void:
 	if mi.mesh == null:
 		return
 	if camo_id == "factory":
 		mats = _native_factory_mats(mats, style)
+	var baked := w_id != "" and _baked_available(w_id)
 	for si in mi.mesh.get_surface_count():
 		var src := mi.mesh.surface_get_material(si)
 		var role := ""
 		if src != null and src.resource_name.begins_with("WPN_"):
 			role = src.resource_name.substr(4)
 		var m: Material = null
-		match role:
-			"primary":
-				m = mats["primary"]
-			"accent":
-				m = mats["accent"]
-			"barrel":
-				m = mats["barrel"]
-			"dark":
-				m = mats["dark"]
-			"grip":
-				m = mats["grip"]
-			"wood":
-				m = _pbr_mat("wood_grain", 4.2, Color(0.58, 0.42, 0.30), 0.62, 0.04) if camo_id in ["factory", "survivor", "woodland"] else mats["accent"]
-			"brass":
-				m = mats["brass"]
-			"red":
-				m = mats["crimson"]
-			"glow":
-				m = _emissive_mat(Color(0.30, 0.85, 1.0), 1.6)
-			"mark":
-				m = _pbr_mat("tac_polymer", 6.0, Color(0.86, 0.84, 0.78), 0.8, 0.0)
+		if baked:
+			m = _baked_role_mat(w_id, role, camo_id, style)
+		if m == null:
+			match role:
+				"primary":
+					m = mats["primary"]
+				"accent":
+					m = mats["accent"]
+				"barrel":
+					m = mats["barrel"]
+				"dark":
+					m = mats["dark"]
+				"grip":
+					m = mats["grip"]
+				"wood":
+					m = _pbr_mat("wood_grain", 4.2, Color(0.58, 0.42, 0.30), 0.62, 0.04) if camo_id in ["factory", "survivor", "woodland"] else mats["accent"]
+				"brass":
+					m = mats["brass"]
+				"red":
+					m = mats["crimson"]
+				"glow":
+					m = _emissive_mat(Color(0.30, 0.85, 1.0), 1.6)
+				"mark":
+					m = _pbr_mat("tac_polymer", 6.0, Color(0.86, 0.84, 0.78), 0.8, 0.0)
 		if m != null:
 			mi.set_surface_override_material(si, m)
 
@@ -449,7 +535,7 @@ static func decorate_viewmodel(gun_model: Node, w_id: String, cfg: Dictionary) -
 		else:
 			mi.visible = true
 		if is_native:
-			_apply_native_mats(mi, mats, camo_id, style)
+			_apply_native_mats(mi, mats, camo_id, style, w_id)
 			continue
 		if camo_id == "factory" or nm in ["Lens", "Sight", "Glow", "GlowTube", "Coil", "Glass", "Bead"]:
 			continue

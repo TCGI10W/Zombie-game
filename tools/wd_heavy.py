@@ -10,8 +10,16 @@ from weapon_designs import design, irons, rifle_lower
 
 def sg_receiver(K, y0=-0.10, y1=0.12, z_top=0.062, role="primary", width=0.034):
     K.prof("Receiver", [(y0, 0.0), (y1, 0.0), (y1, z_top - 0.004), (y1 - 0.01, z_top), (y0 + 0.02, z_top), (y0, z_top - 0.012)], width, role, bevel=0.003, chamfer=0.005, chamfer_bot=0.003)
-    K.port("LoadPort", (y0 + y1) * 0.5 + 0.02, 0.004, 0.07, 0.004, 0.0)
-    K.port("EjectPort", (y0 + y1) * 0.5 + 0.03, 0.036, 0.05, 0.018, width * 0.5)
+    rc = K.last()
+    # loading port in the belly, ejection port on the right flank
+    K.cut_slot(rc, 0.07, 0.016, (0.0, (y0 + y1) * 0.5 + 0.02, -0.004), depth=0.02, axis="Z", seg=5)
+    K.box("LoadPort", (0.016, 0.066, 0.0012), (0.0, (y0 + y1) * 0.5 + 0.02, 0.0042), "dark", 0.0)
+    K.port(rc, (y0 + y1) * 0.5 + 0.03, 0.036, 0.05, 0.018, width * 0.5)
+    K.pin("SgPinA", y0 + 0.02, 0.012, width * 0.5, 0.0026)
+    K.pin("SgPinB", y1 - 0.02, 0.012, width * 0.5, 0.0026)
+    K.serrations(rc, y0 + 0.012, y0 + 0.06, 0.012, 0.046, width * 0.5, 7, 0.0009)
+    K.box("BoltRelease", (0.003, 0.012, 0.008), (-width * 0.5 - 0.001, y1 - 0.04, 0.02), "dark", 0.001)
+    return rc
 
 
 @design("benelli_m4", "shotgun")
@@ -20,7 +28,7 @@ def benelli_m4(K):
     bore = 0.044
     sg_receiver(K, -0.10, 0.12, 0.064)
     K.rail("Rail", -0.08, 0.11, 0.064)
-    K.tube("Barrel", 0.0105, 0.12, 0.56, "barrel", 18, 0, bore)
+    K.barrel("Barrel", 0.12, 0.56, bore, 0.0105, "barrel", "body", 18)
     K.tube("MagTube", 0.0115, 0.12, 0.50, "primary", 16, 0, 0.016)
     K.lathe("MagCap", [(0.50, 0.012), (0.52, 0.0125), (0.525, 0.009)], "dark", 16, 0, 0.016)
     K.box("BarrelClamp", (0.02, 0.016, 0.05), (0, 0.48, 0.030), "dark", 0.003)
@@ -46,7 +54,7 @@ def aa12_auto(K):
     K.carry_handle(-0.12, 0.10, 0.066, 0.03, role="primary")
     K.rail("Rail", -0.10, 0.08, 0.096, 0.020)
     K.heat_shield("Shroud", 0.22, 0.48, bore, 0.020, 6)
-    K.tube("Barrel", 0.0105, 0.46, 0.52, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.46, 0.52, bore, 0.0105, "barrel", "body", 16)
     K.lathe("Brake", [(0.52, 0.014), (0.56, 0.014), (0.562, 0.011)], "dark", 16, 0, bore)
     K.box("Butt", (0.05, 0.016, 0.11), (0, -0.25, 0.0), "grip", 0.005)
     K.drum("Drum", 0.10, -0.06, 0.07, 0.05, "dark")
@@ -64,21 +72,44 @@ def double_barrel(K):
     """Side-by-side break-action: engraved action, splinter fore-end, walnut stock."""
     bore = 0.044
     K.prof("Action", [(-0.06, 0.006), (0.06, 0.006), (0.06, 0.054), (-0.04, 0.054), (-0.06, 0.046)], 0.044, "barrel", bevel=0.004, seg=3, chamfer=0.005, chamfer_bot=0.005)
+    act = K.last()
+    # engraved side plates, cross-bolts and a hinge pin
     for side in (-1, 1):
-        K.tube("Barrel%d" % side, 0.0125, 0.06, 0.62, "primary", 20, side * 0.0125, bore)
+        K.box("SidePlate%d" % side, (0.0012, 0.07, 0.03), (side * 0.0222, 0.0, 0.03), "accent", 0.0005)
+        K.screw("ActionScrew%d" % side, (side * 0.0222, -0.03, 0.02), 0.003, 0.001, "X", side, "barrel")
+        K.screw("ActionScrewB%d" % side, (side * 0.0222, 0.035, 0.04), 0.003, 0.001, "X", side, "barrel")
+        K.serrations(act, -0.045, 0.045, 0.008, 0.014, 0.0222, 14, 0.0007)
+    K.pin("HingePin", 0.055, 0.012, 0.022, 0.0034, "barrel")
+    for side in (-1, 1):
+        K.barrel("Barrel%d" % side, 0.06, 0.62, bore, 0.0125, "primary", "body", 24)
         K.tube("Bore%d" % side, 0.0095, 0.618, 0.622, "dark", 16, side * 0.0125, bore)
     K.box("Rib", (0.008, 0.56, 0.004), (0, 0.34, bore + 0.012), "primary", 0.001)
     K.box("LowerRib", (0.008, 0.48, 0.006), (0, 0.32, bore - 0.012), "primary", 0.001)
+    for i in range(6):
+        K.box("RibPost%d" % i, (0.006, 0.004, 0.003), (0, 0.10 + i * 0.09, bore + 0.0105), "primary", 0.0006)
     K.prof("Forend", [(0.20, 0.016), (0.42, 0.020), (0.42, 0.034), (0.20, 0.034)], 0.040, "wood", bevel=0.006, seg=3, chamfer=0.012, chamfer_bot=0.012)
+    fe = K.last()
+    K.box("ForendIron", (0.044, 0.012, 0.022), (0, 0.196, 0.026), "barrel", 0.002)
+    K.pin("ForendPin", 0.202, 0.026, 0.021, 0.0026, "barrel")
+    K.checker("ForendChk", [(0.22, 0.018), (0.40, 0.021), (0.40, 0.033), (0.22, 0.033)], 0.0200, 0.0045, 0.0009, "wood", "body", margin=0.004)
     K.box("Lever", (0.006, 0.03, 0.006), (0, -0.04, 0.058), "dark", 0.002, rot=(math.radians(20), "Z"))
     K.box("Hammer0", (0.006, 0.016, 0.014), (0.012, -0.03, 0.058), "dark", 0.002)
     K.box("Hammer1", (0.006, 0.016, 0.014), (-0.012, -0.03, 0.058), "dark", 0.002)
+    K.box("HammerSpur0", (0.007, 0.008, 0.004), (0.012, -0.04, 0.064), "dark", 0.001)
+    K.box("HammerSpur1", (0.007, 0.008, 0.004), (-0.012, -0.04, 0.064), "dark", 0.001)
     K.stock_fixed("Stock", -0.06, 0.046, 0.27, 0.04, 0.11, 0.045, "wood", 0.038)
+    K.box("ButtPlate", (0.040, 0.006, 0.115), (0, -0.336, -0.008), "barrel", 0.002)
     K.pistol_grip("Grip", -0.03, 0.006, 0.06, 0.036, 0.028, 32.0, "wood", fingers=False)
     K.trigger_group(-0.03, 0.006)
+    for i in range(2):
+        K.prof("Trigger%d" % i, [(-0.012 + i * 0.016, 0.006), (-0.008 + i * 0.016, -0.008), (-0.012 + i * 0.016, -0.02), (-0.016 + i * 0.016, -0.018), (-0.014 + i * 0.016, 0.006)],
+               0.005, "barrel", bevel=0.0006, rnd=0.001)
     K.text_mark("Mark", "OLYMPIA", (0.0222, 0.0, 0.03), 0.006, "R")
-    K.lathe("Bead", [(0.60, 0.0), (0.602, 0.0022), (0.606, 0.0)], "brass", 8, 0, bore + 0.016)
+    K.text_mark("MarkL", "12 GA", (-0.0222, 0.0, 0.03), 0.005, "L")
+    K.lathe("Bead", [(0.60, 0.0), (0.602, 0.0022), (0.606, 0.0)], "brass", 12, 0, bore + 0.016)
     K.box("RearSight", (0.010, 0.004, 0.004), (0, 0.06, bore + 0.016), "dark", 0.0006)
+    K.sling_loop(-0.20, -0.02, 0.019)
+    K.sling_loop(0.40, 0.018, -0.021)
     return {"muzzle": (0, 0.622, bore), "rail": (0, 0.0, 0.058), "iron": (0, 0.60, bore + 0.018)}
 
 
@@ -88,7 +119,7 @@ def spas12(K):
     bore = 0.046
     sg_receiver(K, -0.10, 0.12, 0.066, "primary", 0.036)
     K.heat_shield("Shield", 0.12, 0.48, bore, 0.016, 7)
-    K.tube("Barrel", 0.0105, 0.46, 0.53, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.46, 0.53, bore, 0.0105, "barrel", "body", 16)
     K.tube("MagTube", 0.012, 0.12, 0.46, "primary", 16, 0, 0.016)
     K.lathe("MagCap", [(0.46, 0.0125), (0.48, 0.0125), (0.485, 0.008)], "dark", 16, 0, 0.016)
     K.lathe("Pump", [(0.28, 0.020), (0.285, 0.024), (0.42, 0.024), (0.425, 0.020)], "accent", 20, 0, 0.014, "pump")
@@ -115,11 +146,16 @@ def m249_saw(K):
     """Belt-fed squad weapon: box receiver, polymer box mag on left, heat shield, bipod."""
     bore = 0.040
     K.prof("Receiver", [(-0.13, -0.012), (0.17, -0.012), (0.17, 0.084), (-0.13, 0.084)], 0.052, "primary", bevel=0.004, seg=3, chamfer=0.005, chamfer_bot=0.003)
-    K.port("Port", 0.04, 0.03, 0.08, 0.03, 0.026)
+    rc = K.last()
+    K.port(rc, 0.04, 0.03, 0.08, 0.03, 0.026)
+    K.pin("SawPinA", -0.11, 0.01, 0.026, 0.003)
+    K.pin("SawPinB", 0.15, 0.01, 0.026, 0.003)
+    K.pin("SawPinC", 0.15, 0.07, 0.026, 0.003)
+    K.serrations(rc, -0.12, -0.06, 0.0, 0.07, 0.026, 8, 0.001)
     lmg_cover(K, -0.10, 0.12, 0.084, 0.054)
     K.rail("CoverRail", -0.08, 0.10, 0.100, 0.020)
     K.heat_shield("Shield", 0.17, 0.40, bore + 0.004, 0.021, 5)
-    K.tube("Barrel", 0.0105, 0.40, 0.62, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.40, 0.62, bore, 0.0105, "barrel", "body", 16)
     K.flash_hider("Muzzle", 0.62, bore, 0.012, 0.05)
     K.box("CarryHandle", (0.012, 0.10, 0.03), (0.0, 0.25, 0.085), "dark", 0.004)
     K.bipod(0.50, bore - 0.012, 0.16)
@@ -141,7 +177,7 @@ def pkm_heavy(K):
     K.prof("Receiver", [(-0.14, 0.0), (0.16, 0.0), (0.16, 0.082), (-0.12, 0.082), (-0.14, 0.07)], 0.040, "primary", bevel=0.003, chamfer=0.005, chamfer_bot=0.003)
     K.rivets("Rv", [(-0.12, 0.012), (0.14, 0.012), (0.14, 0.07), (-0.10, 0.07)], 0.0202)
     lmg_cover(K, -0.12, 0.12, 0.082, 0.042)
-    K.tube("Barrel", 0.0115, 0.16, 0.64, "barrel", 16, 0, bore)
+    K.barrel("Barrel", 0.16, 0.64, bore, 0.0115, "barrel", "body", 16)
     for i in range(5):
         K.box("Flute%d" % i, (0.024, 0.03, 0.002), (0, 0.20 + i * 0.05, bore + 0.0115), "dark", 0.0)
     K.tube("GasTube", 0.008, 0.16, 0.42, "barrel", 12, 0, bore - 0.022)
@@ -207,7 +243,7 @@ def sniper_longshot(K):
     K.slots(ch, 0.10, 0.29, 0.02, 4, (0.06, 0.025, 0.012))
     K.prof("Action", [(-0.10, 0.03), (0.12, 0.03), (0.12, 0.066), (-0.10, 0.066)], 0.034, "barrel", bevel=0.004, chamfer=0.005, chamfer_bot=0.005)
     K.rail("Rail", -0.10, 0.28, 0.066)
-    K.tube("Barrel", 0.012, 0.30, 0.76, "barrel", 18, 0, bore)
+    K.barrel("Barrel", 0.30, 0.76, bore, 0.012, "barrel", "body", 18)
     for i in range(6):
         K.box("Flute%d" % i, (0.026, 0.05, 0.0015), (0, 0.34 + i * 0.065, bore + 0.012), "dark", 0.0)
     K.muzzle_brake("Brake", 0.76, bore, 0.019, 0.07, "dark", 3)
@@ -238,7 +274,7 @@ def awm_magnum(K):
     K.slots(st, -0.25, -0.13, -0.008, 1, (0.06, 0.09, 0.05))
     K.prof("Action", [(-0.10, 0.03), (0.12, 0.03), (0.12, 0.066), (-0.10, 0.066)], 0.034, "barrel", bevel=0.004, chamfer=0.005, chamfer_bot=0.005)
     K.rail("Rail", -0.10, 0.20, 0.066)
-    K.tube("Barrel", 0.0115, 0.30, 0.70, "barrel", 18, 0, bore)
+    K.barrel("Barrel", 0.30, 0.70, bore, 0.0115, "barrel", "body", 18)
     K.muzzle_brake("Brake", 0.70, bore, 0.016, 0.06, "dark", 2)
     K.box("ButtPad", (0.05, 0.014, 0.15), (0, -0.445, -0.002), "grip", 0.005)
     K.cheek_riser(-0.40, -0.22, 0.070, 0.012, 0.04)
@@ -262,7 +298,7 @@ def barrett_amr(K):
     K.slots(up, 0.14, 0.31, 0.052, 4, (0.06, 0.024, 0.018))
     K.prof("Lower", [(-0.24, -0.02), (0.14, -0.02), (0.14, 0.03), (-0.24, 0.03)], 0.046, "primary", bevel=0.004, chamfer=0.004, chamfer_bot=0.004)
     K.rail("Rail", -0.16, 0.30, 0.080)
-    K.tube("Barrel", 0.0135, 0.32, 0.72, "barrel", 18, 0, bore)
+    K.barrel("Barrel", 0.32, 0.72, bore, 0.0135, "barrel", "body", 18)
     K.prof("ArrowBrake", [(0.72, bore - 0.016), (0.80, bore - 0.02), (0.82, bore), (0.80, bore + 0.02), (0.72, bore + 0.016)], 0.06, "dark", bevel=0.003)
     K.box("BrakePort", (0.062, 0.02, 0.014), (0, 0.765, bore), "dark", 0.0)
     K.prof("Stock", [(-0.24, 0.03), (-0.24, -0.02), (-0.44, -0.04), (-0.46, -0.03), (-0.46, 0.08), (-0.42, 0.09), (-0.26, 0.08)], 0.046, "accent", bevel=0.006, seg=3, chamfer=0.009, chamfer_bot=0.009)
@@ -285,16 +321,33 @@ def kar98k(K):
     bore = 0.040
     K.prof("Stock", [(-0.44, -0.07), (-0.40, -0.075), (-0.16, -0.04), (-0.12, -0.012), (0.42, 0.016), (0.43, 0.040), (0.12, 0.044),
                      (-0.12, 0.042), (-0.30, 0.04), (-0.44, 0.05)], 0.040, "wood", bevel=0.006, seg=3)
+    K.checker("StockChk", [(-0.10, -0.006), (0.06, 0.006), (0.06, 0.034), (-0.10, 0.032)], 0.0200, 0.0042, 0.0009, "wood", "body", margin=0.004)
     K.prof("Action", [(-0.10, 0.03), (0.12, 0.03), (0.12, 0.062), (-0.10, 0.062)], 0.028, "barrel", bevel=0.004, chamfer=0.005, chamfer_bot=0.005)
-    K.tube("Barrel", 0.0095, 0.12, 0.68, "barrel", 16, 0, bore)
-    K.lathe("Band0", [(0.30, 0.016), (0.316, 0.016)], "barrel", 16, 0, 0.03, cap=False)
-    K.lathe("Band1", [(0.40, 0.016), (0.412, 0.016)], "barrel", 16, 0, 0.03, cap=False)
+    ac = K.last()
+    K.cut_slot(ac, 0.07, 0.012, (0.014, 0.03, 0.048), depth=0.012, axis="X", seg=4)
+    K.box("BoltShroud", (0.022, 0.03, 0.022), (0, -0.115, 0.046), "barrel", 0.004, "bolt")
+    K.box("SafetyFlag", (0.004, 0.014, 0.012), (0, -0.125, 0.062), "dark", 0.001, "bolt")
+    K.barrel("Barrel", 0.12, 0.68, bore, 0.0095, "barrel", "body", 20)
+    K.lathe("Band0", [(0.30, 0.016), (0.301, 0.0172), (0.315, 0.0172), (0.316, 0.016)], "barrel", 24, 0, 0.03, cap=False)
+    K.lathe("Band1", [(0.40, 0.016), (0.401, 0.0172), (0.411, 0.0172), (0.412, 0.016)], "barrel", 24, 0, 0.03, cap=False)
+    for yy in (0.308, 0.406):
+        K.screw("BandScrew%d" % int(yy * 1000), (0.0172, yy, 0.030), 0.0026, 0.001, "X", 1, "barrel")
+        K.screw("BandScrewL%d" % int(yy * 1000), (-0.0172, yy, 0.030), 0.0026, 0.001, "X", -1, "barrel")
+    K.tube("CleaningRod", 0.0022, 0.30, 0.665, "barrel", 10, 0, bore - 0.014)
     K.box("ButtPlate", (0.042, 0.008, 0.12), (0, -0.445, -0.012), "barrel", 0.003)
+    for i in range(2):
+        K.screw("ButtScrew%d" % i, (0, -0.449, -0.045 + i * 0.065), 0.003, 0.001, "Y", -1, "barrel")
+    K.sling_loop(-0.36, -0.055, 0.0)
+    K.sling_loop(0.405, 0.012, 0.0)
     K.box("Floorplate", (0.024, 0.08, 0.008), (0, 0.04, -0.008), "barrel", 0.002, "mag")
+    K.screw("FloorScrew", (0, 0.085, -0.0125), 0.003, 0.001, "Z", -1, "barrel", "mag")
     bolt_assembly(K, -0.06, bore + 0.004, 0.04, 0.12)
     K.prof("FSHood", [(0.64, bore + 0.006), (0.67, bore + 0.006), (0.67, bore + 0.03), (0.64, bore + 0.03)], 0.018, "dark", bevel=0.002)
+    K.cut_cyl_y(K.last(), 0.008, 0.63, 0.68, 0, bore + 0.018, 16)
     K.prof("RearLadder", [(0.15, bore + 0.009), (0.20, bore + 0.009), (0.20, bore + 0.026), (0.15, bore + 0.030)], 0.020, "dark", bevel=0.001)
+    K.cut_box(K.last(), (0.008, 0.06, 0.010), (0, 0.175, bore + 0.022))
     K.text_mark("Mark", "K-98 MARKSMAN", (-0.0142, 0.03, 0.045), 0.004, "L")
+    K.text_mark("MarkR", "MOD 98", (0.0142, 0.03, 0.045), 0.004, "R")
     K.trigger_group(-0.095, -0.03)
     for side in (-1, 1):
         K.box("RearEar" + (".001" if side > 0 else ""), (0.004, 0.008, 0.012), (side * 0.006, 0.175, bore + 0.036), "dark", 0.0006)
@@ -351,10 +404,18 @@ def rpg7(K):
     K.box("FrontSight", (0.03, 0.012, 0.01), (sx * 0.5 - 0.004, 0.40, tz + 0.03), "dark", 0.001)
     K.box("FrontPost", (0.003, 0.006, 0.03), (sx, 0.40, tz + 0.044), "dark", 0.0006)
     # warhead (mag group so it drops on reload)
-    K.lathe("WarheadBody", [(0.47, 0.018), (0.50, 0.040), (0.60, 0.044), (0.64, 0.034), (0.70, 0.010), (0.72, 0.004)], "accent", 24, 0, tz, "mag")
-    K.lathe("WarheadTip", [(0.72, 0.004), (0.735, 0.006), (0.74, 0.0)], "barrel", 12, 0, tz, "mag")
-    K.lathe("WarheadBand", [(0.53, 0.0445), (0.55, 0.0445)], "red", 24, 0, tz, "mag", cap=False)
+    K.lathe("WarheadBody", [(0.47, 0.018), (0.50, 0.040), (0.60, 0.044), (0.64, 0.034), (0.70, 0.010), (0.72, 0.004)], "accent", 32, 0, tz, "mag")
+    K.lathe("WarheadTip", [(0.72, 0.004), (0.735, 0.006), (0.74, 0.0)], "barrel", 16, 0, tz, "mag")
+    K.lathe("WarheadBand", [(0.53, 0.0445), (0.55, 0.0445)], "red", 32, 0, tz, "mag", cap=False)
+    K.lathe("WarheadNeck", [(0.475, 0.0205), (0.478, 0.0225), (0.492, 0.0225), (0.495, 0.0205)], "barrel", 24, 0, tz, "mag", cap=False)
+    for i in range(6):
+        a = i * math.tau / 6
+        K.box("WarheadFin%d" % i, (0.0016, 0.05, 0.014), (math.cos(a) * 0.036, 0.545, tz + math.sin(a) * 0.036), "accent", 0.0005, "mag", rot=(a, "Y"))
     K.box("Sling", (0.004, 0.24, 0.004), (0.024, 0.10, tz - 0.026), "grip", 0.001)
+    for yy in (-0.20, 0.30):
+        K.lathe("TubeRib%d" % int(yy * 100), [(yy, 0.0232), (yy + 0.001, 0.0245), (yy + 0.007, 0.0245), (yy + 0.008, 0.0232)], "barrel", 32, 0, tz, cap=False)
+    K.knurl_ring("VenturiKnurl", -0.415, tz, 0.0462, 0.012, 36, "dark")
+    K.sling_loop(0.30, tz - 0.03, 0.0)
     K.text_mark("Mark", "RL-7  PG", (-0.0315, 0.30, tz), 0.008, "L")
     return {"muzzle": (0, 0.74, tz), "rail": (0, 0.0, tz + 0.036), "iron": (sx, 0.40, tz + 0.058),
             "pivots": {"mag": (0, 0.47, tz)}}
@@ -365,17 +426,27 @@ def m79(K):
     """Break-open 40 mm launcher: fat barrel, ladder sight, wood stock with rubber pad."""
     bz = 0.040
     K.prof("Receiver", [(-0.08, 0.004), (0.06, 0.004), (0.06, 0.064), (-0.06, 0.066), (-0.08, 0.05)], 0.046, "barrel", bevel=0.004, seg=3, chamfer=0.005, chamfer_bot=0.003)
-    K.lathe("Barrel", [(0.06, 0.026), (0.40, 0.026), (0.405, 0.024)], "primary", 28, 0, bz)
-    K.tube("Bore", 0.0205, 0.402, 0.406, "dark", 24, 0, bz)
+    rc = K.last()
+    K.cut_slot(rc, 0.06, 0.02, (0, -0.02, 0.066), depth=0.02, axis="Z", seg=5)
+    K.barrel("Barrel", 0.06, 0.405, bz, 0.026, "primary", "body", 32, bore=0.0205)
+    K.lathe("BarrelBand", [(0.36, 0.0268), (0.362, 0.0282), (0.374, 0.0282), (0.376, 0.0268)], "barrel", 32, 0, bz, cap=False)
     K.prof("Forend", [(0.18, -0.002), (0.40, 0.004), (0.40, 0.024), (0.18, 0.024)], 0.048, "wood", bevel=0.007, seg=3, chamfer=0.012, chamfer_bot=0.012)
+    K.checker("ForendChk", [(0.20, 0.002), (0.38, 0.006), (0.38, 0.022), (0.20, 0.022)], 0.0240, 0.0045, 0.0009, "wood", "body", margin=0.004)
     K.stock_fixed("Stock", -0.08, 0.054, 0.24, 0.05, 0.11, 0.04, "wood", 0.04)
     K.pistol_grip("Grip", -0.035, 0.004, 0.06, 0.036, 0.03, 30.0, "wood", fingers=False)
     K.trigger_group(-0.03, 0.004)
     K.box("Latch", (0.008, 0.02, 0.012), (0, -0.04, 0.07), "dark", 0.002)
+    K.pin("HingePin", 0.055, 0.006, 0.023, 0.003, "barrel")
     for side in (-1, 1):
         K.box("LadderPost%d" % side, (0.003, 0.006, 0.03), (side * 0.01, 0.12, bz + 0.04), "dark", 0.0005)
+        K.screw("LadderScrew%d" % side, (side * 0.0115, 0.12, bz + 0.028), 0.002, 0.0008, "X", side, "barrel")
     K.box("RearSight", (0.022, 0.006, 0.003), (0, 0.12, bz + 0.052), "dark", 0.0005)
+    for i in range(4):
+        K.box("LadderTick%d" % i, (0.006, 0.0012, 0.0012), (0.0, 0.12, bz + 0.032 + i * 0.006), "mark", 0.0)
     K.box("FrontPost", (0.004, 0.006, 0.014), (0, 0.38, bz + 0.032), "dark", 0.0006)
+    K.box("FrontBase", (0.010, 0.014, 0.006), (0, 0.38, bz + 0.026), "dark", 0.001)
+    K.sling_loop(-0.20, -0.03, 0.021)
+    K.sling_loop(0.30, 0.0, -0.025)
     K.text_mark("Mark", "THUMPER 40", (0.0262, 0.25, bz), 0.008, "R")
     return {"muzzle": (0, 0.406, bz), "rail": (0, 0.0, 0.066), "iron": (0, 0.38, bz + 0.046)}
 
@@ -389,7 +460,7 @@ def m32(K):
     for i in range(6):
         a = i * math.tau / 6
         K.box("CylFlute%d" % i, (0.006, 0.12, 0.006), (math.cos(a) * 0.058, 0.04, bz + math.sin(a) * 0.058), "dark", 0.001, "mag")
-    K.tube("Barrel", 0.025, 0.125, 0.36, "primary", 24, 0, bz)
+    K.barrel("Barrel", 0.125, 0.36, bz, 0.025, "primary", "body", 24)
     K.tube("BarrelBore", 0.021, 0.358, 0.362, "dark", 20, 0, bz)
     K.rail("TopRail", 0.13, 0.33, bz + 0.025, 0.018)
     K.box("Spine", (0.02, 0.30, 0.016), (0, 0.04, bz + 0.064), "primary", 0.003)
