@@ -560,6 +560,9 @@ func _sample_loco(extra_t: float) -> void:
 	var n := _loco.size()
 	if n == 0:
 		return
+	# A clip fixes how far the feet travel per cycle, so the cycle time has to
+	# come from the ground speed alone.  Scaling it by stride_mult changes the
+	# cadence without changing that travel, which slides the planted feet.
 	var v := maxf(_speed, 0.15)
 	var i := 0
 	while i < n - 1 and v > float(_loco[i + 1][1]):
@@ -569,7 +572,7 @@ func _sample_loco(extra_t: float) -> void:
 	var u := fposmod(_gait_u + extra_t / maxf(0.05, _cycle_len), 1.0)
 	if i >= n - 1:
 		Anim.sample(c0, u * c0.length, _pose_target)
-		_cycle_len = c0.stride() * _leg_scale * stride_mult / v
+		_cycle_len = c0.stride() * _leg_scale / v
 		return
 	var c1 = _loco[i + 1][0]
 	var s1: float = float(_loco[i + 1][1])
@@ -577,7 +580,7 @@ func _sample_loco(extra_t: float) -> void:
 	Anim.sample(c0, u * c0.length, _pose_a)
 	Anim.sample(c1, u * c1.length, _pose_b)
 	Anim.blend(_pose_a, _pose_b, w, _pose_target)
-	_cycle_len = lerpf(c0.stride(), c1.stride(), w) * _leg_scale * stride_mult / v
+	_cycle_len = lerpf(c0.stride(), c1.stride(), w) * _leg_scale / v
 
 
 func _sample_death(extra_t: float) -> void:
