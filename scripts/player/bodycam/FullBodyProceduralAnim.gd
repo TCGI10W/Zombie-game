@@ -56,6 +56,26 @@ const BODY_SHADOW_LAYER := 1 << 19 # layer 20: the rest of the body, shadow only
 @export var arm_reach_limit: float = 0.98
 ## Curl the fingers around a held weapon.  Without it the hands hang open.
 @export var grip_fingers: bool = true
+## How far the upper torso turns to bring the support shoulder forward when a
+## weapon is shouldered (radians, negative = right).  A square stance cannot
+## reach a handguard with the off hand, so the body blades like a real shooter.
+@export var blade_yaw: float = -0.50
+
+@export_group("Weapon hold")
+## Third-person weapon hold.  The owner hands the animator the weapon's own
+## butt / grip / handguard points; the animator shoulders the weapon, then
+## drives both hands onto it with two-bone IK and curls the fingers around it.
+## Off by default, so the first-person body keeps its old arm pose.
+var weapon_hold: bool = false
+## Radians; positive aims up / to the right.  Usually the owner's look angles.
+var weapon_aim_pitch: float = 0.0
+var weapon_aim_yaw: float = 0.0
+## 0..1 low-ready blend (muzzle down and across the body).
+var weapon_low_ready: float = 0.0
+## Weapon space: muzzle is -Z, up is +Y, the shooter's right is +X.
+var weapon_butt_local: Vector3 = Vector3(0.0, 0.03, 0.24)
+var weapon_grip_local: Vector3 = Vector3(0.0, -0.068, 0.02)
+var weapon_guard_local: Vector3 = Vector3(0.0, 0.015, -0.23)
 
 # --- inputs, written by the owner every frame -------------------------------
 var velocity: Vector3 = Vector3.ZERO
@@ -87,6 +107,22 @@ var solved_hand_r: Vector3 = Vector3(-0.155, 1.30, 0.27)
 var solved_hand_l: Vector3 = Vector3(0.075, 1.27, 0.50)
 var solved_chest: Vector3 = Vector3(0.0, 1.3, 0.0)
 var solved_head: Vector3 = Vector3(0.0, 1.6, 0.0)
+## Where the weapon ended up, in skeleton space.  Third-person code puts the
+## gun here; the hands are solved onto it, not the other way round.
+var solved_weapon: Transform3D = Transform3D.IDENTITY
+
+# --- weapon-hold tuning -----------------------------------------------------
+## Where the butt of a shouldered weapon sits, in rest model space.
+const SHOULDER_POCKET := Vector3(-0.118, 1.440, 0.020)
+## Hand frames in weapon space: wrist -> knuckles, and the palm normal.
+const GRIP_FWD := Vector3(0.0, 0.24, -1.0)
+const GRIP_PALM := Vector3(-0.86, 0.04, -0.50)
+const GUARD_FWD := Vector3(0.80, 0.28, -0.45)
+const GUARD_PALM := Vector3(0.25, 0.94, 0.05)
+## Where the weapon axis runs through each curled hand, in hand-bone space
+## (+Y is wrist -> knuckles, the palm faces -Z).
+const GRIP_IN_HAND := Vector3(0.0, 0.070, -0.028)
+const GUARD_IN_HAND := Vector3(0.0, 0.058, -0.040)
 
 # --- smoothed pose parameters ------------------------------------------------
 var _drop: float = 0.0
@@ -105,6 +141,7 @@ var _land: float = 0.0
 var _mantle: float = 0.0
 var _step_phase: float = 0.0
 var _time: float = 0.0
+var _blade: float = 0.0
 
 # --- rest data ---------------------------------------------------------------
 var _b: Dictionary = {}        # bone name -> index
@@ -234,6 +271,10 @@ func _blend(delta: float) -> void:
 	_downed = lerpf(_downed, t_downed, ks)
 	_land = maxf(landing, _land - delta * 3.2)
 	_mantle = clampf(mantle_t, 0.0, 1.0) if mantle_t >= 0.0 else 0.0
+	# Blade the torso only while a weapon is actually being held, and never in
+	# prone (there the chest's own axis points at the ground).
+	var t_blade: float = blade_yaw * (1.0 - t_prone) if (hold_weapon and weapon_hold) else 0.0
+	_blade = lerpf(_blade, t_blade, 1.0 - exp(-8.0 * delta))
 
 	# Hips lag the camera yaw, then a shuffle step re-centres them.
 	var yaw: float = rad_to_deg(facing_yaw)
@@ -377,6 +418,10 @@ func _solve() -> void:
 	var parent_origin: Vector3 = rest_hips.origin
 	var torso_w: Array[float] = [
 		spine_pitch_weights.x, spine_pitch_weights.y, spine_pitch_weights.z, 0.10, 0.12]
+	var spine_sum: float = maxf(spine_pitch_weights.x + spine_pitch_weights.y + spine_pitch_weights.z, 0.001)
+	# In prone the hips already carry the whole body pitch, so the extra
+	# per-vertebra lean would fold the chest into the ground.
+	var torso_lean: float = pitch_total * 0.22 * (1.0 - _prone)
 	var chest_acc: Basis = acc
 	var chest_pos: Vector3 = pos
 	for i in TORSO.size():
@@ -388,15 +433,20 @@ func _solve() -> void:
 		parent_origin = rb.origin
 		var w: float = torso_w[i]
 		var is_head: bool = i >= 3
+		# Blade the spine towards the weapon, then take it straight back out at
+		# the neck so the head keeps looking where the owner looks.
+		var blade_i: float = -_blade if is_head else _blade * torso_w[i] / spine_sum
 		var d_rot: Basis = (
-			Basis(Vector3.UP, aim_yaw_offset * w - (0.0 if is_head else pelvis_yaw * 0.5))
-			* Basis(Vector3.RIGHT, -aim_pitch * 0.55 * w + (0.0 if is_head else pitch_total * 0.22))
+			Basis(Vector3.UP, blade_i + aim_yaw_offset * w - (0.0 if is_head else pelvis_yaw * 0.5))
+			* Basis(Vector3.RIGHT, -aim_pitch * 0.55 * w + (0.0 if is_head else torso_lean))
 			* Basis(Vector3.BACK, (0.0 if is_head else lean * lean_angle * w)))
 		acc = acc * d_rot
 		skeleton.set_bone_global_pose(bi, Transform3D(acc * rb.basis, pos))
 		if i == 2:
 			chest_acc = acc
 			chest_pos = pos
+		elif i == 4:
+			solved_head = pos
 
 	# --- legs ---------------------------------------------------------------
 	for i in 2:
@@ -416,37 +466,61 @@ func _solve() -> void:
 	# --- arms ---------------------------------------------------------------
 	var uc_i: int = _b.get("UpperChest", -1)
 	var uc_origin: Vector3 = (_rest[uc_i] as Transform3D).origin if uc_i >= 0 else Vector3.ZERO
+	var holding: bool = hold_weapon and weapon_hold
+	var a_shoulder: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var a_target: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var a_hand: Array[Basis] = [Basis.IDENTITY, Basis.IDENTITY]
 	for i in 2:
 		var side2: String = "Left" if i == 0 else "Right"
 		var sh_i: int = _b.get(side2 + "Shoulder", -1)
 		var au_i: int = _b.get(side2 + "UpperArm", -1)
-		var al_i: int = _b.get(side2 + "LowerArm", -1)
-		var ah_i: int = _b.get(side2 + "Hand", -1)
-		if sh_i < 0 or au_i < 0 or al_i < 0 or ah_i < 0 or uc_i < 0:
+		if sh_i < 0 or au_i < 0 or uc_i < 0:
 			continue
 		var sh_rest: Transform3D = _rest[sh_i]
 		var sh_pos: Vector3 = chest_pos + chest_acc * (sh_rest.origin - uc_origin)
 		skeleton.set_bone_global_pose(sh_i, Transform3D(chest_acc * sh_rest.basis, sh_pos))
 		var arm_rest: Transform3D = _rest[au_i]
-		var shoulder: Vector3 = sh_pos + chest_acc * (arm_rest.origin - sh_rest.origin)
+		a_shoulder[i] = sh_pos + chest_acc * (arm_rest.origin - sh_rest.origin)
+		if holding:
+			continue
 		var want: Vector3 = hand_l_target if i == 0 else hand_r_target
 		if not hold_weapon:
-			want = shoulder + Vector3(0.10 if i == 0 else -0.10, -0.46, 0.10)
-		var target: Vector3 = chest_pos + chest_acc * (want - uc_origin)
+			want = a_shoulder[i] + Vector3(0.10 if i == 0 else -0.10, -0.46, 0.10)
+		a_target[i] = chest_pos + chest_acc * (want - uc_origin)
+	if holding:
+		_solve_weapon_hold(chest_pos, chest_acc, uc_origin, a_shoulder, a_target, a_hand)
+	for i in 2:
+		var side3: String = "Left" if i == 0 else "Right"
+		var au2_i: int = _b.get(side3 + "UpperArm", -1)
+		var al_i: int = _b.get(side3 + "LowerArm", -1)
+		var ah_i: int = _b.get(side3 + "Hand", -1)
+		if au2_i < 0 or al_i < 0 or ah_i < 0:
+			continue
+		var shoulder: Vector3 = a_shoulder[i]
+		var target: Vector3 = a_target[i]
+		var sgn2: float = 1.0 if i == 0 else -1.0
+		# Elbows hang down and out; in prone they splay sideways along the ground.
+		var pole2: Vector3 = Vector3(sgn2 * 0.55, -1.0, -0.30).lerp(
+			Vector3(sgn2 * 1.0, -0.12, -0.45), _prone)
+		# Anything out of reach is pulled in rather than letting the shoulder
+		# stretch: a hand that drifts a little reads far better than a broken
+		# shoulder.  The weapon itself is already kept inside both arms' reach by
+		# _solve_weapon_hold, so this only ever bites on the unarmed pose.
+		var reach: float = (_a1 + _a2) * arm_reach_limit
+		var dv: Vector3 = target - shoulder
+		if dv.length() > reach:
+			target = shoulder + dv.normalized() * reach
 		if i == 0:
 			solved_hand_l = target
 		else:
 			solved_hand_r = target
 		solved_chest = chest_pos
-		var sgn2: float = 1.0 if i == 0 else -1.0
-		var pole2 := Vector3(sgn2 * 0.55, -1.0, -0.30)
-		var reach: float = (_a1 + _a2) * arm_reach_limit
-		var dv: Vector3 = target - shoulder
-		if dv.length() > reach:
-			shoulder = target - dv.normalized() * reach
 		var elbow: Vector3 = _solve_joint(shoulder, target, _a1, _a2, pole2)
-		_pose_limb(au_i, al_i, ah_i, shoulder, elbow, target, pole2)
-		skeleton.set_bone_global_pose(ah_i, Transform3D(chest_acc * (_rest[ah_i] as Transform3D).basis, target))
+		_pose_limb(au2_i, al_i, ah_i, shoulder, elbow, target, pole2)
+		if holding:
+			skeleton.set_bone_global_pose(ah_i, Transform3D(a_hand[i], target))
+		else:
+			skeleton.set_bone_global_pose(ah_i, Transform3D(chest_acc * (_rest[ah_i] as Transform3D).basis, target))
 
 	# --- footfalls ----------------------------------------------------------
 	if grip_fingers and hold_weapon:
@@ -465,36 +539,88 @@ func _solve() -> void:
 		_step_phase = cur
 
 
-## Curl every finger around the held weapon.  The angles are the ones
-## SkinRigAdapter poses on its joint proxies; they are re-expressed here as
-## skeleton-local rotations so the animator can drive the bones itself.
+## Curl every finger around the held weapon.  The rig's hand bone runs +Y from
+## the wrist to the knuckles with the palm facing -Z, so a finger curls with a
+## negative rotation about its parent's local X, and the thumb opposes with a
+## rotation about the hand's Y (mirrored for the right hand).
 func _grip_fingers() -> void:
-	var conv := Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1))
 	for side in [["Left", 1.0], ["Right", -1.0]]:
 		var pre: String = side[0]
 		var sgn: float = side[1]
 		if _b.get(pre + "Hand", -1) < 0:
 			continue
 		for fn in ["Index", "Middle", "Ring", "Little"]:
-			_set_proxy_rot(_b.get(pre + fn + "Proximal", -1), Vector3(0.0, 0.0, sgn * 0.58), conv)
-			_set_proxy_rot(_b.get(pre + fn + "Intermediate", -1), Vector3(0.0, 0.0, sgn * 0.68), conv)
-			_set_proxy_rot(_b.get(pre + fn + "Distal", -1), Vector3(0.0, 0.0, sgn * 0.48), conv)
-		_set_proxy_rot(_b.get(pre + "ThumbMetacarpal", -1), Vector3(-0.22, -sgn * 0.68, sgn * 0.42), conv)
-		_set_proxy_rot(_b.get(pre + "ThumbProximal", -1), Vector3(-0.18, -sgn * 0.32, sgn * 0.48), conv)
+			_curl_bone(_b.get(pre + fn + "Proximal", -1), 1.05)
+			_curl_bone(_b.get(pre + fn + "Intermediate", -1), 1.30)
+			_curl_bone(_b.get(pre + fn + "Distal", -1), 0.80)
+		_curl_bone(_b.get(pre + "ThumbMetacarpal", -1), -sgn * 0.55, Vector3.UP)
+		_curl_bone(_b.get(pre + "ThumbProximal", -1), 0.55)
+		_curl_bone(_b.get(pre + "ThumbDistal", -1), 0.60)
 
 
-## Applies a SkinRigAdapter proxy rotation (a rotation in the converted proxy
-## frame) as the equivalent bone-local pose rotation on the skeleton.
-func _set_proxy_rot(i: int, euler: Vector3, conv: Basis) -> void:
+## Rotates a finger bone by `angle` about `axis`, expressed in its parent's
+## frame (the hand, or the previous finger segment).  set_bone_pose_rotation
+## replaces the rest rotation, so the rest basis is folded in here.
+func _curl_bone(i: int, angle: float, axis: Vector3 = Vector3.RIGHT) -> void:
 	if i < 0:
 		return
-	var par: int = skeleton.get_bone_parent(i)
-	if par < 0:
-		return
-	var r_par: Basis = conv * (_rest[par] as Transform3D).basis.orthonormalized()
-	var r_i: Basis = conv * (_rest[i] as Transform3D).basis.orthonormalized()
-	var r: Basis = Basis.from_euler(euler, EULER_ORDER_YXZ)
-	skeleton.set_bone_pose_rotation(i, (r_par.inverse() * r * r_i).orthonormalized().get_rotation_quaternion())
+	var rb: Basis = skeleton.get_bone_rest(i).basis
+	skeleton.set_bone_pose_rotation(i, (Basis(axis, -angle) * rb).get_rotation_quaternion())
+
+
+## Shoulders the weapon and puts both hands on it.
+##
+## The weapon is anchored to the body (butt in the right shoulder pocket, so it
+## pivots there as the aim moves) and the hands are then driven onto the
+## weapon's own grip / handguard points.  If an arm cannot reach, the weapon
+## slides towards the shoulder instead of the shoulder stretching.
+func _solve_weapon_hold(chest_pos: Vector3, chest_acc: Basis, uc_origin: Vector3,
+		shoulder: Array[Vector3], target: Array[Vector3], hand: Array[Basis]) -> void:
+	var low: float = clampf(weapon_low_ready, 0.0, 1.0)
+	# Weapon forward is -Z; the model faces +Z, hence the half turn.
+	var gb: Basis = (Basis(Vector3.UP, PI + weapon_aim_yaw + low * 0.42)
+		* Basis(Vector3.RIGHT, weapon_aim_pitch - low * 0.50))
+	var origin: Vector3 = chest_pos + chest_acc * (SHOULDER_POCKET - uc_origin) - gb * weapon_butt_local
+	if _prone > 0.001:
+		# Prone: the weapon lies along the ground in front of the shoulders, its
+		# pistol grip level with them, so the magazine just clears the floor.
+		var sh_mid: Vector3 = (shoulder[0] + shoulder[1]) * 0.5
+		var prone_o := Vector3(sh_mid.x - 0.045,
+			sh_mid.y - weapon_grip_local.y + 0.02, sh_mid.z + 0.20)
+		origin = origin.lerp(prone_o, _prone)
+	var loc: Array[Vector3] = [weapon_guard_local, weapon_grip_local]
+	var in_hand: Array[Vector3] = [GUARD_IN_HAND, GRIP_IN_HAND]
+	var fwd: Array[Vector3] = [GUARD_FWD, GRIP_FWD]
+	var palm: Array[Vector3] = [GUARD_PALM, GRIP_PALM]
+	for i in 2:
+		hand[i] = _hand_frame(gb * fwd[i], gb * palm[i])
+		target[i] = origin + gb * loc[i] - hand[i] * in_hand[i]
+	var reach: float = (_a1 + _a2) * arm_reach_limit
+	for _pass in 2:
+		var shift := Vector3.ZERO
+		for i in 2:
+			var d: Vector3 = target[i] + shift - shoulder[i]
+			var l: float = d.length()
+			if l > reach:
+				shift += shoulder[i] + d / l * reach - (target[i] + shift)
+		if shift == Vector3.ZERO:
+			break
+		origin += shift
+		for i in 2:
+			target[i] += shift
+	solved_weapon = Transform3D(gb, origin)
+
+
+## Hand bone basis from the direction the wrist -> knuckles should run and the
+## direction the palm should face.  +Y is the finger direction and the palm
+## normal is -Z, which is true for both hands on this rig.
+func _hand_frame(fwd: Vector3, palm: Vector3) -> Basis:
+	var y: Vector3 = fwd.normalized()
+	var z: Vector3 = palm - y * palm.dot(y)
+	if z.length_squared() < 0.000001:
+		z = Vector3.UP - y * y.y
+	z = -z.normalized()
+	return Basis(y.cross(z), y, z)
 
 
 func _ankle_height() -> float:

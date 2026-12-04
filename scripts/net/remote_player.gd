@@ -10,6 +10,24 @@ const MODEL := "res://godot_characters/tactical_operator.glb"
 const FALLBACK_MODEL := "res://assets/models/player_survivor.glb"
 const REVIVE_TIME := 3.0
 const GUN_LENGTH := {"pistol": 0.24, "revolver": 0.3, "smg": 0.5, "rifle": 0.86, "shotgun": 0.9, "lmg": 1.0, "sniper": 1.1, "volt": 0.62, "knife": 0.16}
+## Where the third-person hands hold a weapon, as fractions of the built gun's
+## own bounding box (z runs muzzle -> butt, y runs bottom -> top).  Index 0 is
+## the butt that goes in the shoulder pocket, 1 the pistol grip for the right
+## hand, 2 the handguard the left hand cups.  Per weapon class, because a
+## pistol has no handguard and no stock.
+const GUN_HOLD := {
+	"pistol": [0.60, 0.90, 0.30, 0.55, 0.24, 0.42],
+	"smg": [0.55, 0.90, 0.26, 0.72, 0.72, 0.36],
+	"shotgun": [0.55, 0.92, 0.30, 0.70, 0.66, 0.36],
+	"lmg": [0.55, 0.95, 0.30, 0.72, 0.72, 0.36],
+	"sniper": [0.55, 0.95, 0.30, 0.70, 0.72, 0.36],
+	"br": [0.55, 0.95, 0.30, 0.70, 0.72, 0.36],
+	"launcher": [0.60, 0.95, 0.30, 0.70, 0.72, 0.36],
+	"special": [0.55, 0.92, 0.30, 0.72, 0.72, 0.36],
+	"wonder": [0.55, 0.92, 0.30, 0.72, 0.72, 0.36],
+	"knife": [0.50, 0.60, 0.50, 0.45, 0.50, 0.45],
+}
+const GUN_HOLD_DEFAULT := [0.55, 1.0, 0.30, 0.72, 0.72, 0.36]
 
 var peer_id: int = 0
 var display_name: String = ""
@@ -55,6 +73,9 @@ var nameplate: Label3D
 var fire_audio: AudioStreamPlayer3D
 var _yaw_rate: float = 0.0
 var _prev_yaw: float = 0.0
+## Smoothed 0..1 blend that drops the shouldered weapon to a low ready while
+## sprinting, so the gun does not snap when the speed crosses the threshold.
+var _low_ready: float = 0.0
 var _flash_t: float = 0.0
 var _last_sfx_t: float = 0.0
 var _team_badge: MeshInstance3D
@@ -133,6 +154,8 @@ func _ready() -> void:
 			add_child(body_anim)
 			# Driven explicitly from _process, after the network state is applied.
 			body_anim.set_physics_process(false)
+			# The animator shoulders the gun and puts both hands on it.
+			body_anim.weapon_hold = true
 			_hurtboxes = HitboxRig.attach_humanoid(self, _build_hitbox_anchors(_skeleton), false)
 		if GameState.is_pvp():
 			SkinRigAdapter.tint_operator_holo(inst, color)
@@ -235,6 +258,34 @@ func _set_gun_shape(w_id: String) -> void:
 		return
 	var mpos: Vector3 = WeaponRigBuilder.build_world_gun(_gun_vis, w_id)
 	muzzle.position = mpos
+	_update_gun_hold(w_id)
+
+
+## Measures the built gun and tells the body animator where its butt, pistol
+## grip and handguard sit, so the animator can shoulder the gun and drive both
+## hands onto it.
+func _update_gun_hold(w_id: String) -> void:
+	if body_anim == null or _gun_vis == null:
+		return
+	var ab := AABB()
+	var first := true
+	var inv: Transform3D = _gun_vis.global_transform.affine_inverse()
+	for mi in _gun_vis.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if not m.is_visible_in_tree() or m.mesh == null:
+			continue
+		var a: AABB = (inv * m.global_transform) * m.get_aabb()
+		ab = a if first else ab.merge(a)
+		first = false
+	if first:
+		return
+	var cfg: Dictionary = GameState.WEAPONS.get(w_id, {})
+	var hold: Array = GUN_HOLD.get(String(cfg.get("class", "")), GUN_HOLD_DEFAULT)
+	var lo: Vector3 = ab.position
+	var sz: Vector3 = ab.size
+	body_anim.weapon_butt_local = Vector3(0.0, lo.y + sz.y * float(hold[0]), lo.z + sz.z * float(hold[1]))
+	body_anim.weapon_grip_local = Vector3(0.0, lo.y + sz.y * float(hold[2]), lo.z + sz.z * float(hold[3]))
+	body_anim.weapon_guard_local = Vector3(0.0, lo.y + sz.y * float(hold[4]), lo.z + sz.z * float(hold[5]))
 
 
 # ---------------------------------------------------------------------------
@@ -500,14 +551,18 @@ func _process(delta: float) -> void:
 		body_anim.stance = FullBodyProceduralAnim.Stance.STAND
 	body_anim.update_body(delta)
 
-	# The weapon rides the hand the animator actually solved, and the aim lives
-	# in the spine/shoulders (see body_anim) rather than being stamped onto
-	# Chest and Head every frame.
+	# The weapon is shouldered by the animator and the hands are solved onto its
+	# grip and handguard (see FullBodyProceduralAnim._solve_weapon_hold), so the
+	# gun rides the body rather than floating wherever a hand happens to be.
 	gun.visible = not is_dead and not is_downed
 	if gun.visible:
+		body_anim.weapon_aim_pitch = body_anim.aim_pitch
+		var low_target: float = clampf((ground - 4.6) / 2.4, 0.0, 1.0) if not prone else 0.0
+		_low_ready = lerpf(_low_ready, low_target, 1.0 - exp(-9.0 * delta))
+		body_anim.weapon_low_ready = _low_ready
+		body_anim.solve_now()
 		var sk_xf: Transform3D = global_transform.affine_inverse() * _skeleton.global_transform
-		gun.position = sk_xf * body_anim.solved_hand_r
-		gun.rotation = Vector3(clampf(pitch, -1.2, 1.2), 0.0, 0.0)
+		gun.transform = sk_xf * body_anim.solved_weapon
 
 
 # A teammate's flashlight: a beam from their head, where they look
