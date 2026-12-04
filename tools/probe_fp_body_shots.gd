@@ -84,6 +84,16 @@ func _pitch(deg: float) -> void:
 	(p.get("head_pivot") as Node3D).rotation.x = deg_to_rad(deg)
 
 
+## Crouch is a toggle, so an earlier tag can leave the player squatting.
+func _ensure_standing() -> void:
+	if not bool(p.get("is_crouching")):
+		return
+	Input.action_press("crouch")
+	await _frames(3)
+	Input.action_release("crouch")
+	await _secs(0.7)
+
+
 func _body_tri() -> void:
 	var fb: Node = p.get("fp_body")
 	if fb == null:
@@ -200,6 +210,8 @@ func _run() -> void:
 		await _secs(1.0)
 
 	if _want("reload"):
+		_use_main()
+		await _ensure_standing()
 		_pitch(-8.0)
 		await _secs(0.4)
 		var mags: Dictionary = p.get("mag_ammo")
@@ -207,9 +219,13 @@ func _run() -> void:
 		mags[wid] = 0
 		p.call("_start_reload")
 		var rt := float(p.get("reload_total"))
-		print("RELOAD total=%.2f" % rt)
+		print("RELOAD total=%.2f crouch=%s" % [rt, p.get("is_crouching")])
 		await _secs(rt * 0.24)
 		await _grab("reload_24")
+		_spec_rel(Vector3(1.3, 1.25, -0.9), 1.15, 50.0)
+		await _frames(2)
+		await _grab("reload_24_ext")
+		_use_main()
 		await _secs(rt * 0.20)
 		await _grab("reload_44")
 		await _secs(rt * 0.22)
