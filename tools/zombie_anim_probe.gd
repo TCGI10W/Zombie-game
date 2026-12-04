@@ -73,6 +73,7 @@ func _run() -> void:
 		await _drive(path)
 
 	await _hitbox_test()
+	await _sync_test()
 	await _ragdoll_test()
 	await _hound_test()
 
@@ -210,6 +211,108 @@ func _drive(path: String) -> void:
 	for i in 30:
 		rig.advance(1.0 / 144.0)
 		_check_nodes(rig, "advance")
+	_foot_test(rig, path.get_file())
+	holder.queue_free()
+	await process_frame
+
+
+# The zombie root is moved by the game, so a planted foot has to travel
+# backwards in model space at exactly the body speed; anything slower is the
+# foot dragging along the ground. The ankle also has to stay above y=0 or the
+# foot mesh is inside the floor.
+func _foot_test(rig, tag: String) -> void:
+	var feet: Array = [rig.nodes["FootL"], rig.nodes["FootR"]]
+	var as_is := _foot_run(rig, feet)
+	print("   feet        stride_mult=%.2f stance=%d worst slide=%.4f m/frame worst sink=%.3f m"
+		% [rig.stride_mult, as_is["stance"], as_is["slide"], as_is["sink"]])
+	for spd in as_is["per_speed"]:
+		print("      %4.1f m/s  mean foot speed=%.2f  worst slide=%.4f" % [spd[0], spd[1], spd[2]])
+	if as_is["sink"] > 0.03:
+		_fail("%s: a foot went %.3f m below the floor" % [tag, as_is["sink"]])
+	# stride_mult only scales the gait cycle in time, so it is exactly the
+	# amount by which the feet fail to keep up with the body.
+	var mult: float = rig.stride_mult
+	rig.stride_mult = 1.0
+	var fixed := _foot_run(rig, feet)
+	rig.stride_mult = mult
+	print("   feet        stride_mult=1.00 (same run) worst slide=%.4f m/frame" % fixed["slide"])
+	for spd in fixed["per_speed"]:
+		print("      %4.1f m/s  mean foot speed=%.2f  worst slide=%.4f" % [spd[0], spd[1], spd[2]])
+
+
+func _foot_run(rig, feet: Array) -> Dictionary:
+	var worst_sink := 0.0
+	var worst_slide := 0.0
+	var stance := 0
+	var per_speed: Array = []
+	for spd in [1.2, 2.8, 4.0, 5.6]:
+		rig._state = ""
+		var mode := "walk" if spd < 3.9 else "run"
+		var prev_z := [0.0, 0.0]
+		var prev_c := [0.0, 0.0]
+		var spd_slide := 0.0
+		var spd_sum := 0.0
+		var spd_n := 0
+		for i in 150:
+			rig.update(DT, mode, spd, {"vel": Vector3(0.0, 0.0, -spd)})
+			for f in 2:
+				var c: float = rig._pose_cur[ZombieRigScript.OFF_CONTACT[f]]
+				var p: Vector3 = (feet[f] as Node3D).global_position
+				worst_sink = maxf(worst_sink, -p.y)
+				if i > 20 and c >= 0.5 and prev_c[f] >= 0.5:
+					var dz: float = p.z - prev_z[f]
+					spd_slide = maxf(spd_slide, absf(dz - spd * DT))
+					spd_sum += dz / DT
+					spd_n += 1
+					stance += 1
+				prev_z[f] = p.z
+				prev_c[f] = c
+		worst_slide = maxf(worst_slide, spd_slide)
+		per_speed.append([spd, spd_sum / maxf(1.0, float(spd_n)), spd_slide])
+	return {"sink": worst_sink, "slide": worst_slide, "stance": stance, "per_speed": per_speed}
+
+
+# The adapter throttles distant zombies. Prove what it actually does: count the
+# frames on which the Skeleton3D pose changed, at three camera distances.
+func _sync_test() -> void:
+	print("-- pose sync test")
+	var packed: PackedScene = load(MODELS[0])
+	var inst := packed.instantiate()
+	var holder := Node3D.new()
+	root.add_child(holder)
+	holder.add_child(inst)
+	var proxies = SkinRigAdapterScript.attach(inst)
+	var rig = ZombieRigScript.new()
+	if not rig.bind(proxies if proxies else inst):
+		_fail("sync test: bind failed")
+		return
+	var adapter: Node = null
+	for n in holder.find_children("*", "", true, false):
+		if n.get_script() == SkinRigAdapterScript:
+			adapter = n
+			break
+	if adapter == null:
+		_fail("sync test: adapter node not found")
+		return
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.current = true
+	for d in [5.0, 45.0, 70.0]:
+		cam.global_position = Vector3(0.0, 1.4, -d)
+		var prev := Quaternion.IDENTITY
+		var changed := 0
+		var frames := 60
+		for i in frames:
+			rig.update(DT, "walk", 2.0, {"vel": Vector3(0.0, 0.0, -2.0)})
+			await process_frame
+			var q: Quaternion = (adapter as SkinRigAdapter).skel.get_bone_pose_rotation(0)
+			if i > 0 and not q.is_equal_approx(prev):
+				changed += 1
+			prev = q
+		var expect := 59 if d < 40.0 else (30 if d < 60.0 else 20)
+		print("   camera %4.0f m: skeleton pose changed on %d/%d frames (expected ~%d)" % [d, changed, frames - 1, expect])
+		if d < 40.0 and changed < 59:
+			_fail("near camera: pose only updated on %d of %d frames" % [changed, frames - 1])
 	holder.queue_free()
 	await process_frame
 
