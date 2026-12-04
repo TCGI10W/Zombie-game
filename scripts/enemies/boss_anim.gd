@@ -927,9 +927,10 @@ func _update_attack(delta: float) -> void:
 	match _attack_kind:
 		ATTACK_SLAM:
 			tl = Basis.from_euler(Vector3(-0.42 * w + 0.62 * s, 0.0, 0.0))
-			# the wind-up has to clear the resting arm pose and reach overhead
-			al = Basis.from_euler(Vector3(3.20 * w + 1.45 * s, 0.0, 0.25 * w))
-			ar = Basis.from_euler(Vector3(3.20 * w + 1.45 * s, 0.0, -0.25 * w))
+			# arm pitch is relative to the chest, so the chest pitch is added on
+			# top: wind-up = arms overhead, strike = hands smashed into the ground
+			al = Basis.from_euler(Vector3(3.20 * w + 0.25 * s, 0.0, 0.25 * w))
+			ar = Basis.from_euler(Vector3(3.20 * w + 0.25 * s, 0.0, -0.25 * w))
 			hd = Basis.from_euler(Vector3(-0.25 * w + 0.35 * s, 0.0, 0.0))
 			root_off = Vector3(0.0, 0.06 * w - 0.16 * s, -0.14 * s)
 			root_b = Basis.from_euler(Vector3(-0.12 * w + 0.22 * s, 0.0, 0.0))
@@ -950,27 +951,28 @@ func _update_attack(delta: float) -> void:
 			hd = Basis.from_euler(Vector3(0.0, -0.3 * sd * w + 0.35 * sd * s, 0.0))
 		ATTACK_LUNGE:
 			tl = Basis.from_euler(Vector3(-0.25 * w + 0.50 * s, 0.0, 0.0))
-			al = Basis.from_euler(Vector3(1.35 * w + 1.25 * s, 0.0, 0.20 * w))
-			ar = Basis.from_euler(Vector3(1.35 * w + 1.25 * s, 0.0, -0.20 * w))
+			al = Basis.from_euler(Vector3(1.95 * w + 0.55 * s, 0.0, 0.20 * w))
+			ar = Basis.from_euler(Vector3(1.95 * w + 0.55 * s, 0.0, -0.20 * w))
 			hd = Basis.from_euler(Vector3(-0.20 * w + 0.10 * s, 0.0, 0.0))
 			root_off = Vector3(0.0, 0.02 * w - 0.10 * s, -0.22 * s)
 			root_b = Basis.from_euler(Vector3(-0.08 * w + 0.18 * s, 0.0, 0.0))
 		ATTACK_AIM:
-			tl = Basis.from_euler(Vector3(-0.08 * w + 0.10 * s, 0.0, 0.0))
-			ar = Basis.from_euler(Vector3(0.30 * w - 0.35 * s, 0.0, 0.0))
-			al = Basis.from_euler(Vector3(0.18 * w - 0.15 * s, 0.0, 0.0))
+			tl = Basis.from_euler(Vector3(-0.14 * w - 0.16 * s, 0.0, 0.0))
+			ar = Basis.from_euler(Vector3(0.55 * w + 0.40 * s, 0.0, 0.0))
+			al = Basis.from_euler(Vector3(0.25 * w + 0.15 * s, 0.0, 0.0))
 			hd = Basis.from_euler(Vector3(0.10 * w, 0.0, 0.0))
-			root_off = Vector3(0.0, 0.0, 0.04 * s)
+			root_off = Vector3(0.0, 0.0, 0.10 * s)
+			root_b = Basis.from_euler(Vector3(-0.06 * w - 0.10 * s, 0.0, 0.0))
 	if torso:
-		torso.transform = torso.transform * Transform3D(tl, Vector3.ZERO)
+		torso.transform = Transform3D(tl * torso.transform.basis, torso.transform.origin)
 	if arm_l:
-		arm_l.transform = arm_l.transform * Transform3D(al, Vector3.ZERO)
+		arm_l.transform = Transform3D(al * arm_l.transform.basis, arm_l.transform.origin)
 	if arm_r:
-		arm_r.transform = arm_r.transform * Transform3D(ar, Vector3.ZERO)
+		arm_r.transform = Transform3D(ar * arm_r.transform.basis, arm_r.transform.origin)
 	if head:
-		head.transform = head.transform * Transform3D(hd, Vector3.ZERO)
+		head.transform = Transform3D(hd * head.transform.basis, head.transform.origin)
 	if root:
-		var rb := root.transform.basis * root_b
+		var rb := root_b * root.transform.basis
 		root.transform = Transform3D(rb, root.transform.origin + root_off)
 	if _attack_t >= 1.0:
 		_attack_t = -1.0
@@ -993,20 +995,22 @@ func _update_stagger(delta: float) -> void:
 	if torso:
 		var b := Basis.from_euler(Vector3(-0.42 * kick * back * str + 0.10 * env * str,
 			0.30 * side * kick * str, 0.22 * side * env * str))
-		torso.transform = torso.transform * Transform3D(b, Vector3.ZERO)
+		torso.transform = Transform3D(b * torso.transform.basis, torso.transform.origin)
 	if head:
-		head.transform = head.transform * Transform3D(
-			Basis.from_euler(Vector3(-0.35 * kick * back * str, 0.25 * side * kick * str, 0.0)), Vector3.ZERO)
+		head.transform = Transform3D(
+			Basis.from_euler(Vector3(-0.35 * kick * back * str, 0.25 * side * kick * str, 0.0)) * head.transform.basis,
+			head.transform.origin)
 	for i in 2:
 		var apiv: Node3D = nodes.get(ARM_NAMES[i])
 		if apiv == null:
 			continue
 		var s := 1.0 if i == 0 else -1.0
-		apiv.transform = apiv.transform * Transform3D(
-			Basis.from_euler(Vector3(0.55 * kick * str, 0.0, -0.45 * s * kick * str)), Vector3.ZERO)
+		apiv.transform = Transform3D(
+			Basis.from_euler(Vector3(0.55 * kick * str, 0.0, -0.45 * s * kick * str)) * apiv.transform.basis,
+			apiv.transform.origin)
 	if root:
 		var off := Vector3(side * 0.05 * env * str, -0.06 * kick * str, 0.14 * back * env * str)
-		var rb := root.transform.basis * Basis.from_euler(Vector3(-0.10 * kick * back * str, 0.0, 0.06 * side * env * str))
+		var rb := Basis.from_euler(Vector3(-0.10 * kick * back * str, 0.0, 0.06 * side * env * str)) * root.transform.basis
 		root.transform = Transform3D(rb, root.transform.origin + off)
 	# one corrective step back on the hit side
 	if not _stagger_stepped and t > 0.12:
