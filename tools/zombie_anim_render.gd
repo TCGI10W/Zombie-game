@@ -15,6 +15,14 @@ const DT := 1.0 / 60.0
 const CELL := 384
 const COLS := 5
 
+# One 3/4 view hides cross-body twisting and floor penetration, so every state
+# is also shot head-on and from the side.
+const VIEWS := [
+	{"tag": "", "pos": Vector3(2.3, 1.25, -3.3), "look": Vector3(0.0, 0.92, 0.0)},
+	{"tag": "_front", "pos": Vector3(0.0, 1.25, -3.95), "look": Vector3(0.0, 0.92, 0.0)},
+	{"tag": "_side", "pos": Vector3(3.95, 1.25, 0.0), "look": Vector3(0.0, 0.92, 0.0)},
+]
+
 # label, mode, speed, frames, extras
 const SHOTS := [
 	{"label": "idle_a", "mode": "idle", "speed": 0.0, "frames": 90, "variant": 0},
@@ -48,6 +56,7 @@ const SHOTS := [
 ]
 
 var _out_dir := "user://zombie_anim_shots"
+var _model: Node3D = null
 
 
 func _init() -> void:
@@ -108,6 +117,7 @@ func _run() -> void:
 
 	var packed: PackedScene = load(MODEL)
 	var inst := packed.instantiate()
+	_model = inst
 	scene.add_child(inst)
 	var proxies = SkinRigAdapterScript.attach(inst)
 	var rig = ZombieRigScript.new()
@@ -119,45 +129,61 @@ func _run() -> void:
 	await physics_frame
 	await physics_frame
 
-	var shots: Array[Image] = []
-	var labels: Array[String] = []
+	var per_view := {}
+	for v in VIEWS:
+		per_view[v["tag"]] = [] as Array[Image]
+
 	for i in SHOTS.size():
 		var s: Dictionary = SHOTS[i]
 		_pose(rig, s)
-		for k in 3:
-			await process_frame
-		await RenderingServer.frame_post_draw
-		var img := root.get_texture().get_image()
-		if img == null:
-			push_error("no viewport image for %s" % s["label"])
-			continue
-		img.convert(Image.FORMAT_RGB8)
-		img.save_png("%s/%02d_%s.png" % [_out_dir, i, String(s["label"]).replace(" ", "_").replace("(", "").replace(")", "")])
-		shots.append(img)
-		labels.append(String(s["label"]))
+		for v in VIEWS:
+			cam.position = v["pos"]
+			cam.look_at(v["look"], Vector3.UP)
+			for k in 2:
+				await process_frame
+			await RenderingServer.frame_post_draw
+			var img := root.get_texture().get_image()
+			if img == null:
+				push_error("no viewport image for %s" % s["label"])
+				continue
+			img.convert(Image.FORMAT_RGB8)
+			var safe := String(s["label"]).replace(" ", "_").replace("(", "").replace(")", "")
+			img.save_png("%s/%02d_%s%s.png" % [_out_dir, i, safe, v["tag"]])
+			per_view[v["tag"]].append(_square(img))
 		print("shot %2d  %s" % [i, s["label"]])
 
-	# contact sheet
-	var rows := int(ceil(float(shots.size()) / float(COLS)))
-	var sheet := Image.create(COLS * CELL, rows * CELL, false, Image.FORMAT_RGB8)
-	sheet.fill(Color(0.1, 0.1, 0.12))
-	for i in shots.size():
-		var img: Image = shots[i]
-		if img.get_width() != CELL or img.get_height() != CELL:
-			img.resize(CELL, CELL, Image.INTERPOLATE_LANCZOS)
-		var cx := (i % COLS) * CELL
-		var cy := (i / COLS) * CELL
-		sheet.blit_rect(img, Rect2i(0, 0, CELL, CELL), Vector2i(cx, cy))
-	var sheet_path := "%s/contact_sheet.png" % _out_dir
-	sheet.save_png(sheet_path)
-	print("contact sheet: ", sheet_path, "  (", COLS, "x", rows, " cells)")
+	# contact sheet per view
+	for v in VIEWS:
+		var shots: Array = per_view[v["tag"]]
+		var rows := int(ceil(float(shots.size()) / float(COLS)))
+		var sheet := Image.create(COLS * CELL, rows * CELL, false, Image.FORMAT_RGB8)
+		sheet.fill(Color(0.1, 0.1, 0.12))
+		for i in shots.size():
+			var img: Image = shots[i]
+			var cx := (i % COLS) * CELL
+			var cy := (i / COLS) * CELL
+			sheet.blit_rect(img, Rect2i(0, 0, CELL, CELL), Vector2i(cx, cy))
+		var sheet_path := "%s/contact_sheet%s.png" % [_out_dir, v["tag"]]
+		sheet.save_png(sheet_path)
+		print("contact sheet: ", sheet_path, "  (", COLS, "x", rows, " cells)")
 	quit(0)
+
+
+# The window is 16:9, so squash-to-square would distort every limb. Crop the
+# centre square instead.
+func _square(img: Image) -> Image:
+	var side := mini(img.get_width(), img.get_height())
+	var out := img.get_region(Rect2i((img.get_width() - side) / 2, (img.get_height() - side) / 2, side, side))
+	out.resize(CELL, CELL, Image.INTERPOLATE_LANCZOS)
+	return out
 
 
 func _pose(rig, s: Dictionary) -> void:
 	rig._state = ""
 	rig.attack_t = -1.0
 	rig._hit_t = -1.0
+	if _model:
+		_model.transform = Transform3D.IDENTITY
 	rig.stagger = 0.0
 	rig.death_hips_w = float(s.get("hips", 0.0))
 	var variant: int = int(s.get("variant", 0))
@@ -186,6 +212,12 @@ func _pose(rig, s: Dictionary) -> void:
 	var n: int = int(s.get("frames", 60))
 	for i in n:
 		rig.update(DT, mode, spd, extra)
+	# Mirror zombie_enemy.gd's scripted death: with death_hips_w below 0.5 the
+	# owner tips the whole visual root instead of the clip carrying the pelvis.
+	if _model and s.has("dead") and float(s.get("hips", 0.0)) < 0.5:
+		var ang := 84.0 if String(s["dead"]) == "back" else -84.0
+		_model.rotation.x = deg_to_rad(ang)
+		_model.position.y = 0.14
 
 
 func _loco_set(use_limp: bool) -> Array:
