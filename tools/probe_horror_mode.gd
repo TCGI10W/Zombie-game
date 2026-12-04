@@ -207,6 +207,11 @@ func _shot_zone(z: String) -> void:
 	var r: Rect2 = arena.call("_zone_rect", z)
 	var stand := Vector3(c.x - r.size.x * 0.36, c.y, c.z - r.size.y * 0.36)
 	stand = _snap_to_floor(stand)
+	# Report where the navmesh actually put us: a room that is not covered by
+	# the navmesh snaps back into a neighbouring room and the photo is a lie.
+	print("PROBE zone shot '%s': centre=%s stand=%s zone_at=%s" % [
+		z, str(c.snapped(Vector3.ONE * 0.1)), str(stand.snapped(Vector3.ONE * 0.1)),
+		String(arena.call("zone_at", stand))])
 	player.global_position = stand
 	_aim(stand + Vector3(0, 1.6, 0), c + Vector3(r.size.x * 0.25, 1.5, r.size.y * 0.25))
 	await _shot("arena_" + z)
