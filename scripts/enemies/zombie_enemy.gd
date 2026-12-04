@@ -10,6 +10,20 @@ var boss_type: String = ""
 var display_name: String = "ZOMBIE"
 var boss_subtitle: String = ""
 
+# The boss glbs are rigid part hierarchies with no skeleton, so they are posed
+# by BossProceduralAnim instead of ZombieRig.
+const BOSS_ANIM_PROFILE := {
+	"gorilla": "gorilla",
+	"gun_zombie": "gunner",
+	"necromancer": "caster",
+	"juggernaut": "juggernaut",
+	"phantom": "phantom",
+}
+var boss_anim: BossProceduralAnim = null
+var _boss_melee_pending: bool = false
+var _boss_swipe_right: bool = true
+var _boss_stagger_cd: float = 0.0
+
 var max_hp: float = 100.0
 var hp: float = 100.0
 var endurance: float = 0.0 # Damage reduction [0.0 .. 0.75]
@@ -364,6 +378,13 @@ func _build_body(model_path: String, accent_color: Color) -> void:
 		node_arm_r = inst.find_child("ArmR", true, false)
 		node_leg_l = inst.find_child("LegL", true, false)
 		node_leg_r = inst.find_child("LegR", true, false)
+		if is_boss:
+			var ba := BossProceduralAnim.new()
+			if ba.bind(inst, String(BOSS_ANIM_PROFILE.get(boss_type, "upright")), model_scale):
+				boss_anim = ba
+				boss_anim.attack_impact.connect(_on_boss_attack_impact)
+				boss_anim.death_impact.connect(_on_boss_death_impact)
+				boss_anim.death_finished.connect(_on_boss_death_finished)
 		for m in inst.find_children("*", "MeshInstance3D", true, false):
 			_meshes.append(m as MeshInstance3D)
 			(m as MeshInstance3D).layers = 2 # keep decals off zombies
@@ -654,6 +675,8 @@ func _physics_process(delta: float) -> void:
 	if is_dead:
 		if rig and not ragdolled and is_instance_valid(visual_root) and visual_root.visible:
 			rig.update(delta, "dead", 0.0)
+		elif boss_anim:
+			boss_anim.update(delta, "dead", 0.0)
 		return
 	if net_puppet:
 		_puppet_process(delta)
@@ -663,6 +686,7 @@ func _physics_process(delta: float) -> void:
 	_flesh_sfx_cd = maxf(0.0, _flesh_sfx_cd - delta)
 	_pain_sfx_cd = maxf(0.0, _pain_sfx_cd - delta)
 	_leg_cripple = maxf(0.0, _leg_cripple - delta * 0.08)
+	_boss_stagger_cd = maxf(0.0, _boss_stagger_cd - delta)
 	_yaw_rate = lerpf(_yaw_rate, wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.001), clampf(10.0 * delta, 0.0, 1.0))
 	_prev_yaw = rotation.y
 	if pending_hit_t > 0.0:
@@ -1068,19 +1092,25 @@ func _boss_gun_zombie(delta: float, dist: float, dir_to_p: Vector3, speed_mult: 
 			velocity.x = lerp(velocity.x, desired_vel.x, 7.0 * delta)
 			velocity.z = lerp(velocity.z, desired_vel.z, 7.0 * delta)
 			_animate_walk(delta, desired_vel.length())
-			if node_arm_r:
+			if node_arm_r and not boss_anim:
 				node_arm_r.rotation.x = lerp(node_arm_r.rotation.x, deg_to_rad(6.0), 8.0 * delta)
 
 			if attack_cooldown <= 0.0 and dist < 26.0:
 				action_state = BossAction.WINDUP
 				# Aims laser before shooting! Slower aim lock if Pain-Drugged!
 				state_timer = 0.68 / rate_mult
+				if boss_anim:
+					# 54% of the animation is the impact frame, so lengthening it to
+					# the wind-up plus the burst puts the raise/hold over the shots.
+					boss_anim.start_attack(BossProceduralAnim.ATTACK_AIM, state_timer + 0.62)
 
 		BossAction.WINDUP:
 			velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
 			velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
-			if node_arm_r:
+			if node_arm_r and not boss_anim:
 				node_arm_r.rotation.x = lerp(node_arm_r.rotation.x, 0.0, 12.0 * delta)
+			if boss_anim:
+				_boss_anim_update(delta, "idle")
 			_update_laser_sight()
 			state_timer -= delta
 			if state_timer <= 0.0:
@@ -1090,6 +1120,8 @@ func _boss_gun_zombie(delta: float, dist: float, dir_to_p: Vector3, speed_mult: 
 
 		BossAction.FIRING:
 			_update_laser_sight()
+			if boss_anim:
+				_boss_anim_update(delta, "idle")
 			burst_shot_delay -= delta
 			if burst_shot_delay <= 0.0 and burst_shots_left > 0:
 				burst_shots_left -= 1
@@ -1119,7 +1151,9 @@ func _update_laser_sight() -> void:
 func _fire_boss_bullet() -> void:
 	# Positional: you should hear which direction the shot came from
 	AudioEngine.play_3d("enemy_gunshot", global_position + Vector3(0, 1.5 * model_scale, 0), -3.0, randf_range(0.94, 1.06), 9.0, 60.0, AudioEngine.BUS_WORLD)
-	if node_arm_r:
+	if boss_anim:
+		boss_anim.hit(0.55, Vector3(0.0, 0.0, 1.0), "arm_r")
+	elif node_arm_r:
 		node_arm_r.rotation.x = deg_to_rad(14.0)
 
 	var muzzle := global_position + Vector3(0, 1.52 * model_scale, 0) - global_transform.basis.z * 0.9
@@ -1162,6 +1196,10 @@ func _boss_gorilla(delta: float, dist: float, dir_to_p: Vector3, speed_mult: flo
 				slam_target_pos = global_position - global_transform.basis.z * 1.6
 				slam_target_pos.y = global_position.y + 0.06
 				GameState.play_sfx("monster_roar", -2.0, 0.72)
+				if boss_anim:
+					# Impact sits at 54% of the attack, so this lands the smash on the
+					# frame the AI resolves it and the recovery covers RECOVER.
+					boss_anim.start_attack(BossProceduralAnim.ATTACK_SLAM, state_timer / 0.54)
 
 		BossAction.WINDUP:
 			velocity.x = move_toward(velocity.x, 0.0, 16.0 * delta)
@@ -1169,12 +1207,15 @@ func _boss_gorilla(delta: float, dist: float, dir_to_p: Vector3, speed_mult: flo
 			_face_direction(dir_to_p, delta * 2.2) # Slow turn during windup so player can dodge!
 			state_timer -= delta
 
-			# Raise both giant gorilla crusher arms high overhead!
-			if node_arm_l and node_arm_r:
-				node_arm_l.rotation.x = lerp(node_arm_l.rotation.x, deg_to_rad(155.0), 5.5 * delta)
-				node_arm_r.rotation.x = lerp(node_arm_r.rotation.x, deg_to_rad(155.0), 5.5 * delta)
-			if node_torso:
-				node_torso.rotation.x = lerp(node_torso.rotation.x, deg_to_rad(-18.0), 5.0 * delta)
+			if boss_anim:
+				_boss_anim_update(delta, "idle")
+			else:
+				# Raise both giant gorilla crusher arms high overhead!
+				if node_arm_l and node_arm_r:
+					node_arm_l.rotation.x = lerp(node_arm_l.rotation.x, deg_to_rad(155.0), 5.5 * delta)
+					node_arm_r.rotation.x = lerp(node_arm_r.rotation.x, deg_to_rad(155.0), 5.5 * delta)
+				if node_torso:
+					node_torso.rotation.x = lerp(node_torso.rotation.x, deg_to_rad(-18.0), 5.0 * delta)
 
 			if telegraph_ring:
 				telegraph_ring.visible = true
@@ -1190,14 +1231,17 @@ func _boss_gorilla(delta: float, dist: float, dir_to_p: Vector3, speed_mult: flo
 		BossAction.RECOVER:
 			if telegraph_ring:
 				telegraph_ring.visible = false
-			if node_arm_l and node_arm_r:
-				node_arm_l.rotation.x = lerp(node_arm_l.rotation.x, deg_to_rad(58.0), 16.0 * delta)
-				node_arm_r.rotation.x = lerp(node_arm_r.rotation.x, deg_to_rad(58.0), 16.0 * delta)
-			if node_torso:
-				node_torso.rotation.x = lerp(node_torso.rotation.x, deg_to_rad(22.0), 12.0 * delta)
+			if boss_anim:
+				_boss_anim_update(delta, "idle")
+			else:
+				if node_arm_l and node_arm_r:
+					node_arm_l.rotation.x = lerp(node_arm_l.rotation.x, deg_to_rad(58.0), 16.0 * delta)
+					node_arm_r.rotation.x = lerp(node_arm_r.rotation.x, deg_to_rad(58.0), 16.0 * delta)
+				if node_torso:
+					node_torso.rotation.x = lerp(node_torso.rotation.x, deg_to_rad(22.0), 12.0 * delta)
 			state_timer -= delta
 			if state_timer <= 0.0:
-				if node_torso:
+				if node_torso and not boss_anim:
 					node_torso.rotation.x = 0.0
 				action_state = BossAction.CHASE
 				attack_cooldown = 1.65 / rate_mult
@@ -1234,6 +1278,8 @@ func _boss_necromancer(delta: float, dist: float, dir_to_p: Vector3, speed_mult:
 	if attack_cooldown <= 0.0:
 		attack_cooldown = 2.6 / rate_mult
 		_launch_acid_pool(target_player.global_position)
+		if boss_anim:
+			boss_anim.start_attack(BossProceduralAnim.ATTACK_LUNGE)
 		if randf() < 0.45:
 			spawn_minion_requested.emit(global_position + Vector3(randf_range(-2.2, 2.2), 0, randf_range(-2.2, 2.2)))
 
@@ -1302,6 +1348,9 @@ func _boss_juggernaut(delta: float, dist: float, dir_to_p: Vector3, speed_mult: 
 		velocity.z = move_toward(velocity.z, 0.0, 10.0 * delta)
 		if flame_cone:
 			flame_cone.visible = true
+		_animate_walk(delta, 0.0)
+		if boss_anim and not boss_anim.is_attacking():
+			boss_anim.start_attack(BossProceduralAnim.ATTACK_AIM)
 		if attack_cooldown <= 0.0:
 			attack_cooldown = 0.45 / rate_mult
 			var dmg := (base_damage * 0.38) * (0.45 if pain_drug_timer > 0.0 else 1.0)
@@ -1322,6 +1371,8 @@ func _boss_phantom(delta: float, dist: float, dir_to_p: Vector3, speed_mult: flo
 		if arena_ref and arena_ref.has_method("find_clear_ground_point"):
 			snapped = arena_ref.find_clear_ground_point(snapped, "", 0.50)
 		global_position = snapped
+		if boss_anim:
+			boss_anim.reset()
 		_spawn_shockwave_ring(global_position, 2.0, Color(0.35, 0.75, 1.0))
 		GameState.play_sfx("pain_drug", -1.0, 1.45)
 
@@ -1337,9 +1388,7 @@ func _boss_phantom(delta: float, dist: float, dir_to_p: Vector3, speed_mult: flo
 		_animate_melee_swipe(delta)
 		if attack_cooldown <= 0.0:
 			attack_cooldown = 0.85 / rate_mult
-			var dmg := base_damage * (0.45 if pain_drug_timer > 0.0 else 1.0)
-			if target_player.has_method("take_damage"):
-				target_player.take_damage(dmg, global_position)
+			_boss_start_melee(0.85)
 
 
 # --- NAVIGATION & PROCEDURAL ANIMATION ---
@@ -1409,6 +1458,9 @@ func _animate_walk(delta: float, spd: float) -> void:
 			if not is_crawler:
 				_play_3d_footstep(_step_count)
 		return
+	if boss_anim:
+		_boss_anim_update(delta, "walk")
+		return
 	anim_phase += delta * maxf(2.0, spd * 2.4)
 	var cur_half := int(floor(anim_phase / PI))
 	if cur_half != _last_step_half:
@@ -1429,6 +1481,9 @@ func _animate_walk(delta: float, spd: float) -> void:
 
 
 func _animate_gorilla_walk(delta: float, spd: float) -> void:
+	if boss_anim:
+		_boss_anim_update(delta, "walk")
+		return
 	anim_phase += delta * maxf(2.0, spd * 2.1)
 	var cur_half := int(floor(anim_phase / PI))
 	if cur_half != _last_step_half:
@@ -1454,6 +1509,9 @@ func _animate_melee_swipe(delta: float) -> void:
 			rig.start_attack(0.9) # clawing at the boards
 		rig.update(delta, "crawl" if is_crawler else "idle", 0.0)
 		return
+	if boss_anim:
+		_boss_anim_update(delta, "idle")
+		return
 	anim_phase += delta * 9.0
 	var swipe := sin(anim_phase) * 0.85
 	if node_arm_l:
@@ -1466,12 +1524,73 @@ func _animate_stunned(delta: float) -> void:
 	if rig:
 		rig.update(delta, "crawl" if is_crawler else "stunned", 0.0)
 		return
+	if boss_anim:
+		_boss_anim_update(delta, "stunned")
+		return
 	anim_phase += delta * 4.5
 	if node_torso:
 		node_torso.rotation.x = lerp(node_torso.rotation.x, deg_to_rad(24.0), 8.0 * delta)
 		node_torso.rotation.z = sin(anim_phase) * 0.14
 	if node_head:
 		node_head.rotation.z = cos(anim_phase) * 0.22
+
+
+# --- BOSS PROCEDURAL ANIMATION ---
+func _boss_anim_update(delta: float, mode: String) -> void:
+	var ground := Vector2(velocity.x, velocity.z).length()
+	var local_vel := (global_basis.inverse() * velocity) / maxf(0.1, model_scale)
+	var look_local := Vector3.ZERO
+	if is_instance_valid(target_player):
+		look_local = to_local(target_player.global_position + Vector3(0.0, 1.45, 0.0))
+	if boss_anim.update(delta, mode, ground, local_vel, _yaw_rate, look_local):
+		_step_count += 1
+		_play_3d_footstep(_step_count)
+
+
+## Melee bosses swing on the AI's cadence, but the damage lands on the
+## animator's impact frame so the hit connects when the arm does.
+func _boss_start_melee(length: float) -> void:
+	if boss_anim == null:
+		_boss_melee_hit()
+		return
+	_boss_swipe_right = not _boss_swipe_right
+	boss_anim.start_attack(BossProceduralAnim.ATTACK_SWIPE_R if _boss_swipe_right else BossProceduralAnim.ATTACK_SWIPE_L, length)
+	_boss_melee_pending = true
+
+
+func _boss_melee_hit() -> void:
+	if is_dead or not is_instance_valid(target_player) or not target_player.has_method("take_damage"):
+		return
+	var flat := Vector2(target_player.global_position.x - global_position.x, target_player.global_position.z - global_position.z).length()
+	if flat > 2.6:
+		return
+	target_player.take_damage(base_damage * (0.45 if pain_drug_timer > 0.0 else 1.0), global_position)
+
+
+func _on_boss_attack_impact(_kind: int) -> void:
+	if not _boss_melee_pending:
+		return
+	_boss_melee_pending = false
+	_boss_melee_hit()
+
+
+func _on_boss_death_impact(strength: float) -> void:
+	if not is_inside_tree():
+		return
+	AudioEngine.play_3d("monster_slam", global_position, -5.0, lerpf(0.95, 0.7, clampf(strength, 0.0, 1.0)), 8.0, 45.0, AudioEngine.BUS_WORLD)
+	if is_instance_valid(target_player) and target_player.has_method("add_camera_shake"):
+		var d := global_position.distance_to(target_player.global_position)
+		if d < 9.0:
+			target_player.add_camera_shake(0.3 * (1.0 - d / 9.0))
+
+
+func _on_boss_death_finished() -> void:
+	if not is_inside_tree():
+		return
+	var tw := create_tween()
+	tw.tween_interval(1.4)
+	tw.tween_property(visual_root, "position:y", -1.6, 0.9).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(queue_free)
 
 
 # --- DAMAGE, HEADSHOTS, STUN & PAIN DRUG ---
@@ -1610,6 +1729,14 @@ func _hit_feedback(hit_pos: Vector3, dmg: float, is_headshot: bool, kind: String
 		var local_from := global_basis.inverse() * last_hit_from
 		var region := hit_zone if hit_zone in ["head", "arm_l", "arm_r", "leg_l", "leg_r", "torso"] else (_hit_region(hit_pos) if hit_pos != Vector3.ZERO and kind != "explosive" else "torso")
 		rig.hit(clampf(dmg / 60.0 * 1.35, 0.4, 2.7), local_from, region)
+	elif boss_anim and hp > dmg:
+		var local_from := global_basis.inverse() * last_hit_from
+		var region := hit_zone if hit_zone in ["head", "arm_l", "arm_r", "leg_l", "leg_r", "torso"] else (_hit_region(hit_pos) if hit_pos != Vector3.ZERO and kind != "explosive" else "torso")
+		boss_anim.hit(clampf(dmg / 60.0 * 1.35, 0.4, 2.7), local_from, region)
+		# Only a heavy hit makes a boss lose its footing, and never mid-attack
+		if dmg >= max_hp * 0.07 and _boss_stagger_cd <= 0.0 and not boss_anim.is_attacking():
+			_boss_stagger_cd = 3.5
+			boss_anim.start_stagger(clampf(dmg / (max_hp * 0.14), 0.3, 0.7), local_from)
 
 
 # Which part of the body a hit landed on (model space, scale-independent).
@@ -1638,6 +1765,7 @@ func apply_stun(duration: float, boss_ok: bool = false) -> void:
 	if action_state == BossAction.WINDUP or action_state == BossAction.FIRING:
 		action_state = BossAction.CHASE
 		attack_cooldown = 1.1
+	_boss_melee_pending = false
 	if is_boss:
 		boss_damaged.emit(self)
 
@@ -1693,6 +1821,17 @@ func _die(was_headshot: bool) -> void:
 	if rig == null:
 		if was_headshot and node_head:
 			node_head.scale = Vector3.ZERO
+		if boss_anim:
+			# Fall away from the shot: back when it came from the front, forward
+			# from behind, sideways when it came from the flank.
+			var lf := global_basis.inverse() * last_hit_from
+			var kind := BossProceduralAnim.DEATH_BACKWARD
+			if absf(lf.x) > absf(lf.z):
+				kind = BossProceduralAnim.DEATH_SIDEWAYS
+			elif lf.z > 0.0:
+				kind = BossProceduralAnim.DEATH_FORWARD
+			boss_anim.start_death(kind)
+			return
 		var tw := create_tween()
 		tw.set_parallel(true)
 		tw.tween_property(visual_root, "rotation:x", deg_to_rad(-82.0), 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)

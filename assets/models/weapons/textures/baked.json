@@ -191,6 +191,182 @@
   ],
   "size": 2048
  },
+ "honey_badger": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "kar98k_marksman": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "m249_saw": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "m32_rotary": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "m4_carbine": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "m79_thumper": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "minigun_vulcan": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "mk14_ebr": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "mp5_sd": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "mp7_pdw": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "p90_pdw": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
  "pistol": {
   "orm": 1024,
   "roles": [
@@ -207,7 +383,151 @@
   ],
   "size": 2048
  },
+ "pkm_heavy": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
  "revolver": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "rpg7": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "scar_h": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "smg": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "sniper": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "spas12": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "ump45": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "usp_tactical": {
+  "orm": 1024,
+  "roles": [
+   "primary",
+   "accent",
+   "barrel",
+   "dark",
+   "grip",
+   "wood",
+   "brass",
+   "red",
+   "glow",
+   "mark"
+  ],
+  "size": 2048
+ },
+ "vss_vintorez": {
   "orm": 1024,
   "roles": [
    "primary",
