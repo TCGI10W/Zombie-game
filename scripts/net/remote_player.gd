@@ -45,6 +45,8 @@ var _last_gift_tap: float = -10.0
 
 var rig = null
 var _skin_adapter: SkinRigAdapter = null
+var body_anim: FullBodyProceduralAnim = null
+var _skeleton: Skeleton3D = null
 var _hurtboxes: Array[Area3D] = []
 var _hb_enabled: bool = true
 var model: Node3D
