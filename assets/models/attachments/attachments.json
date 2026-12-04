@@ -1,0 +1,394 @@
+{
+ "optic_acog": {
+  "bbox_min": [
+   -0.0206,
+   -0.003,
+   -0.059
+  ],
+  "bbox_size": [
+   0.0462,
+   0.0526,
+   0.119
+  ],
+  "file": "res://assets/models/attachments/optic_acog.gltf",
+  "lens_centre": [
+   0.0,
+   0.024,
+   -0.0529
+  ],
+  "mount_origin": "origin = top of the rail (x = 0) at the optic centre along the barrel; sight line runs along -Z through origin + (0, sight_height, 0)",
+  "nodes": [
+   "Body",
+   "Glass",
+   "Glow",
+   "Reticle"
+  ],
+  "replaces_primitives": {
+   "lens": {
+    "centre": [
+     0.0,
+     0.024,
+     -0.0529
+    ],
+    "radius": 0.0155,
+    "thickness": 0.0025
+   },
+   "mount": {
+    "clamp_size": [
+     0.022,
+     0.01,
+     0.016
+    ],
+    "clamp_y": 0.004,
+    "clamp_z": [
+     -0.026,
+     0.026
+    ]
+   },
+   "optic_centre_z": 0.0,
+   "reticle": {
+    "bdc_w": [
+     0.0024,
+     0.002,
+     0.0016
+    ],
+    "bdc_y": [
+     0.0208,
+     0.0184,
+     0.016
+    ],
+    "chevron_apex": [
+     0.0,
+     0.024,
+     -0.004
+    ],
+    "chevron_legs": [
+     [
+      0.0012,
+      0.0228,
+      -0.004
+     ],
+     [
+      -0.0012,
+      0.0228,
+      -0.004
+     ]
+    ],
+    "leg_rot_z": 0.62,
+    "leg_size": [
+     0.0008,
+     0.004,
+     0.0008
+    ],
+    "z": -0.004
+   },
+   "sight_height": 0.024,
+   "socket": [
+    0.0,
+    0.036,
+    0.0
+   ],
+   "tube": {
+    "length": 0.115,
+    "radius": 0.0175,
+    "wall": 0.0032
+   }
+  },
+  "sight_height": 0.024,
+  "sight_line": [
+   0.0,
+   0.024,
+   0.0
+  ],
+  "special_nodes": {
+   "glass": "Glass",
+   "glow": "Glow",
+   "reticle": "Reticle"
+  },
+  "textures": "res://assets/models/attachments/textures/optic_acog_{albedo,normal,orm}.jpg",
+  "tris": 4768
+ },
+ "optic_holo": {
+  "bbox_min": [
+   -0.021,
+   -0.00414,
+   -0.0275
+  ],
+  "bbox_size": [
+   0.0396,
+   0.04284,
+   0.0578
+  ],
+  "file": "res://assets/models/attachments/optic_holo.gltf",
+  "lens_centre": [
+   0.0,
+   0.02,
+   -0.015
+  ],
+  "mount_origin": "origin = top of the rail (x = 0) at the optic centre along the barrel; sight line runs along -Z through origin + (0, sight_height, 0)",
+  "nodes": [
+   "Body",
+   "Glass",
+   "Reticle"
+  ],
+  "replaces_primitives": {
+   "frame": {
+    "inner_half_width": 0.0134,
+    "inner_top": 0.0334,
+    "length": 0.048,
+    "outer_half_width": 0.0175,
+    "top": 0.0376
+   },
+   "lens": {
+    "centre": [
+     0.0,
+     0.02,
+     -0.015
+    ],
+    "size": [
+     0.026,
+     0.022,
+     0.002
+    ]
+   },
+   "optic_centre_z": 0.0,
+   "reticle": {
+    "dot_radius": 0.0013,
+    "ticks": [
+     [
+      0.0,
+      0.0068
+     ],
+     [
+      0.0,
+      -0.0068
+     ],
+     [
+      0.0068,
+      0.0
+     ],
+     [
+      -0.0068,
+      0.0
+     ]
+    ],
+    "z": -0.002
+   },
+   "riser": {
+    "centre": [
+     0.0,
+     0.003,
+     0.0
+    ],
+    "size": [
+     0.03,
+     0.008,
+     0.054
+    ]
+   },
+   "sight_height": 0.02,
+   "socket": [
+    0.0,
+    0.034,
+    0.0
+   ]
+  },
+  "sight_height": 0.02,
+  "sight_line": [
+   0.0,
+   0.02,
+   0.0
+  ],
+  "special_nodes": {
+   "glass": "Glass",
+   "reticle": "Reticle"
+  },
+  "textures": "res://assets/models/attachments/textures/optic_holo_{albedo,normal,orm}.jpg",
+  "tris": 3194
+ },
+ "optic_red_dot": {
+  "bbox_min": [
+   -0.0185,
+   -0.00414,
+   -0.024
+  ],
+  "bbox_size": [
+   0.0347,
+   0.03834,
+   0.048
+  ],
+  "file": "res://assets/models/attachments/optic_red_dot.gltf",
+  "lens_centre": [
+   0.0,
+   0.018,
+   -0.013
+  ],
+  "mount_origin": "origin = top of the rail (x = 0) at the optic centre along the barrel; sight line runs along -Z through origin + (0, sight_height, 0)",
+  "nodes": [
+   "Body",
+   "Glass",
+   "Reticle"
+  ],
+  "replaces_primitives": {
+   "frame": {
+    "inner_half_width": 0.0111,
+    "inner_top": 0.0297,
+    "length": 0.04,
+    "outer_half_width": 0.0145,
+    "top": 0.0333
+   },
+   "lens": {
+    "centre": [
+     0.0,
+     0.018,
+     -0.013
+    ],
+    "size": [
+     0.021,
+     0.02,
+     0.002
+    ]
+   },
+   "optic_centre_z": 0.0,
+   "reticle": {
+    "dot_radius": 0.0015,
+    "z": -0.002
+   },
+   "riser": {
+    "centre": [
+     0.0,
+     0.002,
+     0.0
+    ],
+    "size": [
+     0.025,
+     0.007,
+     0.048
+    ]
+   },
+   "sight_height": 0.018,
+   "socket": [
+    0.0,
+    0.031,
+    0.0
+   ]
+  },
+  "sight_height": 0.018,
+  "sight_line": [
+   0.0,
+   0.018,
+   0.0
+  ],
+  "special_nodes": {
+   "glass": "Glass",
+   "reticle": "Reticle"
+  },
+  "textures": "res://assets/models/attachments/textures/optic_red_dot_{albedo,normal,orm}.jpg",
+  "tris": 2608
+ },
+ "optic_volt_holo": {
+  "bbox_min": [
+   -0.018,
+   -0.00414,
+   -0.022
+  ],
+  "bbox_size": [
+   0.03528,
+   0.03924,
+   0.044
+  ],
+  "file": "res://assets/models/attachments/optic_volt_holo.gltf",
+  "lens_centre": [
+   0.0,
+   0.017,
+   -0.012
+  ],
+  "mount_origin": "origin = top of the rail (x = 0) at the optic centre along the barrel; sight line runs along -Z through origin + (0, sight_height, 0)",
+  "nodes": [
+   "Body",
+   "Glass",
+   "Glow",
+   "Reticle"
+  ],
+  "replaces_primitives": {
+   "base": {
+    "centre": [
+     0.0,
+     0.002,
+     0.0
+    ],
+    "size": [
+     0.024,
+     0.006,
+     0.044
+    ]
+   },
+   "frame": {
+    "arch_size": [
+     0.028,
+     0.0036,
+     0.036
+    ],
+    "arch_y": 0.031,
+    "post_size": [
+     0.0036,
+     0.026,
+     0.036
+    ],
+    "post_tilt": 0.12,
+    "post_x": 0.014
+   },
+   "lens": {
+    "centre": [
+     0.0,
+     0.017,
+     -0.012
+    ],
+    "size": [
+     0.022,
+     0.02,
+     0.002
+    ]
+   },
+   "optic_centre_z": 0.0,
+   "reticle": {
+    "dot_radius": 0.0015,
+    "wing_size": [
+     0.0045,
+     0.0008,
+     0.0008
+    ],
+    "wings": [
+     [
+      0.0055,
+      0.017
+     ],
+     [
+      -0.0055,
+      0.017
+     ]
+    ],
+    "z": 0.0
+   },
+   "sight_height": 0.017,
+   "socket": [
+    0.0,
+    0.031,
+    0.0
+   ]
+  },
+  "sight_height": 0.017,
+  "sight_line": [
+   0.0,
+   0.017,
+   0.0
+  ],
+  "special_nodes": {
+   "glass": "Glass",
+   "glow": "Glow",
+   "reticle": "Reticle"
+  },
+  "textures": "res://assets/models/attachments/textures/optic_volt_holo_{albedo,normal,orm}.jpg",
+  "tris": 1534
+ }
+}
