@@ -478,7 +478,9 @@ func _build_camera_and_viewmodels() -> void:
 	flashlight.shadow_enabled = true
 	flashlight.shadow_bias = 0.035
 	flashlight.shadow_blur = 1.4
-	flashlight.light_cull_mask = WORLD_NO_VM_MASK & ~FullBodyProceduralAnim.BODY_LAYER
+	# The legs (BODY_LAYER) must be lit or they are pitch black in the dark, but
+	# the shadows-only body (BODY_SHADOW_LAYER) must never cast into the beam.
+	flashlight.light_cull_mask = WORLD_NO_VM_MASK
 	flashlight.shadow_caster_mask = WORLD_NO_VM_MASK & ~FullBodyProceduralAnim.BODY_SHADOW_LAYER
 	flashlight.light_volumetric_fog_energy = 0.45
 	flashlight.visible = true
@@ -492,7 +494,7 @@ func _build_camera_and_viewmodels() -> void:
 	flashlight_spill.spot_angle_attenuation = 1.9
 	flashlight_spill.spot_attenuation = 1.25
 	flashlight_spill.shadow_enabled = false
-	flashlight_spill.light_cull_mask = WORLD_NO_VM_MASK & ~FullBodyProceduralAnim.BODY_LAYER
+	flashlight_spill.light_cull_mask = WORLD_NO_VM_MASK
 	flashlight_spill.light_volumetric_fog_energy = 0.15
 	flashlight_spill.visible = true
 	flash_pivot.add_child(flashlight_spill)
@@ -503,7 +505,7 @@ func _build_camera_and_viewmodels() -> void:
 	flashlight_bounce.omni_range = 4.2
 	flashlight_bounce.omni_attenuation = 1.35
 	flashlight_bounce.shadow_enabled = false
-	flashlight_bounce.light_cull_mask = WORLD_NO_VM_MASK & ~FullBodyProceduralAnim.BODY_LAYER
+	flashlight_bounce.light_cull_mask = WORLD_NO_VM_MASK
 	flashlight_bounce.visible = false
 	flash_pivot.add_child(flashlight_bounce)
 	flashlight_on = not GameState.is_pvp() and not GameState.is_overdrive()

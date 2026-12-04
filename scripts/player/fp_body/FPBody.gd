@@ -7,13 +7,21 @@ extends Node3D
 ## at load time, by dominant bone, into two MeshInstance3D that share the same
 ## skeleton and skin:
 ##
-##  * `visible_body` - everything except the head and neck, on BODY_LAYER.  It
-##    is what the camera sees.  The head is dropped rather than the whole upper
-##    body, because a bodycam at the collarbone genuinely does see the chest,
-##    shoulders and arms when you look down; only the head has to go.
+##  * `visible_body` - the LOWER body (hips, legs, feet, belt kit), on
+##    BODY_LAYER.  It is what the camera sees.
 ##  * `shadow_body` - the untouched original mesh, on BODY_SHADOW_LAYER and set
 ##    to shadows-only, so the silhouette the world lights cast includes the
-##    head and helmet while nothing of it is ever drawn in the main pass.
+##    head, helmet, torso and arms while nothing of it is ever drawn in the
+##    main pass.
+##
+## Why the upper body is not camera-visible: the camera sits at the head, and
+## the animator pitches the spine with the aim, so in a crouch, a slide, a
+## prone or a steep look-down the torso and the backpack swing straight
+## through the lens (verified in the first screenshot pass - the whole frame
+## was the inside of the plate carrier).  Nothing above the belt can be drawn
+## to the player's own camera without that happening.  The first-person arms
+## are a separate skinned viewmodel rig (FPArmsRig) and the full silhouette
+## still exists for the shadow, so nothing is lost visually.
 ##
 ## The player's own flashlight excludes both layers (light_cull_mask and
 ## shadow_caster_mask), otherwise the head would throw a huge shadow into the
@@ -24,14 +32,30 @@ const OPERATOR_SCENE := "res://godot_characters/tactical_operator.glb"
 const HEAD_SURFACES := [
 	"HeadMask_2", "headset", "Skull_Mask", "Helmet", "eye",
 ]
-## Bones whose triangles are dropped from the visible mesh.
-const HEAD_BONES := ["Head", "Neck"]
+## Surfaces that never carry lower-body geometry.
+const UPPER_SURFACES := ["BackPack_Kit_CT_1", "Glove_CT_1"]
+## Bones whose triangles are dropped from the camera-visible mesh: the whole
+## upper body.  Everything from Hips down is kept.
+const HIDDEN_BONES := [
+	"Spine", "Chest", "UpperChest", "Neck", "Head",
+	"LeftShoulder", "LeftUpperArm", "LeftLowerArm", "LeftHand",
+	"RightShoulder", "RightUpperArm", "RightLowerArm", "RightHand",
+]
 
 var model: Node3D
 var skeleton: Skeleton3D
 var anim: FullBodyProceduralAnim
 var visible_body: MeshInstance3D
 var shadow_body: MeshInstance3D
+
+## How far behind the player origin the body stands, in metres.
+##
+## The camera sits at the head, directly above the spine, so without this the
+## pelvis is 0.3 m straight under the lens and fills the frame the moment you
+## look down or crouch.  Pushing the body back puts the camera where a helmet
+## camera actually is - in front of the face - so a steep look-down shows the
+## belt at the bottom of the frame with the knees and boots receding up it.
+@export var body_back_offset: float = 0.28
 
 var _built: bool = false
 
@@ -49,6 +73,8 @@ func build(camera_rig: BodycamCameraRig = null) -> bool:
 	# The operator faces +Z; the player body faces -Z.
 	model.rotation.y = PI
 	add_child(model)
+	# The player faces -Z, so "behind" is +Z.
+	position = Vector3(0.0, 0.0, body_back_offset)
 	skeleton = model.find_child("Skeleton3D", true, false) as Skeleton3D
 	if skeleton == null:
 		return false
@@ -63,9 +89,12 @@ func build(camera_rig: BodycamCameraRig = null) -> bool:
 	visible_body.skeleton = src.skeleton
 	visible_body.mesh = _split_mesh(src)
 	visible_body.layers = FullBodyProceduralAnim.BODY_LAYER
-	visible_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	visible_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visible_body.extra_cull_margin = 1.0
 	src.get_parent().add_child(visible_body)
+	if visible_body.mesh.get_surface_count() == 0:
+		push_warning("FPBody: lower-body split produced no surfaces; legs will not be visible")
+		visible_body.visible = false
 
 	src.name = "OwnBodyShadow"
 	src.layers = FullBodyProceduralAnim.BODY_SHADOW_LAYER
@@ -102,19 +131,25 @@ func triangle_counts() -> Dictionary:
 	return out
 
 
+## Builds the camera-visible lower body.  Triangles are kept when every vertex
+## is dominated by a bone that is NOT in the hidden set (the hidden set is the
+## upper-body bones plus every descendant of them, so the fingers go with the
+## hands).  The result is cut open at the belt, so its materials are duplicated
+## with culling disabled: looking straight down then shows the inside of the
+## hips rather than a hole through to the floor.
 static func _split_mesh(src: MeshInstance3D) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	var drop_bones: Dictionary = {}
 	var sk := src.get_node_or_null(src.skeleton) as Skeleton3D
 	if sk != null:
-		for bn in HEAD_BONES:
+		for bn in HIDDEN_BONES:
 			var bi := sk.find_bone(bn)
 			if bi >= 0:
-				drop_bones[bi] = true
+				_mark_subtree(sk, bi, drop_bones)
 	for s in src.mesh.get_surface_count():
 		var mat := src.mesh.surface_get_material(s)
 		var mname := String(mat.resource_name) if mat != null else ""
-		if HEAD_SURFACES.has(mname):
+		if HEAD_SURFACES.has(mname) or UPPER_SURFACES.has(mname):
 			continue
 		var arr := src.mesh.surface_get_arrays(s)
 		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -123,7 +158,6 @@ static func _split_mesh(src: MeshInstance3D) -> ArrayMesh:
 		var vcount: int = verts.size()
 		var keep := PackedByteArray()
 		keep.resize(vcount)
-		var dropped := false
 		if arr[Mesh.ARRAY_BONES] != null and arr[Mesh.ARRAY_BONES].size() >= vcount * 4:
 			var joints: PackedInt32Array = arr[Mesh.ARRAY_BONES]
 			var weights: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
@@ -151,8 +185,6 @@ static func _split_mesh(src: MeshInstance3D) -> ArrayMesh:
 				new_index.append(b)
 				new_index.append(c)
 		if new_index.is_empty():
-			dropped = true
-		if dropped:
 			continue
 		# Compact the vertex buffer down to the referenced vertices.
 		var remap := PackedInt32Array()
@@ -169,8 +201,25 @@ static func _split_mesh(src: MeshInstance3D) -> ArrayMesh:
 			new_arr[slot] = _remap(arr[slot], vcount, order)
 		new_arr[Mesh.ARRAY_INDEX] = _remap_index(new_index, remap)
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, new_arr)
-		out.surface_set_material(out.get_surface_count() - 1, mat)
+		out.surface_set_material(out.get_surface_count() - 1, _two_sided(mat))
 	return out
+
+
+static func _mark_subtree(sk: Skeleton3D, bone: int, into: Dictionary) -> void:
+	if into.has(bone):
+		return
+	into[bone] = true
+	for c in sk.get_bone_children(bone):
+		_mark_subtree(sk, c, into)
+
+
+## The cut body is open at the belt, so it must not be back-face culled.
+static func _two_sided(mat: Material) -> Material:
+	if mat == null or not (mat is BaseMaterial3D):
+		return mat
+	var m := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
 
 
 static func _fan_index(vcount: int) -> PackedInt32Array:

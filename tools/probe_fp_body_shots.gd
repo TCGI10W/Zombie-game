@@ -72,6 +72,14 @@ func _use_spec(pos: Vector3, look_at: Vector3, fov: float = 60.0) -> void:
 	spec.current = true
 
 
+## Spectator camera placed relative to the player's own frame, so the shot
+## still frames the body after the player has run somewhere.
+func _spec_rel(offset: Vector3, aim_h: float = 0.9, fov: float = 55.0) -> void:
+	var b: Basis = p.global_transform.basis
+	var base: Vector3 = p.global_position
+	_use_spec(base + b * offset, base + Vector3(0.0, aim_h, 0.0), fov)
+
+
 func _pitch(deg: float) -> void:
 	(p.get("head_pivot") as Node3D).rotation.x = deg_to_rad(deg)
 
@@ -125,7 +133,7 @@ func _run() -> void:
 		_pitch(-30.0)
 		await _frames(20)
 		await _grab("shadow_fp")
-		_use_spec(Vector3(2.2, 2.0, -1.6), Vector3(-0.4, 0.5, 0.2), 60.0)
+		_spec_rel(Vector3(2.4, 1.4, 1.2), 0.7, 60.0)
 		await _frames(8)
 		await _grab("shadow_ext")
 		_use_main()
@@ -135,7 +143,7 @@ func _run() -> void:
 		Input.action_press("move_forward")
 		await _secs(1.2)
 		await _grab("walk_down")
-		_use_spec(Vector3(2.6, 1.3, -3.0), Vector3(0.0, 0.9, -4.0), 55.0)
+		_spec_rel(Vector3(2.6, 0.9, 0.6), 0.9, 55.0)
 		await _frames(6)
 		await _grab("walk_ext")
 		_use_main()
@@ -149,7 +157,7 @@ func _run() -> void:
 		await _secs(1.4)
 		print("STATE sprint=%s tac=%s speed=%.2f" % [p.get("is_sprinting"), p.get("is_tac_sprinting"), (p.get("velocity") as Vector3).length()])
 		await _grab("sprint_fp")
-		_use_spec(Vector3(2.6, 1.3, -3.0), Vector3(0.0, 0.9, -4.0), 55.0)
+		_spec_rel(Vector3(2.6, 0.9, 0.6), 0.9, 55.0)
 		await _frames(4)
 		await _grab("sprint_ext")
 		_use_main()
@@ -164,7 +172,7 @@ func _run() -> void:
 		await _secs(0.9)
 		print("STATE crouch=%s" % p.get("is_crouching"))
 		await _grab("crouch_fp")
-		_use_spec(Vector3(2.4, 1.1, -0.6), Vector3(0.0, 0.6, 1.6), 55.0)
+		_spec_rel(Vector3(2.2, 0.6, 0.4), 0.7, 55.0)
 		await _frames(6)
 		await _grab("crouch_ext")
 		_use_main()
@@ -184,7 +192,7 @@ func _run() -> void:
 		await _secs(0.28)
 		print("STATE slide=%s crouch=%s speed=%.2f" % [p.get("is_sliding"), p.get("is_crouching"), (p.get("velocity") as Vector3).length()])
 		await _grab("slide_fp")
-		_use_spec(Vector3(2.6, 1.0, -4.0), Vector3(0.0, 0.5, -5.0), 55.0)
+		_spec_rel(Vector3(2.4, 0.5, 0.4), 0.5, 55.0)
 		await _frames(3)
 		await _grab("slide_ext")
 		_use_main()
@@ -210,7 +218,7 @@ func _run() -> void:
 		await _grab("reload_96")
 
 	if _want("third_person"):
-		_use_spec(Vector3(2.4, 1.5, 0.4), Vector3(0.0, 1.0, 2.0), 55.0)
+		_spec_rel(Vector3(2.4, 0.9, 1.0), 1.0, 55.0)
 		await _frames(10)
 		await _grab("third_person")
 		_use_main()
