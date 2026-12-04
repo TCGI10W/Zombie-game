@@ -110,6 +110,10 @@ var _log: FileAccess
 var _env: Environment
 var _env_fog: float = 0.0
 var _log_lines: Array[String] = []
+## Game-time clock for the log. Wall-clock (Time.get_ticks_msec) is useless
+## under --fixed-fps fast-forward: a headless run plays ~7x faster than real
+## time, so the timestamps would not line up with the simulated rounds.
+var _clock: float = 0.0
 var _dead: bool = false
 
 
@@ -173,9 +177,9 @@ func _open_log() -> void:
 
 
 func _log_line(txt: String) -> void:
-	var line := "[%7.2fs r%02d] %s" % [Time.get_ticks_msec() / 1000.0, GameState.current_round, txt]
+	var line := "[%7.2fs r%02d] %s" % [_clock, GameState.current_round, txt]
 	_log_lines.append(line)
-	if _log_lines.size() > 600:
+	if _log_lines.size() > 4000:
 		_log_lines.remove_at(0)
 	if _log:
 		_log.store_line(line)
@@ -885,6 +889,7 @@ func _start_dawn() -> void:
 
 # ---------------------------------------------------------------------------
 func _process(delta: float) -> void:
+	_clock += delta
 	_pulse = move_toward(_pulse, 0.0, delta * 2.6)
 	_glitch = move_toward(_glitch, 0.0, delta * 1.5)
 	_snuff = move_toward(_snuff, 0.0, delta * 0.9)
