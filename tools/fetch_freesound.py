@@ -277,6 +277,11 @@ def main():
             print("ok %-20s <- #%d %s (%s)" % (name, p["id"], p["name"][:50], p["user"]))
         except Exception as e:  # keep going; report at the end
             print("FAIL", name, repr(e)[:160])
+    write_credits(picks)
+
+
+def write_credits(picks):
+    """Regenerate SOUND_CREDITS.md from every pick (shared with fetch_freesound_layers.py)."""
     with open(os.path.join(ROOT, "SOUND_CREDITS.md"), "w", encoding="utf-8") as f:
         f.write("# Sound credits\n\nAll sound effects come from [Freesound](https://freesound.org) under the "
                 "**Creative Commons 0** licence (public domain). Credit is not required, but thank you to the creators:\n\n")

@@ -1,0 +1,90 @@
+[gd_resource type="AudioBusLayout" format=3 uid="uid://b4urf7afp0ejy"]
+
+[sub_resource type="AudioEffectCompressor" id="master_comp"]
+resource_name = "MasterPeak"
+threshold = -3.5
+ratio = 10.0
+gain = 0.5
+attack_us = 25.0
+release_ms = 90.0
+
+[sub_resource type="AudioEffectReverb" id="env_reverb"]
+resource_name = "EnvironmentReverb"
+predelay_msec = 38.0
+predelay_feedback = 0.25
+room_size = 0.85
+damping = 0.72
+hipass = 0.28
+wet = 0.14
+
+[sub_resource type="AudioEffectCompressor" id="gun_comp"]
+resource_name = "GunGlue"
+threshold = -10.0
+attack_us = 60.0
+release_ms = 110.0
+
+[sub_resource type="AudioEffectCompressor" id="zombie_comp"]
+resource_name = "ZombieGlue"
+threshold = -8.0
+ratio = 4.5
+attack_us = 80.0
+release_ms = 140.0
+
+[sub_resource type="AudioEffectLowPassFilter" id="occlusion_lp"]
+resource_name = "OcclusionLowPass"
+cutoff_hz = 1100.0
+resonance = 0.55
+
+[resource]
+bus/0/effect/0/effect = SubResource("master_comp")
+bus/0/effect/0/enabled = true
+bus/1/name = &"Reverb"
+bus/1/solo = false
+bus/1/mute = false
+bus/1/bypass_fx = false
+bus/1/volume_db = 0.0
+bus/1/send = &"Master"
+bus/1/effect/0/effect = SubResource("env_reverb")
+bus/1/effect/0/enabled = true
+bus/2/name = &"SFX"
+bus/2/solo = false
+bus/2/mute = false
+bus/2/bypass_fx = false
+bus/2/volume_db = 0.0
+bus/2/send = &"Master"
+bus/3/name = &"UI"
+bus/3/solo = false
+bus/3/mute = false
+bus/3/bypass_fx = false
+bus/3/volume_db = 0.0
+bus/3/send = &"Master"
+bus/4/name = &"Guns"
+bus/4/solo = false
+bus/4/mute = false
+bus/4/bypass_fx = false
+bus/4/volume_db = 0.0
+bus/4/send = &"Master"
+bus/4/effect/0/effect = SubResource("gun_comp")
+bus/4/effect/0/enabled = true
+bus/5/name = &"World"
+bus/5/solo = false
+bus/5/mute = false
+bus/5/bypass_fx = false
+bus/5/volume_db = 0.0
+bus/5/send = &"Reverb"
+bus/6/name = &"Zombies"
+bus/6/solo = false
+bus/6/mute = false
+bus/6/bypass_fx = false
+bus/6/volume_db = 0.0
+bus/6/send = &"Reverb"
+bus/6/effect/0/effect = SubResource("zombie_comp")
+bus/6/effect/0/enabled = true
+bus/7/name = &"Muffled"
+bus/7/solo = false
+bus/7/mute = false
+bus/7/bypass_fx = false
+bus/7/volume_db = 0.0
+bus/7/send = &"Reverb"
+bus/7/effect/0/effect = SubResource("occlusion_lp")
+bus/7/effect/0/enabled = true
