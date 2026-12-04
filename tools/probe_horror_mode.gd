@@ -205,10 +205,31 @@ func _shot_zone(z: String) -> void:
 	await _shot("arena_" + z)
 
 
+## Stand in the room the player is in (or the atrium) and look across it, so a
+## director-state screenshot shows the lit room instead of whatever wall the
+## camera happened to be facing when the state flipped.
+func _stage_room() -> void:
+	if arena == null or player == null:
+		return
+	var z := String(arena.call("zone_at", player.global_position))
+	if z == "":
+		z = "atrium"
+	var centers: Dictionary = arena.get("zone_centers")
+	if not centers.has(z):
+		return
+	var c: Vector3 = centers[z]
+	var r: Rect2 = arena.call("_zone_rect", z)
+	var stand := _snap_to_floor(Vector3(c.x - r.size.x * 0.36, c.y, c.z - r.size.y * 0.36))
+	player.global_position = stand
+	_aim(stand + Vector3(0, 1.6, 0), c + Vector3(r.size.x * 0.25, 1.5, r.size.y * 0.25))
+	await _w(3)
+
+
 ## Force a Lamplighter into the world and photograph it from a clear angle.
 func _shot_warden() -> void:
 	if shot_dir == "" or horror == null:
 		return
+	var home: Vector3 = player.global_position
 	if horror.get("_warden") == null:
 		horror.call("_spawn_warden")
 	var w: Node3D = horror.get("_warden")
@@ -221,20 +242,35 @@ func _shot_warden() -> void:
 	if w == null or not is_instance_valid(w):
 		_check(false, "warden survived long enough to be photographed")
 		return
+	# The director spawns it 20-32 m out and prefers the dark, so it is often
+	# standing in the unlit yard where a photograph proves nothing. Give it up
+	# to 20 simulated seconds to walk inside the building, then shoot it there.
+	var waited := 0
+	while waited < 300 and arena != null and String(arena.call("zone_at", w.global_position)) == "":
+		await _w(1)
+		waited += 1
+		w = horror.get("_warden")
+		if w == null or not is_instance_valid(w):
+			break
+	w = horror.get("_warden")
+	if w == null or not is_instance_valid(w):
+		_check(false, "warden survived long enough to be photographed")
+		return
+	print("PROBE warden photo: waited %d frames for it to walk indoors" % waited)
 	var wp: Vector3 = w.global_position
 	var eye_from := player.global_position + Vector3(0, 1.6, 0)
 	var target := wp + Vector3(0, 1.5, 0)
 	var best := Vector3.INF
 	for i in range(12):
 		var a := TAU * float(i) / 12.0
-		var cand := _snap_to_floor(wp + Vector3(cos(a), 0.0, sin(a)) * 4.6)
+		var cand := _snap_to_floor(wp + Vector3(cos(a), 0.0, sin(a)) * 3.6)
 		if cand.distance_to(wp) < 2.0:
 			continue
 		if _clear_line(cand + Vector3(0, 1.6, 0), target):
 			best = cand
 			break
 	if best == Vector3.INF:
-		best = _snap_to_floor(wp + Vector3(4.0, 0.0, 0.0))
+		best = _snap_to_floor(wp + Vector3(3.6, 0.0, 0.0))
 	player.global_position = best
 	_aim(best + Vector3(0, 1.6, 0), target)
 	print("PROBE warden at %s state=%s, camera at %s" % [
@@ -242,7 +278,10 @@ func _shot_warden() -> void:
 		str(w.call("state_label")) if w.has_method("state_label") else ("state#%d" % int(w.get("state")) if w.get("state") != null else "?"),
 		str(best.snapped(Vector3.ONE * 0.1))])
 	await _shot("warden")
-	player.global_position = _snap_to_floor(player.global_position)
+	# Put the player back inside the building: every state screenshot after
+	# this one is taken from where the player stands, and the Lamplighter
+	# spawns out in the unlit yard.
+	player.global_position = _snap_to_floor(home)
 
 
 # ---------------------------------------------------------------------------
@@ -500,6 +539,7 @@ func _run() -> void:
 				_states_logged.append("r%02d %-8s t=%6.1fs" % [r, st, _sim_t])
 				print("PROBE STATE -> %s (round %d, sim t=%.1fs)" % [st, r, _sim_t])
 				_snapshot(st)
+				await _stage_room()
 				await _shot("state_" + st.to_lower())
 
 		if r > rounds:
@@ -520,7 +560,13 @@ func _run() -> void:
 		print("PROBE states seen: %s" % str(_state_seen.keys()))
 		print("PROBE state order: %s" % " | ".join(_states_logged))
 		_report_log()
+	await _stage_room()
 	await _shot("end")
+	# One frame with a director caption up, so the HUD layout can be checked.
+	if shot_dir != "" and horror != null and is_instance_valid(horror) and horror.has_method("_caption_show"):
+		horror.call("_caption_show", "the caption sits above the flashlight meter")
+		await _w(6)
+		await _shot("caption_check")
 	print("PROBE done sim_t=%.1fs frames=%d won=%s failures=%d" % [_sim_t, _frames, str(_won), failures])
 	_restore_files()
 	quit(1 if failures > 0 else 0)
