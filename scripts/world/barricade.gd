@@ -93,9 +93,12 @@ func net_apply(action: String, _args: Array) -> void:
 
 
 func _kill_board_tween(i: int) -> void:
-	var tw: Tween = _board_tweens.get(i)
-	if tw and tw.is_valid():
-		tw.kill()
+	# Entries are either the Tween itself (tear) or the PropertyTweener its
+	# first step created (repair / carpenter). Only a Tween can be killed;
+	# a PropertyTweener dies with its parent, so just drop the entry.
+	var tw: Variant = _board_tweens.get(i)
+	if tw is Tween and (tw as Tween).is_valid():
+		(tw as Tween).kill()
 	_board_tweens.erase(i)
 
 

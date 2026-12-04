@@ -7,6 +7,8 @@ extends Node3D
 
 const STATES := [0.0, 0.3, 0.65, 1.0] # rain intensity per weather state
 const INDOOR := ["church", "warehouse", "hospital"]
+## Blackwater Sanatorium is a single sealed building: every room is indoors.
+const ALL_INDOOR_MAPS := ["blackwater"]
 
 var arena: Node
 var weather: Node
@@ -27,6 +29,8 @@ var _wind: AudioStreamPlayer
 var _roof: AudioStreamPlayer3D
 var _swingers: Array[Dictionary] = []
 var _env: Environment
+var _owns_lights: bool = true
+var _all_indoor: bool = false
 
 
 func setup(p_arena: Node, p_weather: Node) -> void:
@@ -42,10 +46,17 @@ func setup(p_arena: Node, p_weather: Node) -> void:
 	_target = STATES[_state]
 	intensity = _target
 	_state_t = _rng.randf_range(50.0, 110.0)
+	# HORROR's own arena owns every light in the building (HorrorLightGrid is
+	# the single writer). The bunker's hard-coded fires and hanging lamps would
+	# both float in the void here AND fight the grid for light_energy, so they
+	# are never built in HORROR mode.
+	_owns_lights = not GameState.is_horror_mode()
+	_all_indoor = arena.has_method("get_map_id") and String(arena.get_map_id()) in ALL_INDOOR_MAPS
 	_build_rain()
 	_build_fog()
-	_build_fires()
-	_build_swinging_lights()
+	if _owns_lights:
+		_build_fires()
+		_build_swinging_lights()
 	_build_ambience()
 
 
@@ -65,7 +76,7 @@ func _process(delta: float) -> void:
 
 	var inside := 0.0
 	if cam and arena and arena.has_method("zone_at"):
-		inside = 1.0 if String(arena.zone_at(cam.global_position)) in INDOOR else 0.0
+		inside = 1.0 if (_all_indoor or String(arena.zone_at(cam.global_position)) in INDOOR) else 0.0
 		_rain.global_position = cam.global_position + Vector3(0, 13.0, 0) + _wind_dir() * 3.0
 	_indoor = move_toward(_indoor, inside, delta * 2.5)
 	_rain.amount_ratio = intensity
@@ -91,7 +102,14 @@ func _process(delta: float) -> void:
 			_bolt_t = _rng.randf_range(7.0, 16.0)
 			weather.flash_sky(_rng.randf_range(0.5, 1.0))
 
-	# Swinging lamps: wind pushes them harder; unpowered indoor bulbs stay dark in HORROR mode
+	# Swinging lamps: wind pushes them harder. In HORROR mode this file owns no
+	# lights at all -- HorrorLightGrid is the only writer of lamp energy.
+	if not _owns_lights:
+		_event_t -= delta
+		if _event_t <= 0.0 and cam:
+			_event_t = _rng.randf_range(7.0, 16.0)
+			_ambient_event(cam.global_position)
+		return
 	var amp := deg_to_rad(2.5 + 8.0 * intensity)
 	var pwr_on: bool = (arena != null and arena.has_method("lamps_powered") and arena.lamps_powered()) or (arena != null and arena.get("power_on") == true) or not GameState.is_horror_mode()
 	for s in _swingers:

@@ -74,6 +74,14 @@ var od_blitz_bar: ProgressBar
 # Bottom-left round / points / vitals
 var tally_marks: Control
 var round_sub_lbl: Label
+# HORROR mode: lamp-grid objective + Dread meter (driven by the "Horror" node)
+var horror_box: HBoxContainer
+var horror_lbl: Label
+var dread_row: HBoxContainer
+var dread_fill: ColorRect
+var dread_lbl: Label
+var _horror: Node
+var _dread_shown: float = -1.0
 var points_lbl: Label
 var points_popup_lbl: Label
 var points_popup_timer: float = 0.0
@@ -1156,6 +1164,84 @@ func _build_objectives() -> void:
 	challenge_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	challenge_box.add_child(challenge_lbl)
 
+	# ---- HORROR: lamp-grid objective + Dread meter -------------------------
+	horror_box = HBoxContainer.new()
+	horror_box.position = Vector2(14, 78)
+	horror_box.add_theme_constant_override("separation", 7)
+	horror_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	horror_box.visible = false
+	add_child(horror_box)
+	move_child(horror_box, 1)
+	horror_box.add_child(HI.icon("bolt", 16, Color(1.0, 0.86, 0.45)))
+	horror_lbl = HI.label("", 14, Color(1.0, 0.86, 0.45))
+	horror_lbl.add_theme_constant_override("outline_size", 5)
+	horror_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	horror_box.add_child(horror_lbl)
+
+	dread_row = HBoxContainer.new()
+	dread_row.position = Vector2(14, 100)
+	dread_row.add_theme_constant_override("separation", 7)
+	dread_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dread_row.visible = false
+	add_child(dread_row)
+	move_child(dread_row, 1)
+	var dl := HI.label("DREAD", 12, Color(0.66, 0.5, 1.0))
+	dl.add_theme_constant_override("outline_size", 5)
+	dl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	dread_row.add_child(dl)
+	var bar_bg := ColorRect.new()
+	bar_bg.color = Color(0.05, 0.04, 0.09, 0.75)
+	bar_bg.custom_minimum_size = Vector2(150, 7)
+	bar_bg.size = Vector2(150, 7)
+	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dread_row.add_child(bar_bg)
+	dread_fill = ColorRect.new()
+	dread_fill.color = Color(0.62, 0.45, 1.0)
+	dread_fill.size = Vector2(0, 7)
+	dread_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_bg.add_child(dread_fill)
+	dread_lbl = HI.label("", 12, Color(0.8, 0.7, 1.0))
+	dread_lbl.add_theme_constant_override("outline_size", 5)
+	dread_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	dread_row.add_child(dread_lbl)
+
+
+func _dread() -> float:
+	if _horror == null or not is_instance_valid(_horror):
+		_horror = get_parent().get_node_or_null("Horror") if get_parent() else null
+	if _horror == null:
+		return 0.0
+	return float(_horror.get("dread"))
+
+
+func _update_horror() -> void:
+	if horror_box == null:
+		return
+	if _horror == null or not is_instance_valid(_horror):
+		_horror = get_parent().get_node_or_null("Horror") if get_parent() else null
+	if _horror == null or not _horror.has_method("objective_text"):
+		horror_box.visible = false
+		dread_row.visible = false
+		return
+	horror_box.visible = true
+	horror_lbl.text = String(_horror.objective_text())
+	var d := float(_horror.get("dread"))
+	_dread_shown = d
+	dread_row.visible = d > 0.04
+	dread_fill.size.x = 150.0 * clampf(d, 0.0, 1.0)
+	dread_fill.color = Color(0.45, 0.62, 1.0).lerp(Color(0.86, 0.30, 0.95), clampf(d, 0.0, 1.0))
+	# Spell out what Dread is currently costing you.
+	var cost := ""
+	if d >= 0.85:
+		cost = "YOU ARE COUGHING"
+	elif d >= 0.70:
+		cost = "WISPS MULTIPLY"
+	elif d >= 0.60:
+		cost = "BREAKERS CRANK SLOW"
+	elif d >= 0.45:
+		cost = "HUD FAILING"
+	dread_lbl.text = cost
+
 
 func _update_objectives() -> void:
 	if event_lbl == null:
@@ -1321,7 +1407,12 @@ func _on_wave_status(txt: String) -> void:
 			num += ch
 		elif num != "":
 			break
-	hostiles_lbl.text = num if num != "" else "—"
+	# The old director rewrote this to a fake "ZOMBIES: ??  (THEN BOSS)" string
+	# on every round. Now the count is real and Dread simply takes it away.
+	if GameState.is_horror_mode() and _dread() >= 0.45:
+		hostiles_lbl.text = "?"
+	else:
+		hostiles_lbl.text = num if num != "" else "—"
 	var is_hound := txt.contains("HOUNDS")
 	var is_boss := txt.contains("BOSS")
 	var is_exfil := txt.contains("EXTRACTION")
@@ -1502,9 +1593,12 @@ func _process(delta: float) -> void:
 	_update_exfil_label()
 	_update_commander_bar(delta)
 	_update_objectives()
+	_update_horror()
 	_update_scoreboard(delta)
 	if minimap:
-		minimap.visible = (GameState.show_minimap or GameState.is_overdrive() or GameState.is_pvp()) and not player.is_dead and not modal_overlay.visible and GameState.horror() < 0.92
+		# In HORROR the map is not hidden by difficulty any more: Dread takes it
+		# away from you once it passes 0.45, and gives it back when you calm down.
+		minimap.visible = (GameState.show_minimap or GameState.is_overdrive() or GameState.is_pvp()) and not player.is_dead and not modal_overlay.visible and _dread() < 0.45
 	_update_flash_label()
 	if od_panel != null:
 		var show_od := GameState.is_overdrive() and not player.is_dead and not modal_overlay.visible

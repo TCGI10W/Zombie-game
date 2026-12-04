@@ -126,7 +126,7 @@ var _last_event_round: int = -9
 func _pick_event(round_num: int) -> String:
 	if GameState.is_overdrive():
 		return ""
-	if round_num < 4 or (round_num == GameState.FINAL_ROUND and GameState.game_mode == "casual"):
+	if round_num < 4 or GameState.is_final_round(round_num):
 		return ""
 	if round_num - _last_event_round < 2 or randf() > 0.42:
 		return ""
@@ -187,7 +187,7 @@ func _present_round(round_num: int, ev: String = "") -> void:
 					if is_instance_valid(player):
 						player.status_banner_requested.emit("CHAOS MUTATORS: " + "  •  ".join(sum), Color(1.0, 0.86, 0.24)))
 	GameState.round_changed.emit(round_num)
-	hound_round = round_num >= 5 and (round_num % 5 == 0) and not (round_num == GameState.FINAL_ROUND and GameState.game_mode == "casual")
+	hound_round = round_num >= 5 and (round_num % 5 == 0) and not GameState.is_final_round(round_num)
 	if GameState.is_overdrive():
 		GameState.play_sfx("bolt_cycle", -2.0, 1.15)
 	elif hound_round:
@@ -208,6 +208,8 @@ func _present_round(round_num: int, ev: String = "") -> void:
 	round_started.emit(round_num, boss_cfg)
 	if round_num == GameState.FINAL_ROUND and GameState.game_mode == "casual":
 		player.status_banner_requested.emit("FINAL ROUND! KILL THE PROGENITOR TO END THE OUTBREAK", Color(1.0, 0.82, 0.25))
+	elif GameState.is_horror_mode() and GameState.is_final_round(round_num):
+		player.status_banner_requested.emit("THE LAST NIGHT. KILL THE MATRON AND THE SUN COMES UP", Color(0.72, 0.5, 1.0))
 	var ng := _ng()
 	if ng:
 		ng.on_round_start(round_num)
