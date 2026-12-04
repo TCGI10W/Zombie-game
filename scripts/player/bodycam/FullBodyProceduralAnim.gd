@@ -54,6 +54,8 @@ const BODY_SHADOW_LAYER := 1 << 19 # layer 20: the rest of the body, shadow only
 @export var hip_lag_max_deg: float = 26.0
 @export var spine_pitch_weights: Vector3 = Vector3(0.25, 0.35, 0.40)
 @export var arm_reach_limit: float = 0.98
+## Curl the fingers around a held weapon.  Without it the hands hang open.
+@export var grip_fingers: bool = true
 
 # --- inputs, written by the owner every frame -------------------------------
 var velocity: Vector3 = Vector3.ZERO
@@ -447,6 +449,8 @@ func _solve() -> void:
 		skeleton.set_bone_global_pose(ah_i, Transform3D(chest_acc * (_rest[ah_i] as Transform3D).basis, target))
 
 	# --- footfalls ----------------------------------------------------------
+	if grip_fingers and hold_weapon:
+		_grip_fingers()
 	if _move_w > 0.3 and grounded and _slide < 0.5 and _prone < 0.5:
 		var cur: float = fposmod(ph, 1.0)
 		if cur < _step_phase:
@@ -459,6 +463,38 @@ func _solve() -> void:
 			if camera_rig != null:
 				camera_rig.footstep(-1.0, 0.0, 1.0)
 		_step_phase = cur
+
+
+## Curl every finger around the held weapon.  The angles are the ones
+## SkinRigAdapter poses on its joint proxies; they are re-expressed here as
+## skeleton-local rotations so the animator can drive the bones itself.
+func _grip_fingers() -> void:
+	var conv := Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1))
+	for side in [["Left", 1.0], ["Right", -1.0]]:
+		var pre: String = side[0]
+		var sgn: float = side[1]
+		if _b.get(pre + "Hand", -1) < 0:
+			continue
+		for fn in ["Index", "Middle", "Ring", "Little"]:
+			_set_proxy_rot(_b.get(pre + fn + "Proximal", -1), Vector3(0.0, 0.0, sgn * 0.58), conv)
+			_set_proxy_rot(_b.get(pre + fn + "Intermediate", -1), Vector3(0.0, 0.0, sgn * 0.68), conv)
+			_set_proxy_rot(_b.get(pre + fn + "Distal", -1), Vector3(0.0, 0.0, sgn * 0.48), conv)
+		_set_proxy_rot(_b.get(pre + "ThumbMetacarpal", -1), Vector3(-0.22, -sgn * 0.68, sgn * 0.42), conv)
+		_set_proxy_rot(_b.get(pre + "ThumbProximal", -1), Vector3(-0.18, -sgn * 0.32, sgn * 0.48), conv)
+
+
+## Applies a SkinRigAdapter proxy rotation (a rotation in the converted proxy
+## frame) as the equivalent bone-local pose rotation on the skeleton.
+func _set_proxy_rot(i: int, euler: Vector3, conv: Basis) -> void:
+	if i < 0:
+		return
+	var par: int = skeleton.get_bone_parent(i)
+	if par < 0:
+		return
+	var r_par: Basis = conv * (_rest[par] as Transform3D).basis.orthonormalized()
+	var r_i: Basis = conv * (_rest[i] as Transform3D).basis.orthonormalized()
+	var r: Basis = Basis.from_euler(euler, EULER_ORDER_YXZ)
+	skeleton.set_bone_pose_rotation(i, (r_par.inverse() * r * r_i).orthonormalized().get_rotation_quaternion())
 
 
 func _ankle_height() -> float:

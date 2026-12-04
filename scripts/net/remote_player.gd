@@ -6,7 +6,6 @@ extends CharacterBody3D
 # (damage is forwarded to the teammate's own machine), and while the
 # teammate is down it is the "station" you hold [E] on to revive them.
 
-const ZombieRigScript := preload("res://scripts/enemies/zombie_rig.gd")
 const MODEL := "res://godot_characters/tactical_operator.glb"
 const FALLBACK_MODEL := "res://assets/models/player_survivor.glb"
 const REVIVE_TIME := 3.0
@@ -43,8 +42,6 @@ var gift_progress: float = 0.0
 var _gift_hold_t: float = 0.0
 var _last_gift_tap: float = -10.0
 
-var rig = null
-var _skin_adapter: SkinRigAdapter = null
 var body_anim: FullBodyProceduralAnim = null
 var _skeleton: Skeleton3D = null
 var _hurtboxes: Array[Area3D] = []
@@ -120,30 +117,25 @@ func _ready() -> void:
 		var inst: Node3D = (load(mpath) as PackedScene).instantiate() as Node3D
 		inst.rotation.y = PI
 		model.add_child(inst)
-		rig = ZombieRigScript.new()
-		var proxies := SkinRigAdapter.attach(inst)
-		_skin_adapter = inst.get_node_or_null("SkinRigAdapter") as SkinRigAdapter
-		if proxies == null:
+		_skeleton = inst.find_child("Skeleton3D", true, false) as Skeleton3D
+		if _skeleton == null:
+			# Old rigid model: nothing to animate, and no bones to hang hurtboxes on.
 			TacticalSkin.apply(inst)
 			TacticalSkin.add_face_gear(inst, "mask")
 		else:
 			TacticalSkin.apply_operator_appearance(inst, app, color if GameState.is_pvp() else null)
+			# The same procedural body animator the local player runs, so a
+			# teammate's legs, hips and spine move with their real velocity
+			# instead of being replayed from a zombie rig.
+			body_anim = FullBodyProceduralAnim.new()
+			body_anim.name = "BodyAnim"
+			body_anim.setup(_skeleton)
+			add_child(body_anim)
+			# Driven explicitly from _process, after the network state is applied.
+			body_anim.set_physics_process(false)
+			_hurtboxes = HitboxRig.attach_humanoid(self, _build_hitbox_anchors(_skeleton), false)
 		if GameState.is_pvp():
 			SkinRigAdapter.tint_operator_holo(inst, color)
-		if rig.bind(proxies if proxies else inst):
-			rig.limp = 0.0
-			rig.hunch = 0.0
-			rig.arm_style = 2
-			rig.sway = 0.25
-			rig.head_tilt = 0.0
-			rig.stride_mult = 1.0
-			rig.gait_mult = 1.0
-			SkinRigAdapter.pose_tactical_arms(rig.nodes, 0.0)
-			if _skin_adapter:
-				_skin_adapter.sync_now()
-			_hurtboxes = HitboxRig.attach_humanoid(self, rig.nodes, false)
-		else:
-			rig = null
 	_build_gun()
 
 	nameplate = Label3D.new()
@@ -180,6 +172,45 @@ func _ready() -> void:
 		_team_badge.position = Vector3(0.0, 1.37, -0.165)
 		_team_badge.material_override = MaterialLib.get_emissive(color, 1.15)
 		model.add_child(_team_badge)
+
+
+## Hurtbox anchors: one BoneAttachment3D per joint HitboxRig asks for, named
+## with the alias names it uses.  Bone attachments follow the animated skeleton
+## directly, so the hitboxes track the procedural pose with no proxy tree in
+## between.
+func _build_hitbox_anchors(sk: Skeleton3D) -> Dictionary:
+	var bones := {
+		"Head": "Head", "Chest": "Chest", "Spine": "Spine", "Hips": "Hips",
+		"UpperArmL": "LeftUpperArm", "ForearmL": "LeftLowerArm", "HandL": "LeftHand",
+		"UpperArmR": "RightUpperArm", "ForearmR": "RightLowerArm", "HandR": "RightHand",
+		"ThighL": "LeftUpperLeg", "ShinL": "LeftLowerLeg", "FootL": "LeftFoot",
+		"ThighR": "RightUpperLeg", "ShinR": "RightLowerLeg", "FootR": "RightFoot",
+	}
+	var nodes := {}
+	for key in bones:
+		var bone_name: String = bones[key]
+		if sk.find_bone(bone_name) < 0:
+			continue
+		var att := BoneAttachment3D.new()
+		att.name = "HB_" + String(key)
+		att.bone_name = bone_name
+		sk.add_child(att)
+		nodes[key] = att
+	# HitboxRig reads a child joint's *local* position once, at attach time, to
+	# aim the limb capsules.  A bone attachment's own transform is the bone's
+	# global pose, so write the rest offset in first - it is overwritten on the
+	# next skeleton update, long after the capsules have been built.
+	for pair in [["ForearmL", "LeftLowerArm"], ["ForearmR", "RightLowerArm"],
+			["HandL", "LeftHand"], ["HandR", "RightHand"],
+			["ShinL", "LeftLowerLeg"], ["ShinR", "RightLowerLeg"],
+			["FootL", "LeftFoot"], ["FootR", "RightFoot"]]:
+		if not nodes.has(pair[0]):
+			continue
+		var bi := sk.find_bone(pair[1])
+		if bi < 0:
+			continue
+		(nodes[pair[0]] as Node3D).position = sk.get_bone_rest(bi).origin
+	return nodes
 
 
 func _build_gun() -> void:
@@ -441,37 +472,42 @@ func _process(delta: float) -> void:
 	else:
 		flash_light.light_energy = 0.0
 
-	if rig == null:
+	if body_anim == null or _skeleton == null:
 		return
 	var ground := Vector2(vel.x, vel.z).length()
-	var mode := "idle"
-	if is_dead:
-		mode = "dead"
-	elif is_downed or prone:
-		mode = "crawl"
-	elif ground > 4.2:
-		mode = "run"
-	elif ground > 0.3:
-		mode = "walk"
-	var local_vel: Vector3 = global_basis.inverse() * vel
-	rig.update(delta, mode, ground, {"vel": local_vel, "yaw_rate": _yaw_rate})
-	model.position.y = -0.25 if crouching and not prone and not is_downed else 0.0
-	gun.position.y = 0.36 if (prone and not is_downed) else (1.24 + model.position.y)
-	gun.rotation.x = clampf(pitch, -1.2, 1.2) * 0.8
+	var stride := 0.94 if crouching else (1.44 if ground > 5.0 else 1.24)
+	var walking := not is_dead and not is_downed and not prone and ground > 0.15
+	if walking:
+		body_anim.gait_phase += (ground * delta / stride) * PI
+	body_anim.velocity = vel
+	body_anim.facing_yaw = rotation.y
+	body_anim.aim_pitch = clampf(pitch, -1.2, 1.2)
+	body_anim.aim_yaw_offset = 0.0
+	body_anim.stride = stride
+	body_anim.grounded = absf(vel.y) < 2.5
+	body_anim.hold_weapon = not is_dead and not is_downed
+	if is_downed:
+		body_anim.stance = FullBodyProceduralAnim.Stance.DOWNED
+	elif prone:
+		body_anim.stance = FullBodyProceduralAnim.Stance.PRONE
+	elif not body_anim.grounded:
+		body_anim.stance = FullBodyProceduralAnim.Stance.AIR
+	elif crouching:
+		body_anim.stance = FullBodyProceduralAnim.Stance.CROUCH
+	elif ground > 5.0:
+		body_anim.stance = FullBodyProceduralAnim.Stance.SPRINT
+	else:
+		body_anim.stance = FullBodyProceduralAnim.Stance.STAND
+	body_anim.update_body(delta)
+
+	# The weapon rides the hand the animator actually solved, and the aim lives
+	# in the spine/shoulders (see body_anim) rather than being stamped onto
+	# Chest and Head every frame.
 	gun.visible = not is_dead and not is_downed
-	if not is_dead and not is_downed:
-		_pose_aim()
-
-
-# Pose operator arms around the held weapon while aiming chest/head.
-func _pose_aim() -> void:
-	var n: Dictionary = rig.nodes
-	var p := clampf(pitch, -1.2, 1.2)
-	if n.has("Chest"):
-		n["Chest"].rotation.x = p * 0.45
-	if n.has("Head"):
-		n["Head"].rotation.x = p * 0.45
-	SkinRigAdapter.pose_tactical_arms(n, p)
+	if gun.visible:
+		var sk_xf: Transform3D = global_transform.affine_inverse() * _skeleton.global_transform
+		gun.position = sk_xf * body_anim.solved_hand_r
+		gun.rotation = Vector3(clampf(pitch, -1.2, 1.2), 0.0, 0.0)
 
 
 # A teammate's flashlight: a beam from their head, where they look
