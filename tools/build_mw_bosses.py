@@ -458,6 +458,52 @@ def _apply_all_armatures_and_orient_fwd_y(objs, extra_scale=1.0, rot_z_deg=180.0
     bake_world(objs)
 
 
+def _reassign_duplicated_arm_islands(joined_mesh, v_part):
+    """Give every island that is mostly arm to that arm, torso vertices included.
+
+    The bucket split votes per face, so an arm island carrying a few
+    torso-weighted vertices is torn in two: the torso half stays rigid while the
+    arm swings and shows up as a floating fragment beside the hand.
+    """
+    bm = bmesh.new()
+    bm.from_mesh(joined_mesh.data)
+    bm.verts.ensure_lookup_table()
+    bm.verts.index_update()
+    seen = set()
+    moved_islands = 0
+    moved_verts = 0
+    for v in bm.verts:
+        if v.index in seen:
+            continue
+        comp = []
+        stack = [v]
+        seen.add(v.index)
+        while stack:
+            cur = stack.pop()
+            comp.append(cur.index)
+            for e in cur.link_edges:
+                o = e.other_vert(cur)
+                if o.index not in seen:
+                    seen.add(o.index)
+                    stack.append(o)
+        counts = {}
+        for i in comp:
+            counts[v_part[i]] = counts.get(v_part[i], 0) + 1
+        arm = "ArmL" if counts.get("ArmL", 0) >= counts.get("ArmR", 0) else "ArmR"
+        if counts.get(arm, 0) < len(comp) * 0.6:
+            continue
+        changed = [i for i in comp if v_part[i] != arm]
+        if not changed:
+            continue
+        for i in changed:
+            v_part[i] = arm
+        moved_islands += 1
+        moved_verts += len(changed)
+    bm.free()
+    if moved_verts:
+        print(f"  moved {moved_verts} verts of {moved_islands} island(s) onto the arms")
+
+
 def _split_mesh_into_6_parts(joined_mesh, pivots):
     """Split a merged boss mesh into Head/Torso/ArmL/ArmR/LegL/LegR by vertex weights + spatial fallback."""
     vg_bucket = {}
@@ -492,6 +538,8 @@ def _split_mesh_into_6_parts(joined_mesh, pivots):
         elif best == "Torso" and v.co.z < (pivots["LegL"][2] - 0.12) and abs(v.co.x) < arm_x * 1.15:
             best = "LegL" if v.co.x < 0.0 else "LegR"
         v_part.append(best)
+
+    _reassign_duplicated_arm_islands(joined_mesh, v_part)
 
     buckets = {}
     for pname in ("Torso", "Head", "ArmL", "ArmR", "LegL", "LegR"):
