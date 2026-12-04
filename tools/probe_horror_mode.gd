@@ -124,6 +124,43 @@ func _snapshot(tag: String) -> void:
 		s["dread"], s["lit"], s["dark"], s["wisps"], s["warden"]])
 
 
+## The Lamplighter is a rigged glb: prove the animations really exist and play.
+func _check_model() -> void:
+	var path := "res://assets/models/horror_warden.glb"
+	if not ResourceLoader.exists(path):
+		_check(false, "warden model present: " + path)
+		return
+	var scene := (load(path) as PackedScene).instantiate() as Node3D
+	root.add_child(scene)
+	await _w(2)
+	var ap := scene.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	var sk := scene.find_child("Skeleton3D", true, false) as Skeleton3D
+	_check(ap != null, "warden model has an AnimationPlayer")
+	_check(sk != null, "warden model has a Skeleton3D")
+	if ap != null:
+		var names := Array(ap.get_animation_list())
+		print("PROBE warden animations: %s" % str(names))
+		for want in ["idle", "stalk", "advance", "windup", "lunge", "drag", "stun", "death", "spawn"]:
+			_check(names.has(want), "warden animation exists: " + want)
+		if sk != null:
+			print("PROBE warden bones: %d" % sk.get_bone_count())
+		ap.play("stalk")
+		await _w(10)
+		_check(ap.is_playing() and ap.current_animation == "stalk", "warden 'stalk' plays")
+		if sk != null:
+			var before: Array[Transform3D] = []
+			for i in range(sk.get_bone_count()):
+				before.append(sk.get_bone_global_pose(i))
+			await _w(20)
+			var moved := 0
+			for i in range(sk.get_bone_count()):
+				if not sk.get_bone_global_pose(i).is_equal_approx(before[i]):
+					moved += 1
+			print("PROBE warden bones=%d animated_bones=%d" % [sk.get_bone_count(), moved])
+			_check(moved > 0, "warden skeleton actually deforms over time")
+	scene.queue_free()
+
+
 func _run() -> void:
 	await _w(8)
 	player = session.get_node_or_null("Player")
@@ -144,6 +181,7 @@ func _run() -> void:
 			await _w(90) # banks relight through WARMING -> LIT
 			print("PROBE lamps lit=%d dark=%d" % [grid.call("lit_zones").size(), grid.call("dark_zones").size()])
 			_check(grid.call("lit_zones").size() == 9, "all nine lamp banks are lit at run start")
+		_check_model()
 	await _w(20)
 	await _shot("start")
 

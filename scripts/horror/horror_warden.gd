@@ -45,6 +45,10 @@ const BURN_TIME := 2.2
 const BREAK_DAMAGE := 90.0
 const REACH := 2.3
 const LUNGE_REACH := 1.35
+## A hunt is a visit, not a siege: if it cannot get to you (you are sitting in
+## a lit room, or it cannot find a hidden spot) it gives up and walks off, so
+## the director's HUNT state always resolves and the cooldown can restart.
+const MAX_LIFE := 58.0
 
 enum State { SPAWN, STALK, CLOSE, WINDUP, LUNGE, DRAG, STUN, RETREAT, DYING }
 
@@ -69,6 +73,7 @@ var _hurtboxes: Array = []
 var _path: PackedVector3Array = PackedVector3Array()
 var _path_i: int = 0
 var _state_t: float = 0.0
+var _life_t: float = 0.0
 var _think_t: float = 0.0
 var _burn_t: float = 0.0
 var _stare_t: float = 0.0
@@ -244,7 +249,12 @@ func _process(delta: float) -> void:
 		queue_free()
 		return
 	_state_t += delta
+	_life_t += delta
 	dist = _flat(player.global_position - global_position).length()
+	# Give up: never let a hunt hang forever because the player is standing in
+	# the light (the intended counterplay) - that would freeze the director.
+	if _life_t > MAX_LIFE and (state == State.STALK or state == State.CLOSE or state == State.SPAWN):
+		_enter(State.RETREAT)
 
 	_think_t -= delta
 	if _think_t <= 0.0:

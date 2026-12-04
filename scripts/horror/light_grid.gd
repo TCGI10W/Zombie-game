@@ -21,6 +21,10 @@ enum State { LIT, DYING, DARK, WARMING }
 
 const STUTTER_MIN := 0.06
 const STUTTER_MAX := 0.16
+## A lamp's usable floor pool is 80% of its omni_range; the outer 40% of that
+## pool is a soft edge rather than a hard cut.
+const POOL_REACH := 0.80
+const POOL_SOFT := 0.40
 
 ## Per-bank flicker personality so no two rooms breathe the same way.
 var banks: Dictionary = {}
@@ -44,11 +48,27 @@ func register_bank(zone_id: String, lights: Array, fixtures: Array, color: Color
 		ol.light_volumetric_fog_energy = 0.55
 		ls.append(ol)
 		rs.append(0.0)
+	# One emissive material per fixture, created once. (Calling
+	# MaterialLib.get_emissive() every frame with a continuously varying energy
+	# made a brand-new cached material per frame per lamp.)
+	var mats: Array[StandardMaterial3D] = []
+	for f in fixtures:
+		var fm := StandardMaterial3D.new()
+		fm.albedo_color = color
+		fm.emission_enabled = true
+		fm.emission = color
+		fm.emission_energy_multiplier = 0.0
+		fm.roughness = 0.2
+		var mi := f as MeshInstance3D
+		if mi != null:
+			mi.material_override = fm
+		mats.append(fm)
 	banks[zone_id] = {
 		"zone": zone_id,
 		"permanent": permanent,
 		"lights": ls,
 		"fixtures": fixtures,
+		"fixture_mats": mats,
 		"color": color,
 		"energy": energy,
 		"state": State.DARK,
@@ -159,6 +179,8 @@ func lit_fraction() -> float:
 func is_pos_lit(pos: Vector3, reach: float = 0.62) -> bool:
 	for z in banks:
 		var b: Dictionary = banks[z]
+		if bool(b["permanent"]):
+			continue # the crimson window bleed is not light you can stand in
 		if float(b["level"]) < 0.35:
 			continue
 		var ls: Array = b["lights"]
@@ -168,30 +190,45 @@ func is_pos_lit(pos: Vector3, reach: float = 0.62) -> bool:
 				continue
 			if l.light_energy < 0.15:
 				continue
-			if l.global_position.distance_to(pos) < l.omni_range * reach:
+			if _pool_distance(l, pos) < l.omni_range * reach:
 				return true
 	return false
 
 
+## Lamps hang ~3.7 m above head height, so a raw 3D distance makes the middle
+## of a fully lit room read as "0.19 light" and Dread climbs forever. Weigh the
+## vertical offset right down and measure the pool on the floor instead.
+func _pool_distance(l: OmniLight3D, pos: Vector3) -> float:
+	var off := l.global_position - pos
+	return Vector3(off.x, off.y * 0.30, off.z).length()
+
+
 ## How much usable light is on `pos`, 0..1 (used for Dread decay).
+## Full value inside the plateau, then a soft edge, then nothing.
 func light_at(pos: Vector3) -> float:
 	var best := 0.0
 	for z in banks:
 		var b: Dictionary = banks[z]
+		if bool(b["permanent"]):
+			continue
 		var lv := float(b["level"])
 		if lv < 0.05:
 			continue
+		var stolen := float(b["dim"])
 		var ls: Array = b["lights"]
 		for i in range(ls.size()):
 			var l: OmniLight3D = ls[i]
 			if not is_instance_valid(l):
 				continue
-			var d := l.global_position.distance_to(pos)
-			var k := clampf(1.0 - d / maxf(1.0, l.omni_range * 0.7), 0.0, 1.0)
-			best = maxf(best, k * lv)
+			var reach := maxf(1.0, l.omni_range * POOL_REACH)
+			var d := _pool_distance(l, pos)
+			var k := clampf((reach - d) / (reach * POOL_SOFT), 0.0, 1.0)
+			best = maxf(best, k * lv * (1.0 - stolen * 0.6))
 	for f in _fires:
 		if is_instance_valid(f):
-			var k2 := clampf(1.0 - f.global_position.distance_to(pos) / maxf(1.0, f.omni_range * 0.6), 0.0, 1.0)
+			var off2 := f.global_position - pos
+			var d2 := Vector3(off2.x, off2.y * 0.30, off2.z).length()
+			var k2 := clampf(1.0 - d2 / maxf(1.0, f.omni_range * 0.6), 0.0, 1.0)
 			best = maxf(best, k2)
 	return best
 
@@ -283,6 +320,7 @@ func _apply_bank(b: Dictionary, _delta: float) -> void:
 				k *= 0.45
 	var ls: Array = b["lights"]
 	var fx: Array = b["fixtures"]
+	var mats: Array = b["fixture_mats"]
 	for i in range(ls.size()):
 		var l: OmniLight3D = ls[i]
 		if not is_instance_valid(l):
@@ -291,9 +329,14 @@ func _apply_bank(b: Dictionary, _delta: float) -> void:
 		l.light_color = col if k > 0.05 else Color(0.45, 0.10, 0.07)
 	for i in range(fx.size()):
 		var f: MeshInstance3D = fx[i]
-		if not is_instance_valid(f):
+		if not is_instance_valid(f) or i >= mats.size():
 			continue
+		var fm: StandardMaterial3D = mats[i]
 		if k > 0.05:
-			f.material_override = MaterialLib.get_emissive(col, 2.6 * k + 0.2)
+			fm.albedo_color = col
+			fm.emission = col
+			fm.emission_energy_multiplier = 2.6 * k + 0.2
 		else:
-			f.material_override = MaterialLib.get_emissive(Color(0.45, 0.10, 0.07), 0.5)
+			fm.albedo_color = Color(0.45, 0.10, 0.07)
+			fm.emission = Color(0.45, 0.10, 0.07)
+			fm.emission_energy_multiplier = 0.5

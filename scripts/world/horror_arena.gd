@@ -153,6 +153,7 @@ func _ready() -> void:
 	_build_breakers()
 	_build_stations()
 	_window_lights()
+	_assign_zone_layers()
 	_bake_navigation()
 	_scatter_blood.call_deferred()
 
@@ -309,15 +310,25 @@ func _wins(z: String, wall: String) -> Array:
 
 func _build_roof() -> void:
 	var roof_mat := MaterialLib.get_world("tac_concrete", 0.5, Color(0.36, 0.37, 0.40), 0.0, 1.0, 0.0, 0.4)
-	_add_static_box(Vector3(0.0, ROOF_Y + 0.25, 0.0), Vector3(X3 - X0 + 1.6, 0.5, Z3 - Z0 + 1.6), roof_mat)
+	# One slab per room, not one slab for the whole building: a single ceiling
+	# mesh would be touched by every lamp in the sanatorium and blow straight
+	# past the renderer's per-object light limit.
+	for z in CELLS:
+		var r := _zone_rect(z)
+		_add_static_box(Vector3(r.get_center().x, ROOF_Y + 0.25, r.get_center().y),
+			Vector3(r.size.x + 0.8, 0.5, r.size.y + 0.8), roof_mat)
 	# Beam ribs so the ceiling reads as a building, not a box
 	var beam_mat := MaterialLib.get_world("rusted_metal", 0.5, Color(0.42, 0.40, 0.38), 0.5, 0.9, 0.0, 0.3)
-	for i in range(9):
-		var bx := X0 + 4.0 + float(i) * 8.75
-		_add_visual_box(Vector3(bx, ROOF_Y - 0.16, 0.0), Vector3(0.35, 0.32, Z3 - Z0), beam_mat)
-	for k in range(7):
-		var bz := Z0 + 5.0 + float(k) * 9.6
-		_add_visual_box(Vector3(0.0, ROOF_Y - 0.32, bz), Vector3(X3 - X0, 0.22, 0.28), beam_mat)
+	for z in CELLS:
+		var r2 := _zone_rect(z)
+		var cx := r2.get_center().x
+		var cz := r2.get_center().y
+		for k in range(3):
+			var bz := r2.position.y + r2.size.y * (0.25 + 0.25 * float(k))
+			_add_visual_box(Vector3(cx, ROOF_Y - 0.16, bz), Vector3(r2.size.x, 0.32, 0.35), beam_mat)
+		for k in range(3):
+			var bx := r2.position.x + r2.size.x * (0.25 + 0.25 * float(k))
+			_add_visual_box(Vector3(bx, ROOF_Y - 0.32, cz), Vector3(0.28, 0.22, r2.size.y), beam_mat)
 
 
 # ---------------------------------------------------------------------------
@@ -502,6 +513,18 @@ func _build_kitchen() -> void:
 # ---------------------------------------------------------------------------
 # Lamps: nine banks, one per room. Owned by HorrorLightGrid.
 # ---------------------------------------------------------------------------
+## Render-layer bit for a zone: its lamps only light geometry in that room, so
+## light cannot leak through the walls AND no single mesh is ever lit by more
+## than its own room's four lamps (the renderer's per-object light cap is 8).
+func zone_layer(z: String) -> int:
+	var i := 0
+	for k in CELLS:
+		if k == z:
+			break
+		i += 1
+	return 1 << (i + 1)
+
+
 func _build_lamp_banks() -> void:
 	for z in CELLS:
 		var c: Vector3 = zone_centers[z]
@@ -510,12 +533,13 @@ func _build_lamp_banks() -> void:
 			col = Color(1.0, 0.72, 0.42)
 		var lights: Array = []
 		var fixtures: Array = []
-		var pts: Array[Vector3] = [c + Vector3(0, ROOF_Y - 0.5, 0)]
-		if z == "atrium":
-			pts = [c + Vector3(-6.0, ROOF_Y - 0.5, -4.0), c + Vector3(6.0, ROOF_Y - 0.5, -4.0),
-				c + Vector3(-6.0, ROOF_Y - 0.5, 5.0), c + Vector3(6.0, ROOF_Y - 0.5, 5.0)]
-		elif z in ["ward_w", "ward_e", "chapel", "morgue"]:
-			pts = [c + Vector3(-6.5, ROOF_Y - 0.5, 0), c + Vector3(6.5, ROOF_Y - 0.5, 0)]
+		# Four lamps in a 2x2 grid: every room is ~26 x 22 m, and two lamps leave
+		# the long walls black.
+		var pts: Array[Vector3] = [
+			c + Vector3(-6.5, ROOF_Y - 0.5, -5.5), c + Vector3(6.5, ROOF_Y - 0.5, -5.5),
+			c + Vector3(-6.5, ROOF_Y - 0.5, 5.5), c + Vector3(6.5, ROOF_Y - 0.5, 5.5),
+		]
+		var mask := 1 | zone_layer(z)
 		for p in pts:
 			var fx := MeshInstance3D.new()
 			var bm := BoxMesh.new()
@@ -523,13 +547,28 @@ func _build_lamp_banks() -> void:
 			fx.mesh = bm
 			fx.position = p + Vector3(0, 0.16, 0)
 			fx.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			fx.layers = mask
 			add_child(fx)
 			fixtures.append(fx)
 			var l := OmniLight3D.new()
 			l.position = p
+			l.light_cull_mask = mask
 			add_child(l)
 			lights.append(l)
-		light_grid.register_bank(z, lights, fixtures, col, 2.4 if z == "atrium" else 2.0, 13.0 if z == "atrium" else 11.5)
+		light_grid.register_bank(z, lights, fixtures, col, 2.1 if z == "atrium" else 1.7, 16.0 if z == "atrium" else 15.0)
+
+
+## Put every mesh in the room it stands in on that room's render layer, so the
+## per-zone lamp cull masks work. Runs once, after the whole building exists.
+func _assign_zone_layers() -> void:
+	for n in find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null or not mi.is_inside_tree():
+			continue
+		var z := zone_at(mi.global_position)
+		if z == "" or not CELLS.has(z):
+			continue
+		mi.layers = 1 | zone_layer(z)
 
 
 func _build_breakers() -> void:
@@ -587,6 +626,9 @@ func _add_fire_barrel(bpos: Vector3) -> void:
 	fl.light_energy = 2.0
 	fl.omni_range = 8.5
 	fl.position = bpos + Vector3(0, 1.5, 0)
+	var fz := zone_at(bpos)
+	if fz != "" and CELLS.has(fz):
+		fl.light_cull_mask = 1 | zone_layer(fz)
 	add_child(fl)
 	fire_lights.append(fl)
 	light_grid.register_fire(fl)

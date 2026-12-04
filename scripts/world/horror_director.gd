@@ -47,8 +47,12 @@ const SCARES := {
 	"blackout":   {"cost": 4.2, "cd": 110.0, "min": 2, "w": [0.0, 0.0, 0.9, 1.1, 0.0]},
 }
 const ESCALATION := 0.35      # each repeat of a scare inside a round costs +35%
-const BUDGET_RATE: Array[float] = [0.05, 0.16, 0.26, 0.34, 0.0]
-const GLOBAL_CD: Array[float] = [99.0, 4.2, 3.0, 2.4, 99.0]
+const BUDGET_RATE: Array[float] = [0.05, 0.18, 0.30, 0.38, 0.0]
+## Seconds before the next scare may fire after a state change. DORMANT and
+## DAWN never fire at all (see `_tick_budget`), so their entry here must stay
+## SMALL: this value is a `max()`, and a 99 here used to poison the cooldown
+## for the whole round after any DORMANT entry and silence the scare system.
+const GLOBAL_CD: Array[float] = [1.0, 4.2, 3.0, 2.4, 1.0]
 const DREAD_HUD := 0.45
 const DREAD_CRANK := 0.60
 const DREAD_SWARM := 0.70
@@ -84,6 +88,8 @@ var _cds: Dictionary = {}
 var _used: Dictionary = {}
 var _warden: HorrorWarden
 var _warden_cd: float = 0.0
+var _warden_poll_t: float = 0.0
+var _warden_out_t: float = 0.0
 var _blackout_t: float = 0.0
 var _blackout_restore: Array[String] = []
 var _cough_t: float = 12.0
@@ -129,7 +135,7 @@ func setup(p_arena: Node, p_player: Node3D, p_hud: Node, p_wave_mgr: Node) -> vo
 	swarm.setup(arena, player, grid, self)
 	swarm.max_wisps = 2 + roundi(ht * 2.0)
 
-	max_budget = 6.0 + 3.0 * ht
+	max_budget = 8.0 + 4.0 * ht
 	budget = 1.0
 	_warden_cd = lerpf(40.0, 22.0, ht)
 
@@ -418,6 +424,10 @@ func _on_round_changed(round_num: int) -> void:
 	_cds.clear()
 	_global_cd = 3.0
 	budget = maxf(budget, 1.0)
+	# A blackout still running from the previous round must not re-darken the
+	# freshly lit building when its timer expires.
+	blackout = false
+	_blackout_restore.clear()
 	# Every night starts with the building lit: a breath, and a readable goal.
 	if grid:
 		for z in grid.dark_zones():
@@ -517,12 +527,35 @@ func _tick_budget(delta: float) -> void:
 	_warden_cd -= delta
 	for k in _cds:
 		_cds[k] = float(_cds[k]) - delta
-	if _global_cd > 0.0 or state == State.DORMANT or state == State.DAWN:
+	if state == State.DORMANT or state == State.DAWN:
+		return
+	# The Lamplighter is what HUNT / CLIMAX *means*: it is charged to the budget
+	# like everything else, but the budget may never veto it, or a state could
+	# promise a hunt and then deliver nothing but whispers.
+	if (state == State.HUNT or state == State.CLIMAX) and _warden == null and _warden_cd <= 0.0 and grid != null:
+		_warden_poll_t -= delta
+		if _warden_poll_t <= 0.0:
+			_warden_poll_t = 1.5 # the spawn search is 16 nav queries + raycasts
+			if _pick_warden_spawn() != Vector3.INF:
+				_fire("warden")
+				return
+	if _global_cd > 0.0:
 		return
 	var pick := _choose_scare()
 	if pick == "":
 		return
 	_fire(pick)
+
+
+## Budget the director refuses to dribble away on cheap scares. Without it the
+## budget sits at 0.00 and only whispers/creaks ever fire, because the global
+## cooldown lets the cheapest affordable scare go the instant it can.
+func _reserve() -> float:
+	if state == State.HUNT or state == State.CLIMAX:
+		return 2.0
+	if state == State.TENSION:
+		return 0.8
+	return 0.0
 
 
 func _cost_of(id: String) -> float:
@@ -533,13 +566,16 @@ func _cost_of(id: String) -> float:
 func _choose_scare() -> String:
 	var best := ""
 	var best_w := 0.0
+	var floor_budget := _reserve()
 	for id in SCARES:
+		if id == "warden":
+			continue # spawned by the HUNT/CLIMAX gate in _tick_budget, never as filler
 		var sc: Dictionary = SCARES[id]
 		if int(sc["min"]) > state:
 			continue
 		if float(_cds.get(id, 0.0)) > 0.0:
 			continue
-		if _cost_of(id) > budget:
+		if _cost_of(id) > budget - floor_budget:
 			continue
 		if not _scare_allowed(id):
 			continue
@@ -574,7 +610,7 @@ func _scare_allowed(id: String) -> bool:
 
 func _fire(id: String) -> void:
 	var cost := _cost_of(id)
-	budget -= cost
+	budget = maxf(0.0, budget - cost)
 	_used[id] = int(_used.get(id, 0)) + 1
 	_cds[id] = float(SCARES[id]["cd"])
 	_global_cd = GLOBAL_CD[state]
@@ -782,7 +818,7 @@ func _tick_dread(delta: float) -> void:
 	var here := player.global_position + Vector3(0, 1.0, 0)
 	var light := grid.light_at(here) if grid else 1.0
 	var v := 0.0
-	v += 0.045 * (1.0 - light)
+	v += 0.035 * (1.0 - light)
 	v -= 0.055 * light
 	if _warden != null and is_instance_valid(_warden):
 		var d := _warden.global_position.distance_to(player.global_position)
@@ -813,6 +849,22 @@ func _tick_dread(delta: float) -> void:
 			_cough_t = randf_range(11.0, 17.0)
 			GameState.play_sfx("player_cough", -5.0, randf_range(0.95, 1.05))
 			ZombieEnemy.broadcast_sound(get_tree(), player.global_position, 16.0, false, "cough")
+
+
+## Belt and braces: the Lamplighter retires itself after MAX_LIFE, but if it
+## ever gets wedged in geometry the whole HUNT state would hang forever.
+func _tick_warden_watchdog(delta: float) -> void:
+	if _warden == null:
+		_warden_out_t = 0.0
+		return
+	if not is_instance_valid(_warden):
+		_warden = null
+		return
+	_warden_out_t += delta
+	if _warden_out_t > 95.0:
+		_log_line("WARDEN watchdog: banishing a wedged Lamplighter after %.0fs" % _warden_out_t)
+		_warden_out_t = 0.0
+		_warden.banish(false)
 
 
 func _start_dawn() -> void:
@@ -846,6 +898,7 @@ func _process(delta: float) -> void:
 	_tick_state(delta)
 	_tick_blackout(delta)
 	_tick_budget(delta)
+	_tick_warden_watchdog(delta)
 	if state != State.DAWN:
 		_tick_dread(delta)
 
