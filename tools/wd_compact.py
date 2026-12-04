@@ -98,7 +98,7 @@ def ump45(K):
     st = K._PARTS[-1][0]
     K.slots(st, -0.27, -0.12, 0.016, 2, (0.05, 0.06, 0.028))
     K.box("ChargeHandle", (0.01, 0.014, 0.014), (-0.022, 0.12, 0.05), "dark", 0.002, "bolt")
-    K.vgrip("Foregrip", 0.24, -0.006, 0.05, 0.0115, "grip")
+    K.vgrip("Foregrip", 0.18, -0.012, 0.05, 0.0115, "grip")
     K.text_mark("Mark", "UMP-45", (-0.0192, 0.04, 0.025), 0.006, "L")
     smg_lower(K, -0.03, 14.0)
     irons(K, -0.05, 0.20, 0.064, 0.064, 0.077)
@@ -116,7 +116,7 @@ def mp7_pdw(K):
     K.pistol_grip("Grip", -0.03, 0.008, 0.10, 0.040, 0.032, 10.0, "grip", fingers=False)
     K.straight_mag("Mag", -0.03, -0.06, 0.12, 0.028, 0.020, "dark", tilt=-10.0)
     K.trigger_group(-0.02, 0.004)
-    K.vgrip("FoldGrip", 0.22, 0.012, 0.06, 0.012, "grip", angle=-20)
+    K.vgrip("FoldGrip", 0.195, 0.027, 0.06, 0.012, "grip", angle=-20)
     for side in (-1, 1):
         K.tube("StockRod%d" % side, 0.0035, -0.24, -0.09, "dark", 8, side * 0.012, 0.03)
     K.box("Butt", (0.04, 0.012, 0.06), (0, -0.245, 0.02), "grip", 0.003)
