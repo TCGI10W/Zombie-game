@@ -51,6 +51,32 @@
   "stock_y": -0.33,
   "tris": 17542
  },
+ "ar15_carbine": {
+  "base": "rifle",
+  "eject": [
+   0.034,
+   0.055,
+   0.042
+  ],
+  "iron": [
+   0,
+   0.4,
+   0.085
+  ],
+  "muzzle": [
+   0,
+   0.515,
+   0.036
+  ],
+  "rail": [
+   0,
+   0.02,
+   0.0675
+  ],
+  "scope": null,
+  "stock_y": -0.315,
+  "tris": 35145
+ },
  "aug_a3": {
   "base": "rifle",
   "eject": [
@@ -163,6 +189,32 @@
   "stock_y": -0.32,
   "tris": 17880
  },
+ "compact_smg": {
+  "base": "smg",
+  "eject": [
+   0.024,
+   0.085,
+   0.038
+  ],
+  "iron": [
+   0,
+   0.24,
+   0.078
+  ],
+  "muzzle": [
+   0,
+   0.312,
+   0.035
+  ],
+  "rail": [
+   0,
+   0.05,
+   0.0615
+  ],
+  "scope": null,
+  "stock_y": -0.208,
+  "tris": 27640
+ },
  "crossbow_fury": {
   "base": "rifle",
   "eject": [
@@ -188,6 +240,32 @@
   "scope": null,
   "stock_y": -0.3299,
   "tris": 17126
+ },
+ "deagle_50": {
+  "base": "pistol",
+  "eject": [
+   0.024,
+   0.035,
+   0.045
+  ],
+  "iron": [
+   0,
+   0.222,
+   0.0745
+  ],
+  "muzzle": [
+   0,
+   0.2405,
+   0.04
+  ],
+  "rail": [
+   0,
+   0.03,
+   0.0678
+  ],
+  "scope": null,
+  "stock_y": -0.0837,
+  "tris": 11714
  },
  "double_barrel": {
   "base": "shotgun",
@@ -735,6 +813,32 @@
   "stock_y": -0.33,
   "tris": 32124
  },
+ "service_pistol": {
+  "base": "pistol",
+  "eject": [
+   0.026,
+   0.06,
+   0.052
+  ],
+  "iron": [
+   0,
+   0.172,
+   0.071
+  ],
+  "muzzle": [
+   0,
+   0.186,
+   0.042
+  ],
+  "rail": [
+   0,
+   0.05,
+   0.064
+  ],
+  "scope": null,
+  "stock_y": -0.0675,
+  "tris": 11600
+ },
  "smg": {
   "base": "smg",
   "eject": [
@@ -868,6 +972,32 @@
   "scope": null,
   "stock_y": -0.0629,
   "tris": 11794
+ },
+ "vector_45": {
+  "base": "smg",
+  "eject": [
+   0.024,
+   0.095,
+   0.042
+  ],
+  "iron": [
+   0,
+   0.25,
+   0.082
+  ],
+  "muzzle": [
+   0,
+   0.328,
+   0.035
+  ],
+  "rail": [
+   0,
+   0.06,
+   0.0655
+  ],
+  "scope": null,
+  "stock_y": -0.206,
+  "tris": 30538
  },
  "vss_vintorez": {
   "base": "sniper",
