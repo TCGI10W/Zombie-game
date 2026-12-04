@@ -27,7 +27,7 @@ const GUN_HOLD := {
 	"wonder": [0.55, 0.92, 0.30, 0.72, 0.72, 0.36],
 	"knife": [0.50, 0.60, 0.50, 0.45, 0.50, 0.45],
 }
-const GUN_HOLD_DEFAULT := [0.55, 1.0, 0.30, 0.72, 0.72, 0.30]
+const GUN_HOLD_DEFAULT := [0.55, 1.0, 0.30, 0.72, 0.72, 0.36]
 
 var peer_id: int = 0
 var display_name: String = ""

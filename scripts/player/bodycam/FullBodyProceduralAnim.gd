@@ -113,15 +113,15 @@ var solved_weapon: Transform3D = Transform3D.IDENTITY
 
 # --- weapon-hold tuning -----------------------------------------------------
 ## Where the butt of a shouldered weapon sits, in rest model space.
-const SHOULDER_POCKET := Vector3(-0.118, 1.405, 0.020)
+const SHOULDER_POCKET := Vector3(-0.118, 1.440, 0.020)
 ## Hand frames in weapon space: wrist -> knuckles, and the palm normal.
 const GRIP_FWD := Vector3(0.0, 0.24, -1.0)
 const GRIP_PALM := Vector3(-0.86, 0.04, -0.50)
-const GUARD_FWD := Vector3(0.52, 0.34, -0.78)
-const GUARD_PALM := Vector3(0.30, 0.92, 0.10)
+const GUARD_FWD := Vector3(0.80, 0.28, -0.45)
+const GUARD_PALM := Vector3(0.25, 0.94, 0.05)
 ## Where the weapon axis runs through each curled hand, in hand-bone space
 ## (+Y is wrist -> knuckles, the palm faces -Z).
-const GRIP_IN_HAND := Vector3(0.0, 0.058, -0.030)
+const GRIP_IN_HAND := Vector3(0.0, 0.070, -0.028)
 const GUARD_IN_HAND := Vector3(0.0, 0.058, -0.040)
 
 # --- smoothed pose parameters ------------------------------------------------
@@ -582,9 +582,11 @@ func _solve_weapon_hold(chest_pos: Vector3, chest_acc: Basis, uc_origin: Vector3
 		* Basis(Vector3.RIGHT, weapon_aim_pitch - low * 0.50))
 	var origin: Vector3 = chest_pos + chest_acc * (SHOULDER_POCKET - uc_origin) - gb * weapon_butt_local
 	if _prone > 0.001:
-		# Prone: the weapon lies on the ground in front of the shoulders.
+		# Prone: the weapon lies along the ground in front of the shoulders, its
+		# pistol grip level with them, so the magazine just clears the floor.
 		var sh_mid: Vector3 = (shoulder[0] + shoulder[1]) * 0.5
-		var prone_o := Vector3(sh_mid.x - 0.075, maxf(sh_mid.y - 0.05, 0.075), sh_mid.z + 0.26)
+		var prone_o := Vector3(sh_mid.x - 0.045,
+			sh_mid.y - weapon_grip_local.y + 0.02, sh_mid.z + 0.20)
 		origin = origin.lerp(prone_o, _prone)
 	var loc: Array[Vector3] = [weapon_guard_local, weapon_grip_local]
 	var in_hand: Array[Vector3] = [GUARD_IN_HAND, GRIP_IN_HAND]
